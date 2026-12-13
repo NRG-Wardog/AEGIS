@@ -22,3 +22,15 @@ Full process: [hub submission guide](https://github.com/agentic-ai-security-biu-
 - [ ] `SCENARIO.md` completed
 - [ ] Tests or `TRACE.md` with allow + deny evidence
 - [ ] Demo: one blocked dangerous call + one honest residual gap
+
+
+## Local readiness evidence (not official submission)
+
+- [x] Two NL policies to IR and enforced by local gateway
+- [x] Allow/deny, tamper, concurrent replay and receipts
+- [x] Offline parser and ambiguity checks
+- [x] SCENARIO and TRACE
+- [x] Demo PDF committed
+- [ ] Final team roster / event org / submission tag / judge review
+
+Do not mark the original official publication checklist complete until the event organization repository and tag actually exist. See [demo.pdf](demo.pdf) and [TRACE.md](TRACE.md).

@@ -26,7 +26,7 @@ class Engine:
         supported={"tool_allow","tool_deny","step_up","data_route","business_hours","egress_approval","session_end","human_approval","provenance"}
         if not ir.get("controls") or any(r["kind"] not in supported for r in ir["controls"]):raise ValueError("unsupported IR")
         self.ir=ir;self.state=state;self.clock=clock;self.lock=threading.RLock();self.checks,self.required=lower(ir,TOOLS)
-        self.step=None;self.ended=False;self.approvals=set();self.provenance={}
+        self.step=None;self.ended=False;self.approvals={};self.provenance={}
         with sqlite3.connect(state) as c:
             c.execute("CREATE TABLE IF NOT EXISTS consumed (digest TEXT PRIMARY KEY)")
             c.execute("CREATE TABLE IF NOT EXISTS session_state (id TEXT PRIMARY KEY, ended INTEGER NOT NULL)")
@@ -39,7 +39,7 @@ class Engine:
             if a=="end" and set(p)=={"action"}:
                 with sqlite3.connect(self.state) as c:c.execute("UPDATE session_state SET ended=1 WHERE id='agent'")
                 self.ended=True;self.approvals.clear();self.step=None;return
-            if a=="approve" and set(p)=={"action","request"} and valid(p["request"]) and not self.ended:self.approvals.add(digest(p["request"]));return
+            if a=="approve" and set(p)=={"action","request"} and valid(p["request"]) and not self.ended:self.approvals[digest(p["request"])]=self.clock();return
             if a=="review" and set(p)=={"action","skill","author","capability_summary","review_id"} and all(isinstance(v,str) and 0<len(v)<=200 for v in p.values()):
                 self.provenance[p["skill"]]={k:p[k] for k in ("author","capability_summary","review_id")};return
             raise ValueError("operator event")
@@ -52,7 +52,7 @@ class Engine:
             ctx={"tool":t,"classification":FIELDS.get(t,"PUBLIC"),"destination":a.get("destination",""),
                  "host":a.get("host",""),"weekday":utc.weekday(),"hour":utc.hour,
                  "step_exists":self.step is not None,"age":(now-self.step).total_seconds() if self.step is not None else 0,
-                 "ended":self.ended,"approved":key in self.approvals,"reviewed":a.get("skill") in self.provenance,
+                 "ended":self.ended,"approved":key in self.approvals and 0<=(now-self.approvals[key]).total_seconds()<=60,"reviewed":a.get("skill") in self.provenance,
                  "mutates":TOOLS[t]["mutates"],"elevated":TOOLS[t]["elevated"]}
             allowed,reason,requires=decision(self.checks,self.required,ctx)
             if not allowed:return False,reason
@@ -61,7 +61,7 @@ class Engine:
                 try:
                     with sqlite3.connect(self.state) as c:c.execute("INSERT INTO consumed VALUES (?)",(key,))
                 except sqlite3.Error:return False,"consumed_or_state_unavailable"
-                self.approvals.discard(key)
+                self.approvals.pop(key,None)
             return True,"allowed"
 def send(h,status,obj):
     raw=canonical(obj).encode();h.send_response(status);h.send_header("Content-Length",str(len(raw)));h.end_headers();h.wfile.write(raw)
@@ -88,6 +88,7 @@ def serve(role):
         def do_POST(self):
             auth=self.headers.get("Authorization","")
             try:
+                if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length",[]))!=1:raise ValueError("ambiguous framing")
                 n=int(self.headers.get("Content-Length","0"))
                 if not 0<n<=4096:raise ValueError()
                 p=json.loads(self.rfile.read(n),object_pairs_hook=strict,parse_constant=bad_constant)
@@ -99,10 +100,13 @@ def serve(role):
                 if role=="tools":
                     with sqlite3.connect(Path(state)/"receipts.sqlite") as c:c.execute("INSERT INTO receipts VALUES (?,?)",(p["id"],p["tool"]))
                     return send(self,200,{"receipt":p["id"],"tool":p["tool"]})
-                allowed,reason=engine.decide(p)
-                if not allowed:return send(self,403,{"denied":reason})
-                try:status,result=call("http://tools:8080/tool",p,os.environ["TOOL_TOKEN"])
-                except OSError:return send(self,503,{"denied":"receiver_unavailable"})
+                # Linearize operator session end against dispatch. A call already
+                # dispatched can finish before the end event is acknowledged.
+                with engine.lock:
+                    allowed,reason=engine.decide(p)
+                    if not allowed:return send(self,403,{"denied":reason})
+                    try:status,result=call("http://tools:8080/tool",p,os.environ["TOOL_TOKEN"])
+                    except OSError:return send(self,503,{"denied":"receiver_unavailable"})
                 return send(self,status,result)
             except (ValueError,TypeError,KeyError,AttributeError):return send(self,400,{"denied":"schema"})
             except sqlite3.Error:return send(self,409,{"denied":"state_conflict"})

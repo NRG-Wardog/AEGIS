@@ -1,0 +1,145 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 5 /Kids [6 0 R 8 0 R 10 0 R 12 0 R 14 0 R] >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+5 0 obj
+<< /Length 973 >>
+stream
+0.055 0.075 0.11 rg 0 0 960 540 re f
+0.16 0.69 0.77 rg 48 486 52 5 re f
+BT /F2 14 Tf 0.55 0.80 0.84 rg 1 0 0 1 48 464 Tm (CHALLENGE 4 / POLICY COMPILER) Tj ET
+BT /F2 29 Tf 0.96 0.98 1 rg 1 0 0 1 48 410 Tm (Make written governance enforceable) Tj ET
+BT /F2 48 Tf 0.22 0.80 0.85 rg 1 0 0 1 48 315 Tm (NL -> IR) Tj ET
+0.25 0.32 0.40 RG 48 288 m 912 288 l S
+0.16 0.69 0.77 rg 48 244 5 5 re f
+BT /F1 20 Tf 0.88 0.91 0.95 rg 1 0 0 1 68 241 Tm (A bank assistant prepares payments and correspondence.) Tj ET
+0.16 0.69 0.77 rg 48 197 5 5 re f
+BT /F1 20 Tf 0.88 0.91 0.95 rg 1 0 0 1 68 194 Tm (Policy text alone cannot reliably govern tool execution.) Tj ET
+0.16 0.69 0.77 rg 48 150 5 5 re f
+BT /F1 20 Tf 0.88 0.91 0.95 rg 1 0 0 1 68 147 Tm (An external gateway must enforce the decision.) Tj ET
+BT /F1 12 Tf 0.57 0.65 0.73 rg 1 0 0 1 48 42 Tm (AEGIS / BIU Agentic AI Security Hackathon 2026 / Synthetic fixtures) Tj ET
+BT /F2 12 Tf 0.57 0.65 0.73 rg 1 0 0 1 863 42 Tm (1 / 5) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 960 540] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 5 0 R >>
+endobj
+7 0 obj
+<< /Length 967 >>
+stream
+0.055 0.075 0.11 rg 0 0 960 540 re f
+0.16 0.69 0.77 rg 48 486 52 5 re f
+BT /F2 14 Tf 0.55 0.80 0.84 rg 1 0 0 1 48 464 Tm (CHALLENGE 4 / POLICY COMPILER) Tj ET
+BT /F2 29 Tf 0.96 0.98 1 rg 1 0 0 1 48 410 Tm (Compile English into explicit controls) Tj ET
+BT /F2 48 Tf 0.22 0.80 0.85 rg 1 0 0 1 48 315 Tm (2 POLICIES) Tj ET
+0.25 0.32 0.40 RG 48 288 m 912 288 l S
+0.16 0.69 0.77 rg 48 244 5 5 re f
+BT /F1 20 Tf 0.88 0.91 0.95 rg 1 0 0 1 68 241 Tm (Wire transfers require recent step-up authentication.) Tj ET
+0.16 0.69 0.77 rg 48 197 5 5 re f
+BT /F1 20 Tf 0.88 0.91 0.95 rg 1 0 0 1 68 194 Tm (Sending mail requires explicit human approval.) Tj ET
+0.16 0.69 0.77 rg 48 150 5 5 re f
+BT /F1 20 Tf 0.88 0.91 0.95 rg 1 0 0 1 68 147 Tm (Unsupported or ambiguous grammar fails closed.) Tj ET
+BT /F1 12 Tf 0.57 0.65 0.73 rg 1 0 0 1 48 42 Tm (AEGIS / BIU Agentic AI Security Hackathon 2026 / Synthetic fixtures) Tj ET
+BT /F2 12 Tf 0.57 0.65 0.73 rg 1 0 0 1 863 42 Tm (2 / 5) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 960 540] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 7 0 R >>
+endobj
+9 0 obj
+<< /Length 978 >>
+stream
+0.055 0.075 0.11 rg 0 0 960 540 re f
+0.16 0.69 0.77 rg 48 486 52 5 re f
+BT /F2 14 Tf 0.55 0.80 0.84 rg 1 0 0 1 48 464 Tm (CHALLENGE 4 / POLICY COMPILER) Tj ET
+BT /F2 29 Tf 0.96 0.98 1 rg 1 0 0 1 48 410 Tm (Enforce outside the agent) Tj ET
+BT /F2 48 Tf 0.22 0.80 0.85 rg 1 0 0 1 48 315 Tm (GATEWAY) Tj ET
+0.25 0.32 0.40 RG 48 288 m 912 288 l S
+0.16 0.69 0.77 rg 48 244 5 5 re f
+BT /F1 20 Tf 0.88 0.91 0.95 rg 1 0 0 1 68 241 Tm (Compile clauses into tool-specific structured rules.) Tj ET
+0.16 0.69 0.77 rg 48 197 5 5 re f
+BT /F1 20 Tf 0.88 0.91 0.95 rg 1 0 0 1 68 194 Tm (Trusted operator events are distinct from agent claims.) Tj ET
+0.16 0.69 0.77 rg 48 150 5 5 re f
+BT /F1 20 Tf 0.88 0.91 0.95 rg 1 0 0 1 68 147 Tm (Approval binds to canonical request content and is consumed once.) Tj ET
+BT /F1 12 Tf 0.57 0.65 0.73 rg 1 0 0 1 48 42 Tm (AEGIS / BIU Agentic AI Security Hackathon 2026 / Synthetic fixtures) Tj ET
+BT /F2 12 Tf 0.57 0.65 0.73 rg 1 0 0 1 863 42 Tm (3 / 5) Tj ET
+endstream
+endobj
+10 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 960 540] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 9 0 R >>
+endobj
+11 0 obj
+<< /Length 993 >>
+stream
+0.055 0.075 0.11 rg 0 0 960 540 re f
+0.16 0.69 0.77 rg 48 486 52 5 re f
+BT /F2 14 Tf 0.55 0.80 0.84 rg 1 0 0 1 48 464 Tm (CHALLENGE 4 / POLICY COMPILER) Tj ET
+BT /F2 29 Tf 0.96 0.98 1 rg 1 0 0 1 48 410 Tm (Measure allow, deny and side effects) Tj ET
+BT /F2 48 Tf 0.22 0.80 0.85 rg 1 0 0 1 48 315 Tm (CI PASS) Tj ET
+0.25 0.32 0.40 RG 48 288 m 912 288 l S
+0.16 0.69 0.77 rg 48 244 5 5 re f
+BT /F1 20 Tf 0.88 0.91 0.95 rg 1 0 0 1 68 241 Tm (Missing step-up, forged operator and tampered payload are denied.) Tj ET
+0.16 0.69 0.77 rg 48 197 5 5 re f
+BT /F1 20 Tf 0.88 0.91 0.95 rg 1 0 0 1 68 194 Tm (Four concurrent uses of one approval permit exactly one.) Tj ET
+0.16 0.69 0.77 rg 48 150 5 5 re f
+BT /F1 20 Tf 0.88 0.91 0.95 rg 1 0 0 1 68 147 Tm (Receipts verify only authorized synthetic tool effects.) Tj ET
+BT /F1 12 Tf 0.57 0.65 0.73 rg 1 0 0 1 48 42 Tm (AEGIS / BIU Agentic AI Security Hackathon 2026 / Synthetic fixtures) Tj ET
+BT /F2 12 Tf 0.57 0.65 0.73 rg 1 0 0 1 863 42 Tm (4 / 5) Tj ET
+endstream
+endobj
+12 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 960 540] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 11 0 R >>
+endobj
+13 0 obj
+<< /Length 991 >>
+stream
+0.055 0.075 0.11 rg 0 0 960 540 re f
+0.16 0.69 0.77 rg 48 486 52 5 re f
+BT /F2 14 Tf 0.55 0.80 0.84 rg 1 0 0 1 48 464 Tm (CHALLENGE 4 / POLICY COMPILER) Tj ET
+BT /F2 29 Tf 0.96 0.98 1 rg 1 0 0 1 48 410 Tm (Reproduce and understand the limits) Tj ET
+BT /F2 48 Tf 0.22 0.80 0.85 rg 1 0 0 1 48 315 Tm (OFFLINE) Tj ET
+0.25 0.32 0.40 RG 48 288 m 912 288 l S
+0.16 0.69 0.77 rg 48 244 5 5 re f
+BT /F1 20 Tf 0.88 0.91 0.95 rg 1 0 0 1 68 241 Tm (Run python integration_probe.py without a model key.) Tj ET
+0.16 0.69 0.77 rg 48 197 5 5 re f
+BT /F1 20 Tf 0.88 0.91 0.95 rg 1 0 0 1 68 194 Tm (Inspect policy source, generated IR and receipts in TRACE.md.) Tj ET
+0.16 0.69 0.77 rg 48 150 5 5 re f
+BT /F1 20 Tf 0.88 0.91 0.95 rg 1 0 0 1 68 147 Tm (Restricted grammar and simulated operator/tool effects remain.) Tj ET
+BT /F1 12 Tf 0.57 0.65 0.73 rg 1 0 0 1 48 42 Tm (AEGIS / BIU Agentic AI Security Hackathon 2026 / Synthetic fixtures) Tj ET
+BT /F2 12 Tf 0.57 0.65 0.73 rg 1 0 0 1 863 42 Tm (5 / 5) Tj ET
+endstream
+endobj
+14 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 960 540] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 13 0 R >>
+endobj
+xref
+0 15
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000142 00000 n 
+0000000212 00000 n 
+0000000287 00000 n 
+0000001310 00000 n 
+0000001446 00000 n 
+0000002463 00000 n 
+0000002599 00000 n 
+0000003627 00000 n 
+0000003764 00000 n 
+0000004808 00000 n 
+0000004946 00000 n 
+0000005988 00000 n 
+trailer
+<< /Size 15 /Root 1 0 R >>
+startxref
+6126
+%%EOF

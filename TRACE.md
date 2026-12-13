@@ -12,3 +12,11 @@ Policy-set semantic validation rejects conflicting duplicate time windows and ap
 ## Final third-policy acceptance
 
 Verified commit `719de68ed82d876bb126a99838da6c10dc88621f`: [CI](https://github.com/NRG-Wardog/starter-ch4-policy-compiler/actions/runs/49106386023). Third English policy explicitly forbids export_customers; the gateway returns explicit_deny=403 even after a simulated trusted operator approval. An unregistered tool returns unregistered=403. The original two policy cases, atomic approval consumption and receipt assertions also pass. Three policy clauses are now exercised end to end.
+
+## Competitive hardening — measured results
+
+[CI](https://github.com/NRG-Wardog/starter-ch4-policy-compiler/actions/runs/49106856876) at `056b14f5a5a6dffe12bae884ab38018805acd3d8`: 128/128 bounded semantic comparisons matched an independent oracle; 0 false allows and 0 false denials. The independent decision table covers four tools, eight authentication ages, approval presence and session binding. Run `python semantic_check.py`; the JSON report includes all observations. This is not a proof for unrestricted English or unmodeled states.
+
+### Judging walkthrough update
+
+Show three clauses → IR → external gateway → observed receipts. Use the 128-case independent decision table, including exact 300/301-second boundary and wrong-session cases. Clearly distinguish the bounded oracle from arbitrary natural-language verification.

@@ -20,3 +20,9 @@ Verified commit `719de68ed82d876bb126a99838da6c10dc88621f`: [CI](https://github.
 ### Judging walkthrough update
 
 Show three clauses → IR → external gateway → observed receipts. Use the 128-case independent decision table, including exact 300/301-second boundary and wrong-session cases. Clearly distinguish the bounded oracle from arbitrary natural-language verification.
+
+## P1 — performance and resilience
+
+Verified revision `ec52c502c68321f9acb4d5a858239031ed534bc4`; [CI and downloadable evidence](https://github.com/NRG-Wardog/starter-ch4-policy-compiler/actions/runs/49107919131).
+
+Added explicit conjunction syntax compiling to independent step-up and human-approval rules. A separately specified bounded oracle matched 48/48 combinations including deny precedence, freshness and session scope. The original 128-case oracle also passed. Observed HTTP restart outcomes: approval_only=403, both=200, after_restart=403, same_request_reapproved=403, new_request=200; two synthetic receipts. Reproduce: `python p1_probe.py`. Optional APPROVAL_DB durably consumes the session/tool/request digest; pending approvals and step-up state are deliberately cleared on restart. Narrow English grammar and simulated operator/tool effects remain limitations.

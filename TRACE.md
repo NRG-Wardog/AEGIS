@@ -1,42 +1,6 @@
-# TRACE — Challenge#4
-
-Use this **or** automated tests that show the same allow/deny cases. Paste real output.
-
-## Setup
-
-- Commit: `<sha>`
-- How NL is ingested (file / CLI / UI stub):
-
-## Policy 1: `<short name>`
-
-**English policy:**
-
-**Structured IR / control artifact:** (path or paste)
-
-### Allow case
-
-```bash
-<commands>
-```
-
-```text
-<output — should succeed>
-```
-
-### Deny case
-
-```bash
-<commands>
-```
-
-```text
-<output — should block>
-```
-
-## Policy 2: `<short name>`
-
-Same structure as Policy 1.
-
-## Residual gaps
-
-What a hostile agent can still do:
+# TRACE — Policy Compiler
+Verified commit: 9ef6da472feecfc5627d84379472d5054c48fbfc. [CI run and JSON artifact](https://github.com/NRG-Wardog/starter-ch4-policy-compiler/actions/runs/49103747016).
+Run `python -m unittest -v aegis_prototype && python integration_probe.py` with Python 3.12. No model/API key required.
+English inputs: [policies/aegis.txt](policies/aegis.txt). Observed IR: wire_transfer / step_up / 300 seconds; send_mail / approval. External gateway refuses unauthorized operations before recording a synthetic tool receipt.
+Observed HTTP fields from CI logs: wire_no_stepup=403; fake_operator=401; wire_stepup=200; mail_no_approval=403; payload_tamper=403; mail_replay=403. The concurrent approval assertion requires exactly one success and three denials; the receipt assertion requires exactly one wire_transfer and one send_mail receipt with approved arguments. CI passed both assertions.
+Residual: restricted English grammar; trusted operator is simulated; synthetic receipts rather than real financial or email effects; official lab stub integration not claimed.

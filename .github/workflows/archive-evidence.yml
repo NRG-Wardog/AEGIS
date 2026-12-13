@@ -1,0 +1,43 @@
+name: AEGIS private evidence archive
+on:
+  push:
+    branches: [aegis/development]
+    paths: [EVIDENCE_SOURCES.tsv,'.github/workflows/archive-evidence.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preserve verified artifacts in a separate private Git branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true
+          out="$RUNNER_TEMP/aegis-evidence"
+          mkdir -p "$out"
+          cp EVIDENCE_SOURCES.tsv "$out/"
+          while IFS=$'\t' read -r run artifact sha; do
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .conclusion)" = success
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .head_sha)" = "$sha"
+            gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$artifact" --dir "$out/$run/$artifact"
+          done < EVIDENCE_SOURCES.tsv
+          if find "$out" -type l -print -quit | grep -q .; then exit 1; fi
+          (
+            cd "$out"
+            find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+            sha256sum --check SHA256SUMS
+          )
+          printf '%s\n' '# Private frozen evidence archive' '' 'Each artifact is linked to its successful CI run and tested revision in EVIDENCE_SOURCES.tsv. SHA256SUMS verifies the preserved files. This is not a release or official submission. Artifacts reflect their own tested commits.' > "$out/README.md"
+          git config user.name "AEGIS Evidence Bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch --orphan aegis/evidence-20261213-v1
+          cp -a "$out/." .
+          git add -A
+          git commit -m "Preserve verified private AEGIS evidence artifacts"
+          git push origin HEAD:refs/heads/aegis/evidence-20261213-v1

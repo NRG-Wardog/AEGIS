@@ -12,9 +12,9 @@ Full process: [hub submission guide](https://github.com/agentic-ai-security-biu-
 ## README
 
 - [ ] Team name + member names (and GitHub usernames)
-- [ ] Challenge#4 — Policy Compiler
+- [x] Challenge#4 — Policy Compiler
 - [ ] **Demo link** (slides **or** ≤5–7 min recording) — reachable without asking you
-- [ ] How to run / pointer to `GUIDE.md`
+- [x] How to run / pointer to `GUIDE.md`
 
 ## Challenge artifacts
 
@@ -24,15 +24,24 @@ Full process: [hub submission guide](https://github.com/agentic-ai-security-biu-
 - [ ] Demo: one blocked dangerous call + one honest residual gap
 
 
-## Local readiness evidence (not official submission)
 
-- [x] Two NL policies to IR and enforced by local gateway
-- [x] Allow/deny, tamper, concurrent replay and receipts
-- [x] Offline parser and ambiguity checks
-- [x] SCENARIO and TRACE
-- [x] Demo PDF committed
-- [ ] Final team roster / event org / submission tag / judge review
+## Private readiness
 
-Do not mark the original official publication checklist complete until the event organization repository and tag actually exist. See [demo.pdf](demo.pdf) and [TRACE.md](TRACE.md).
+- [x] Updated reproduction instructions and evidence archive.
+- [x] Presentation PDF generated and archived.
+- [x] Provisional GitHub handles recorded.
+- [ ] Confirm official roster and team slug.
+- [ ] Human visual review and public demo access.
+- [ ] Repeat independent audit and confirm original findings.
+- [ ] Check rehearsal result; authorize publication, default branch and tag.
+- [ ] Confirm academic track eligibility and authors.
 
-- [x] Third policy, explicit deny and unknown-tool rejection demonstrated end to end ([CI](https://github.com/NRG-Wardog/starter-ch4-policy-compiler/actions/runs/49106386023))
+## Private submission candidate
+
+Provisional label: AEGIS. Owner-supplied GitHub handles: @NRG-Wardog, @bar19072003, @YahavEfrati, @binyami8, @misskiki29. Official membership and names require team confirmation.
+
+[Archived presentation PDF](https://github.com/NRG-Wardog/AEGIS-CH4/blob/aegis/evidence-20261213-v1/49118514712/current-judging-slides/demo-current.pdf) (private reviewer access). [Evidence archive](https://github.com/NRG-Wardog/AEGIS-CH4/tree/aegis/evidence-20261213-v1).
+
+Policy H local capability target: SANDBOX_TARGET.md. The four-page research draft is archived; native OpenShell is not claimed.
+
+Live model execution deferred by owner. No publication or tag in this rehearsal.

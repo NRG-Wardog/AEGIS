@@ -1,0 +1,32 @@
+name: AEGIS private release rehearsal
+on:
+  push:
+    branches: [aegis/development]
+    paths: ['.github/workflows/private-rehearsal.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          for f in LICENSE SCENARIO.md TRACE.md README.md SUBMIT.md; do test -s "$f"; done
+          python -m compileall -q .
+          python sample_probe.py
+          python authorization_lifecycle_test.py
+          python sandbox_target_test.py
+          python -m pip install -r requirements-formal.txt
+          python formal_verify.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: private-rehearsal-evidence
+          path: |
+            *evidence.json
+            audit-integrity.json
+          if-no-files-found: error

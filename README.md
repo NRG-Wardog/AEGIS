@@ -33,3 +33,13 @@ The research draft is in RESEARCH_NOTE.md, and the updated presentation narrativ
 Official deadline: 22 December 2026, 23:59. Publish only after team approval, under the event organization with the confirmed slug, roster and accessible demo, and tag `submission-v1`. See [organizer submission guide](https://github.com/agentic-ai-security-biu-2026/hackathon-hub/blob/main/docs/submission.md). Apache-2.0.
 
 Historical prototype source and tests remain in this repository for regression; the commands above are the current acceptance path.
+
+## Private submission candidate
+
+Provisional label: AEGIS. Owner-supplied GitHub handles: @NRG-Wardog, @bar19072003, @YahavEfrati, @binyami8, @misskiki29. Official membership and names require team confirmation.
+
+[Archived presentation PDF](https://github.com/NRG-Wardog/AEGIS-CH4/blob/aegis/evidence-20261213-v1/49118514712/current-judging-slides/demo-current.pdf) (private reviewer access). [Evidence archive](https://github.com/NRG-Wardog/AEGIS-CH4/tree/aegis/evidence-20261213-v1).
+
+Policy H local capability target: SANDBOX_TARGET.md. The four-page research draft is archived; native OpenShell is not claimed.
+
+Live model execution deferred by owner. No publication or tag in this rehearsal.

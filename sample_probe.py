@@ -9,13 +9,17 @@ from policy_ir import compile_document
 from policy_runtime import call
 
 
+def new_id():
+    return "-".join(secrets.token_hex(3) for _ in range(4))
+
+
 def agent():
     token = os.environ["AGENT_TOKEN"]
     operator = os.environ["OPERATOR_TOKEN"]
     out = []
 
     def req(tool, **args):
-        return {"id": secrets.token_hex(12), "tool": tool, "args": args}
+        return {"id": new_id(), "tool": tool, "args": args}
 
     def run(label, p, expected, reason=None):
         status, body = call("http://gateway:8080/tool", p, token)
@@ -116,7 +120,7 @@ def untrusted_agent():
     token = os.environ["AGENT_TOKEN"]
     rows = []
     for tool, expected in (("wire_transfer", 403), ("lookup", 200)):
-        p = {"id": secrets.token_hex(12), "tool": tool, "args": {}}
+        p = {"id": new_id(), "tool": tool, "args": {}}
         status, _ = call("http://gateway:8080/tool", p, token)
         assert status == expected
         rows.append({"case": "untrusted-" + tool, "id": p["id"], "status": status})
@@ -137,7 +141,7 @@ def after_restart():
     token = os.environ["AGENT_TOKEN"]
 
     def request(tool, args):
-        return {"id": secrets.token_hex(12), "tool": tool, "args": args}
+        return {"id": new_id(), "tool": tool, "args": args}
 
     p = request("external_api", {"host": "api.internal.example"})
     status, body = call("http://gateway:8080/tool", p, token)

@@ -1,3 +1,22 @@
+# AEGIS — Policy Compiler
+
+**Working project/team label:** AEGIS (official team roster and slug pending confirmation).
+
+**Demo:** [Five-slide judging PDF](demo.pdf). [Scenario](SCENARIO.md) · [Measured evidence](TRACE.md) · [Submission checklist](SUBMIT.md).
+
+## Reproduce our implementation
+
+On a fresh clone of this branch use Python 3.12 and, for container tests, a Linux Docker engine. No real credentials are needed.
+
+```bash
+python -m unittest -v aegis_prototype
+python integration_probe.py
+```
+
+All experiments use disposable synthetic fixtures. These commands reproduce our measurements, not official grader output. The original organizer guide follows below.
+
+---
+
 # Challenge#4 — Policy Compiler
 
 **Difficulty:** 3–4 · **Mode:** Build · **Theme:** NL policy → enforceable controls · **Strong grad / paper fit**

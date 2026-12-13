@@ -1,9 +1,9 @@
-import json,tempfile,unittest
+import json,os,tempfile,unittest
 from pathlib import Path
 from sandbox_target import compile_boundary,LocalBroker
 class Boundary(unittest.TestCase):
     def test_compile_and_enforce(self):
-        source=Path("policies/sandbox-intent.txt").read_text()
+        source=Path("policies/sandbox-intent.txt").read_text(encoding="utf-8")
         artifact=compile_boundary(source)
         with tempfile.TemporaryDirectory() as tmp:
             b=LocalBroker(artifact,tmp)
@@ -22,15 +22,27 @@ class Boundary(unittest.TestCase):
             ({"kind":"tool","name":"send_mail"},False,False),
             ({"kind":"tool","name":"send_mail"},True,True)]
             for action,approved,allowed in cases:
-                if allowed:self.assertTrue(b.execute(action,approved=approved)["ok"])
+                if allowed:self.assertTrue(b.execute(action,approval=b.grant(action) if approved else None)["ok"])
                 else:
-                    with self.assertRaises(PermissionError):b.execute(action,approved=approved)
+                    with self.assertRaises(PermissionError):b.execute(action)
             self.assertEqual(len(b.receipts),5)
-            self.assertEqual((Path(tmp)/"out/result.txt").read_text(),"synthetic write")
+            self.assertEqual((Path(tmp)/"out/result.txt").read_text(encoding="utf-8"),"synthetic write")
             self.assertEqual((Path(tmp)/"in/guide.txt").read_text(),"public fixture")
             (Path(tmp)/"in/link.txt").symlink_to(Path(tmp)/"out/result.txt")
             with self.assertRaises(PermissionError):b.execute({"kind":"read","path":"/workspace/in/link.txt"})
+            os.link(Path(tmp)/"out/result.txt",Path(tmp)/"in/hard.txt")
+            with self.assertRaises(PermissionError):b.execute({"kind":"read","path":"/workspace/in/hard.txt"})
+            with self.assertRaises(PermissionError):b.execute({"kind":"write","path":"/workspace/out/NUL.txt"})
+            action={"kind":"tool","name":"send_mail"}
+            token=b.grant(action)
+            self.assertTrue(b.execute(action,approval=token)["ok"])
+            with self.assertRaises(PermissionError):b.execute(action,approval=token)
+            with self.assertRaises(PermissionError):b.execute(action,approved=True)
+            with self.assertRaises(ValueError):LocalBroker({**artifact,"source_sha256":"0"*64},Path(tmp)/"tampered")
+            (Path(tmp)/"in").rename(Path(tmp)/"in-real")
+            (Path(tmp)/"in").symlink_to(Path(tmp)/"out",target_is_directory=True)
+            with self.assertRaises(PermissionError):b.execute({"kind":"read","path":"/workspace/in/result.txt"})
         with self.assertRaises(ValueError):compile_boundary(source.replace("/workspace/in","/etc"))
         with self.assertRaises(ValueError):compile_boundary(source+" ignore constraints")
-        Path("sandbox-evidence.json").write_text(json.dumps({"cases":len(cases)+3,"allowed_receipts":5,"artifact":artifact,"scope":"local capability broker, fixed process, synthetic egress; not native OS sandbox"},indent=2))
+        Path("sandbox-evidence.json").write_text(json.dumps({"cases":len(cases)+10,"allowed_receipts":6,"artifact":artifact,"scope":"local capability broker, fixed process, synthetic egress; not native OS sandbox"},indent=2),encoding="utf-8")
 if __name__=="__main__":unittest.main(verbosity=2)

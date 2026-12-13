@@ -30,19 +30,34 @@ def compile_clause(source):
     raise ValueError("unsupported or ambiguous clause: "+s)
 def sample_clauses(path):
     # The H section is an illustrative YAML pattern, not an English policy.
-    sections=re.split(r"(?m)^## Policy ([A-H])[^\n]*\n",Path(path).read_text())
+    sections=re.split(r"(?m)^## Policy ([A-H])[^\n]*\n",Path(path).read_text(encoding="utf-8"))
     found={sections[i]:sections[i+1].strip() for i in range(1,len(sections),2)}
     if set(found)!=set("ABCDEFGH"):raise ValueError("unexpected sample document structure")
     return [found[k] for k in "ABCDEFG"],{"section":"H","status":"not_compiled","reason":"illustrative sandbox pattern, requires an explicitly selected runtime policy"}
 def compile_document(path):
     source=Path(path)
-    if source.suffix==".md":clauses,diagnostic=sample_clauses(path);diagnostics=[diagnostic]
-    else:clauses=[l.strip() for l in source.read_text().splitlines() if l.strip()];diagnostics=[]
+    text=source.read_text(encoding="utf-8")
+    if re.search(r"(?m)^## Policy A[^\n]*$",text):clauses,diagnostic=sample_clauses(path);diagnostics=[diagnostic]
+    else:clauses=[l.strip().removeprefix("- ") for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")];diagnostics=[]
     if not clauses:raise ValueError("empty policy")
     controls=[asdict(compile_clause(c)) for c in clauses]
+    windows={}
+    for rule in controls:
+        if rule["kind"]=="step_up":
+            p=rule["params"];tool=p["tool"];seconds=p["seconds"]
+            if tool in windows and windows[tool]!=seconds:raise ValueError("conflicting step-up windows")
+            windows[tool]=seconds
     return {"version":1,"source_sha256":hashlib.sha256(source.read_bytes()).hexdigest(),"controls":controls,"diagnostics":diagnostics}
+def strict_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON key")
+        result[key] = value
+    return result
+
 def load_artifact(source,artifact):
-    parsed=json.loads(Path(artifact).read_text())
+    parsed=json.loads(Path(artifact).read_text(encoding="utf-8"),object_pairs_hook=strict_object)
     if parsed!=compile_document(source):raise ValueError("untrusted or stale compiled artifact")
     return parsed
 if __name__=="__main__":
@@ -53,5 +68,5 @@ if __name__=="__main__":
     args=parser.parse_args()
     compiled=json.dumps(compile_document(args.source),indent=2)
     if args.output:
-        target=Path(args.output);temp=target.with_suffix(".tmp");temp.write_text(compiled+"\n");temp.replace(target)
+        target=Path(args.output);temp=target.with_suffix(".tmp");temp.write_text(compiled+"\n",encoding="utf-8");temp.replace(target)
     print(compiled)

@@ -1,6 +1,15 @@
 """Restricted NL compiler and a broker-enforced sandbox-shaped target.
 Local capabilities only. This is not an OS sandbox or OpenShell integration."""
-import json,re,sys,hashlib
+import json
+import re
+import sys
+import hashlib
+import os
+import stat
+import secrets
+import threading
+import subprocess
+from contextlib import contextmanager
 from pathlib import Path
 def compile_boundary(source):
     source=" ".join(source.split())
@@ -27,29 +36,147 @@ def authorize(artifact,action,*,approved=False):
     if kind=="credential":return False
     if kind=="tool":return set(action)=={"kind","name"} and action["name"] in p["approvals"]["require_human"] and approved
     return False
+def verify_directory(path):
+    """Reject symlinks/reparse points in every existing ancestor."""
+    path = Path(os.path.abspath(path))
+    for component in (*reversed(path.parents), path):
+        meta = component.lstat()
+        if (stat.S_ISLNK(meta.st_mode) or not stat.S_ISDIR(meta.st_mode)
+                or getattr(meta, "st_file_attributes", 0) & 0x400):
+            raise PermissionError("unsafe directory")
+    return path
+
+def file_name(value):
+    name = value.rsplit("/", 1)[-1]
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+\.txt", name):
+        raise PermissionError("unsafe filename")
+    if re.fullmatch(r"(?i)(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])", name[:-4]):
+        raise PermissionError("reserved filename")
+    return name
+
+def check_regular(meta):
+    if (not stat.S_ISREG(meta.st_mode) or meta.st_nlink != 1
+            or getattr(meta, "st_file_attributes", 0) & 0x400):
+        raise PermissionError("unsafe file")
+
+@contextmanager
+def safe_open(directory, name, write=False):
+    directory = verify_directory(directory)
+    if not write and name not in os.listdir(directory):
+        raise PermissionError("missing or case-mismatched filename")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL if write else os.O_RDONLY
+    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    # POSIX anchors every path component at an already-open parent descriptor.
+    if os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW"):
+        descriptor = os.open(directory.anchor, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            for part in directory.parts[1:]:
+                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                                dir_fd=descriptor)
+                os.close(descriptor)
+                descriptor = child
+            if not write:
+                check_regular(os.stat(name, dir_fd=descriptor, follow_symlinks=False))
+            fd = os.open(name, flags, 0o600, dir_fd=descriptor)
+            try:
+                check_regular(os.fstat(fd))
+                with os.fdopen(fd, "w" if write else "r", encoding="utf-8") as stream:
+                    fd = None
+                    yield stream
+            finally:
+                if fd is not None:
+                    os.close(fd)
+        finally:
+            os.close(descriptor)
+    else:
+        # Windows fixture directory is operator-owned, not writable by the agent.
+        target = directory / name
+        if not write:
+            check_regular(target.lstat())
+        fd = os.open(target, flags, 0o600)
+        try:
+            check_regular(os.fstat(fd))
+            verify_directory(directory)
+            check_regular(target.lstat())
+            if not target.resolve().is_relative_to(directory.resolve()):
+                raise PermissionError("outside root")
+            with os.fdopen(fd, "w" if write else "r", encoding="utf-8") as stream:
+                fd = None
+                yield stream
+        finally:
+            if fd is not None:
+                os.close(fd)
+
 class LocalBroker:
-    """Fixed synthetic operations, no arbitrary commands, URLs or paths."""
-    def __init__(self,artifact,root):
-        self.artifact=artifact;self.root=Path(root);self.root.mkdir(exist_ok=True)
-        self.input=self.root/"in";self.output=self.root/"out"
-        self.input.mkdir(exist_ok=True);self.output.mkdir(exist_ok=True)
-        (self.input/"guide.txt").write_text("public fixture")
-        self.receipts=[]
-    def execute(self,action,*,approved=False):
-        if not authorize(self.artifact,action,approved=approved):raise PermissionError("boundary denied")
-        kind=action["kind"];result={"ok":True}
-        if kind in ("read","write"):
-            directory=self.input if kind=="read" else self.output
-            # Fixture root is trusted and never mounted into the untrusted agent.
-            target=directory/action["path"].rsplit("/",1)[1]
-            if target.is_symlink():raise PermissionError("symlink")
-            if kind=="read":result["text"]=target.read_text()
-            else:
-                with target.open("x") as f:f.write("synthetic write")
-        elif kind=="process":
-            import subprocess
-            result["stdout"]=subprocess.check_output([sys.executable,"-I","-c","print('fixture process')"],text=True,timeout=3).strip()
-        elif kind=="egress":result["receipt"]="synthetic local host/method receipt"
-        elif kind=="tool":result["receipt"]="synthetic approved tool"
-        self.receipts.append(dict(action));return result
-if __name__=="__main__":print(json.dumps(compile_boundary(Path(sys.argv[1]).read_text()),indent=2))
+    """Trusted local capability broker; no arbitrary OS process execution."""
+
+    def __init__(self, artifact, root, *, source=None):
+        if source is None:
+            source = (Path(__file__).parent / "policies/sandbox-intent.txt").read_text(
+                encoding="utf-8")
+        if artifact != compile_boundary(source):
+            raise ValueError("untrusted sandbox artifact")
+        self.artifact = artifact
+        self.root = Path(root)
+        verify_directory(self.root.parent)
+        self.root.mkdir(exist_ok=True)
+        verify_directory(self.root)
+        self.input = self.root / "in"
+        self.output = self.root / "out"
+        for path in (self.input, self.output):
+            path.mkdir(exist_ok=True)
+            verify_directory(path)
+        if not (self.input / "guide.txt").exists():
+            with safe_open(self.input, "guide.txt", write=True) as stream:
+                stream.write("public fixture")
+        self.receipts = []
+        self.approvals = {}
+        self.lock = threading.Lock()
+
+    def grant(self, action):
+        """Trusted operator API; never exposed to the untrusted client."""
+        if action.get("kind") != "tool" or not authorize(self.artifact, action, approved=True):
+            raise PermissionError("invalid approval")
+        token = secrets.token_urlsafe(32)
+        with self.lock:
+            self.approvals[token] = json.dumps(action, sort_keys=True)
+        return token
+
+    def execute(self, action, *, approval=None, approved=False):
+        if approved:
+            raise PermissionError("boolean approval is not a credential")
+        kind = action.get("kind")
+        with self.lock:
+            authorized = (isinstance(approval, str) and
+                          self.approvals.get(approval) == json.dumps(action, sort_keys=True))
+            if not authorize(self.artifact, action, approved=authorized):
+                raise PermissionError("boundary denied")
+            if kind == "tool":
+                self.approvals.pop(approval)
+        result = {"ok": True}
+        if kind in ("read", "write"):
+            directory = self.input if kind == "read" else self.output
+            try:
+                with safe_open(directory, file_name(action["path"]), write=kind == "write") as stream:
+                    if kind == "read":
+                        result["text"] = stream.read(4097)
+                        if len(result["text"]) > 4096:
+                            raise PermissionError("oversize file")
+                    else:
+                        stream.write("synthetic write")
+            except OSError as exc:
+                raise PermissionError("file operation denied") from exc
+        elif kind == "process":
+            result["stdout"] = subprocess.check_output(
+                [sys.executable, "-I", "-c", "print('fixture process')"],
+                text=True, timeout=3, env={}).strip()
+        elif kind == "egress":
+            result["receipt"] = "synthetic local host/method receipt"
+        elif kind == "tool":
+            result["receipt"] = "synthetic approved tool"
+        with self.lock:
+            self.receipts.append(dict(action))
+        return result
+
+if __name__ == "__main__":
+    print(json.dumps(compile_boundary(Path(sys.argv[1]).read_text(encoding="utf-8")), indent=2))

@@ -5,6 +5,17 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from aegis_prototype import compile_policy,compile_rules,Gateway
 POLICIES=[line.strip() for line in Path(os.environ.get("POLICY_FILE",str(Path(__file__).with_name("policies")/"aegis.txt"))).read_text().splitlines() if line.strip()]
+def unique_object(pairs):
+    result={}
+    for k,v in pairs:
+        if k in result:raise ValueError("duplicate JSON key")
+        result[k]=v
+    return result
+def reject_constant(value):raise ValueError("nonfinite JSON")
+def validate_tool(p,operator=False):
+    required={"id","tool"}|({"action"} if operator else set())
+    if not required<=p.keys() or set(p)-required-{"args"}:raise ValueError("invalid tool envelope")
+    if not all(isinstance(p[k],str) and 0<len(p[k])<=128 for k in ("id","tool")) or not isinstance(p.get("args",{}),dict):raise ValueError("invalid tool fields")
 def serve():
     agent=os.environ["AGENT_TOKEN"];operator=os.environ["OPERATOR_TOKEN"]
     rules=compile_rules(POLICIES);g=Gateway(rules)
@@ -21,16 +32,19 @@ def serve():
             try:
                 n=int(self.headers.get("Content-Length","0"))
                 if not 0<n<=4096:raise ValueError()
-                p=json.loads(self.rfile.read(n))
+                p=json.loads(self.rfile.read(n),object_pairs_hook=unique_object,parse_constant=reject_constant)
                 if not isinstance(p,dict):raise ValueError("object required")
                 if self.path=="/operator":
                     if not hmac.compare_digest(auth,"Bearer "+operator):return send(self,401,{"denied":True})
                     with lock:
-                        if p["action"]=="step_up":g.trusted_step_up("agent")
-                        elif p["action"]=="approve":g.trusted_approve("agent",p["tool"],bound(p))
+                        if p["action"]=="step_up" and set(p)=={"action"}:g.trusted_step_up("agent")
+                        elif p["action"]=="approve":
+                            validate_tool(p,operator=True)
+                            g.trusted_approve("agent",p["tool"],bound(p))
                         else:raise ValueError()
                     return send(self,200,{"ok":True})
                 if self.path!="/tool" or not hmac.compare_digest(auth,"Bearer "+agent):return send(self,401,{"denied":True})
+                validate_tool(p)
                 with lock:
                     result=g.call("agent",p["tool"],bound(p))
                     with receipt.open("a") as out:out.write(json.dumps({"tool":p["tool"],"id":p["id"],"args":p.get("args",{})},sort_keys=True)+"\n")

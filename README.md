@@ -1,92 +1,35 @@
 # AEGIS — Policy Compiler
 
-**Working project/team label:** AEGIS (official team roster and slug pending confirmation).
+**Team working label:** AEGIS. Official slug and member names require team confirmation. Private development, not a published submission.
 
-**Demo:** [Five-slide judging PDF](demo.pdf) · [Interactive offline evidence explorer](demo.html) (download HTML and open in a browser). [Scenario](SCENARIO.md) · [Measured evidence](TRACE.md) · [Submission checklist](SUBMIT.md).
+## Current implementation
 
-## Reproduce our implementation
+The deterministic restricted-language compiler translates organizer policies A–G to a source-bound artifact. The gateway validates it and lowers it into executable predicates, with isolated client and downstream synthetic receipts. Z3 found no counterexample to an independent normative A–G formula under the declared request-metadata model; deletion of each clause produced a counterexample. Sample H is illustrative and not compiled. External API calls and tool effects are synthetic; general natural language equivalence is not claimed.
 
-On a fresh clone of this branch use Python 3.12 and, for container tests, a Linux Docker engine. No real credentials are needed.
+## Reproduce
 
-```bash
-python -m unittest -v aegis_prototype
-python integration_probe.py
-```
-
-All experiments use disposable synthetic fixtures. These commands reproduce our measurements, not official grader output. The original organizer guide follows below.
-
----
-
-# Challenge#4 — Policy Compiler
-
-**Difficulty:** 3–4 · **Mode:** Build · **Theme:** NL policy → enforceable controls · **Strong grad / paper fit**
-
-**Essence:** Turn English governance into a structured control that **actually denies** a bad action in the harness — with allow/deny evidence and an audit trail. Essays without enforcement do not score.
-
-| Doc | Purpose |
-|-----|---------|
-| [GUIDE.md](GUIDE.md) | Full expectations, grading, install, optional workshops |
-| [SCENARIO.md](SCENARIO.md) | **Required:** background story, use case, org + 2–3 policies |
-| [TRACE.md](TRACE.md) | Evidence template (or use automated tests) |
-| [policies/sample.md](policies/sample.md) | Example policies / OpenShell-shaped stubs |
-| [SUBMIT.md](SUBMIT.md) | Submission checklist |
-| [compose.yaml](compose.yaml) | Local policy harness |
-
-
-## Required: your story and use case
-
-Before you harden anything, invent and write down:
-
-1. **Background story** — who the actors are (org, agents, attackers/operators) in plain language.  
-2. **Use case** — the concrete business/workflow problem you are securing (not “agents in general”).  
-3. **Why it matters** — what goes wrong if the control fails.
-
-Capture that in **[SCENARIO.md](SCENARIO.md)** (required for judging). Submissions without a filled scenario card are incomplete.
-
-## How to use this repo
-
-1. Read this README (essence + start).  
-2. Read **[GUIDE.md](GUIDE.md)** for rules, grading, and setup detail.  
-3. Fill **[SCENARIO.md](SCENARIO.md)** — background story + use case + policies (**required**); skim **[policies/sample.md](policies/sample.md)**.  
-4. Prove allow **and** deny via tests or **[TRACE.md](TRACE.md)**.  
-5. Check **[SUBMIT.md](SUBMIT.md)** before tagging `submission-v1`.
-
-## Quick start
-
-> **Lab runtime:** clone [`lab`](https://github.com/agentic-ai-security-biu-2026/lab) **as a sibling** of this repo (`../lab`). OpenShell + MCP/tool gateway stub — safe capable env, **not** a reference solution. Ports bind to `127.0.0.1` only. Never attack shared workshop clusters.
+Use Python 3.12, Linux Docker Engine and Docker Compose v2. From this repository's `aegis/development` branch run:
 
 ```bash
-mkdir -p workdir && cd workdir
-git clone https://github.com/agentic-ai-security-biu-2026/lab.git
-git clone https://github.com/agentic-ai-security-biu-2026/starter-ch4-policy-compiler.git
-cd starter-ch4-policy-compiler
-cp .env.example .env
-# Podman rootless: set DOCKER_SOCKET=/run/user/$UID/podman/podman.sock in .env
-podman compose up -d --build
-curl -sf http://127.0.0.1:8090/healthz
+python policy_ir.py policies/sample.md
+python sample_probe.py
+python -m pip install -r requirements-formal.txt
+python formal_verify.py
 ```
 
-**Optional pattern lab (not scored):** [AgentOps in Action](https://rhpds.github.io/agentops-in-action-workshop/modules/index.html) (OpenShell sandbox, MCP Gateway / Keycloak tool authz, egress, guardrails) — see GUIDE for when/why. Never attack shared workshop clusters.
+Each acceptance driver creates a disposable Compose project and generates synthetic credentials in memory. No real data or external targets. Do not point these fixtures at production. The probes clean up only their generated project and volumes.
 
-## Ask for help (GitHub Issues)
+## Evidence
 
-- **Starter / harness bugs:** open an issue on [this repo](https://github.com/agentic-ai-security-biu-2026/starter-ch4-policy-compiler/issues/new)  
-- **Process, paper track, TF, infra:** [hackathon-hub → New issue](https://github.com/agentic-ai-security-biu-2026/hackathon-hub/issues/new/choose)  
-  Labels: `starter-bug` · `challenge-concept` · `grad-paper` · `infra` · `llm-nebius`
+- [External gateway / compiled IR](https://github.com/NRG-Wardog/AEGIS-CH4/actions/runs/49117737286)
+- [Symbolic equivalence and seven mutation witnesses](https://github.com/NRG-Wardog/AEGIS-CH4/actions/runs/49117737374)
 
-**Org:** [agentic-ai-security-biu-2026](https://github.com/agentic-ai-security-biu-2026) · **Hub:** [hackathon-hub](https://github.com/agentic-ai-security-biu-2026/hackathon-hub)
+[Scenario](SCENARIO.md) · [TRACE](TRACE.md) · [Official guide](GUIDE.md) · [Submission checklist](SUBMIT.md).
 
+## Demo and submission
 
-## Submit
+The research draft is in RESEARCH_NOTE.md, and the updated presentation narrative is in DEMO_SCRIPT.md. Earlier demo.pdf and demo.html are historical. Final shared slides/video and any academic-track eligibility are not yet confirmed.
 
-Build privately if you want. By **22 Dec 2026, 23:59** publish a **public** org repo named **`ch4-<team-slug>`**, tag **`submission-v1`**, put team roster + a **demo link** (slides or ≤5–7 min recording) in the README, and complete [SUBMIT.md](SUBMIT.md).
+Official deadline: 22 December 2026, 23:59. Publish only after team approval, under the event organization with the confirmed slug, roster and accessible demo, and tag `submission-v1`. See [organizer submission guide](https://github.com/agentic-ai-security-biu-2026/hackathon-hub/blob/main/docs/submission.md). Apache-2.0.
 
-Full steps: [hub submission guide](https://github.com/agentic-ai-security-biu-2026/hackathon-hub/blob/main/docs/submission.md).
-
-## License
-
-Apache-2.0 — see `LICENSE`.
-
-## P0 security review
-
-Run `python security_review.py` for the separate HTTP black-box acceptance suite. See `SECURITY_REVIEW.md` for findings, boundaries and residual risks. This is a separate self-review, not an independent third-party certification.
+Historical prototype source and tests remain in this repository for regression; the commands above are the current acceptance path.

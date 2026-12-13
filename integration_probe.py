@@ -18,7 +18,7 @@ def validate_tool(p,operator=False):
     if not all(isinstance(p[k],str) and 0<len(p[k])<=128 for k in ("id","tool")) or not isinstance(p.get("args",{}),dict):raise ValueError("invalid tool fields")
 def serve():
     agent=os.environ["AGENT_TOKEN"];operator=os.environ["OPERATOR_TOKEN"]
-    rules=compile_rules(POLICIES);g=Gateway(rules)
+    rules=compile_rules(POLICIES);g=Gateway(rules,state_path=os.environ.get('APPROVAL_DB'))
     lock=threading.Lock()
     receipt=Path(os.environ["FIXTURE_RECEIPTS"])
     def bound(p):

@@ -1,0 +1,19 @@
+name: AEGIS P1 composed policy and recovery
+on:
+  push:
+    branches: [aegis/development]
+    paths: [aegis_prototype.py, integration_probe.py, p1_probe.py, '.github/workflows/p1.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  p1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 p1_probe.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p1-evidence
+          path: p1-evidence.json

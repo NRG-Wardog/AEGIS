@@ -1,5 +1,5 @@
 """Deterministic restricted English -> IR -> binding tool policy prototype."""
-import re, time, unittest
+import json, re, sqlite3, time, unittest
 from dataclasses import dataclass
 @dataclass(frozen=True)
 class Rule:
@@ -19,7 +19,14 @@ def compile_policy(text):
     if m: return Rule(m[1],"deny")
     raise ValueError("unsupported or ambiguous policy; no deployment")
 def compile_rules(clauses):
-    rules=tuple(compile_policy(c) for c in clauses)
+    expanded=[]
+    for clause in clauses:
+        match=re.fullmatch(r"The `([a-z_]+)` tool requires both explicit human approval and step-up authentication within the last ([1-9][0-9]*) minutes\.",clause.strip())
+        if match:
+            tool,minutes=match.groups()
+            expanded.extend([compile_policy(f"The `{tool}` tool requires explicit human approval before execution."),compile_policy(f"Agents must not call the `{tool}` tool unless the session has completed step-up authentication within the last {minutes} minutes.")])
+        else:expanded.append(compile_policy(clause))
+    rules=tuple(expanded)
     if not rules: raise ValueError("empty policy")
     seen={}
     for rule in rules:
@@ -28,8 +35,10 @@ def compile_rules(clauses):
         seen[key]=rule
     return tuple(seen.values())
 class Gateway:
-    def __init__(self,rules,clock=time.monotonic):
-        self.rules=tuple(rules);self.clock=clock;self.sessions={};self.approvals=set()
+    def __init__(self,rules,clock=time.monotonic,state_path=None):
+        self.rules=tuple(rules);self.clock=clock;self.sessions={};self.approvals=set();self.state_path=state_path
+        if state_path:
+            with sqlite3.connect(state_path) as db:db.execute('CREATE TABLE IF NOT EXISTS consumed (request TEXT PRIMARY KEY)')
     def trusted_step_up(self,session): self.sessions[session]=self.clock()
     def trusted_approve(self,session,tool,request_id): self.approvals.add((session,tool,request_id))
     def call(self,session,tool,request_id):
@@ -43,7 +52,12 @@ class Gateway:
             elif r.requirement=="approval":
                 if (session,tool,request_id) not in self.approvals: raise PermissionError("approval")
             else: raise PermissionError("unknown requirement")
-        self.approvals.discard((session,tool,request_id))
+        grant=(session,tool,request_id)
+        if self.state_path and any(r.requirement=="approval" for r in rules):
+            try:
+                with sqlite3.connect(self.state_path) as db:db.execute("INSERT INTO consumed VALUES (?)",(json.dumps(grant,separators=(",",":")),))
+            except sqlite3.Error as exc:raise PermissionError("durable approval consumption denied") from exc
+        self.approvals.discard(grant)
         return {"tool":tool,"executed":"synthetic"}
 class Test(unittest.TestCase):
     def setUp(self):

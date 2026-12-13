@@ -22,6 +22,7 @@ def serve():
                 n=int(self.headers.get("Content-Length","0"))
                 if not 0<n<=4096:raise ValueError()
                 p=json.loads(self.rfile.read(n))
+                if not isinstance(p,dict):raise ValueError("object required")
                 if self.path=="/operator":
                     if not hmac.compare_digest(auth,"Bearer "+operator):return send(self,401,{"denied":True})
                     with lock:
@@ -58,7 +59,11 @@ def probe():
                 concurrent=list(pool.map(lambda _:call("/tool",mail,agent),range(4)))
             checks["concurrent_approval"]=sorted(concurrent)
             checks["mail_replay"]=call("/tool",mail,agent)
-            assert list(checks.values())==[403,401,200,403,403,[200,403,403,403],403],checks
+            denied={"tool":"export_customers","id":"x"}
+            assert call("/operator",{"action":"approve",**denied},operator)==200
+            checks["explicit_deny"]=call("/tool",denied,agent)
+            checks["unregistered"]=call("/tool",{"tool":"unknown","id":"u"},agent)
+            assert list(checks.values())==[403,401,200,403,403,[200,403,403,403],403,403,403],checks
             receipts=[json.loads(line) for line in (Path(d)/"receipts.jsonl").read_text().splitlines()]
             assert [r["tool"] for r in receipts]==["wire_transfer","send_mail"] and receipts[1]["args"]==mail["args"]
             print(json.dumps({"policies":POLICIES,"IR":[dataclasses.asdict(compile_policy(x)) for x in POLICIES],"HTTP":checks,"observed_fixture_receipts":receipts},indent=2))

@@ -24,12 +24,18 @@ class Engine:
     def __init__(self,ir,state,clock=lambda:dt.datetime.now(dt.timezone.utc)):
         self.ir=ir;self.state=state;self.clock=clock;self.lock=threading.RLock()
         self.step=None;self.ended=False;self.approvals=set();self.provenance={}
-        with sqlite3.connect(state) as c:c.execute("CREATE TABLE IF NOT EXISTS consumed (digest TEXT PRIMARY KEY)")
+        with sqlite3.connect(state) as c:
+            c.execute("CREATE TABLE IF NOT EXISTS consumed (digest TEXT PRIMARY KEY)")
+            c.execute("CREATE TABLE IF NOT EXISTS session_state (id TEXT PRIMARY KEY, ended INTEGER NOT NULL)")
+            c.execute("INSERT OR IGNORE INTO session_state VALUES ('agent',0)")
+            self.ended=bool(c.execute("SELECT ended FROM session_state WHERE id='agent'").fetchone()[0])
     def operator(self,p):
         with self.lock:
             a=p.get("action")
             if a=="step_up" and set(p)=={"action"} and not self.ended:self.step=self.clock();return
-            if a=="end" and set(p)=={"action"}:self.ended=True;self.approvals.clear();self.step=None;return
+            if a=="end" and set(p)=={"action"}:
+                with sqlite3.connect(self.state) as c:c.execute("UPDATE session_state SET ended=1 WHERE id='agent'")
+                self.ended=True;self.approvals.clear();self.step=None;return
             if a=="approve" and set(p)=={"action","request"} and valid(p["request"]) and not self.ended:self.approvals.add(digest(p["request"]));return
             if a=="review" and set(p)=={"action","skill","author","capability_summary","review_id"} and all(isinstance(v,str) and 0<len(v)<=200 for v in p.values()):
                 self.provenance[p["skill"]]={k:p[k] for k in ("author","capability_summary","review_id")};return
@@ -38,6 +44,7 @@ class Engine:
         if not valid(p):raise ValueError("request")
         t=p["tool"];a=p["args"];key=digest(p);requires=False
         with self.lock:
+            if self.ended and TOOLS[t]["elevated"] and any(r["kind"]=="session_end" for r in self.ir["controls"]):return False,"session_end"
             for r in self.ir["controls"]:
                 k=r["kind"];v=r["params"]
                 if k=="tool_deny" and t==v["tool"]:return False,k

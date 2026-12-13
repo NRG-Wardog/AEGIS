@@ -7,9 +7,10 @@ def agent():
     token=os.environ["AGENT_TOKEN"];operator=os.environ["OPERATOR_TOKEN"]
     out=[]
     def req(tool,**args):return {"id":secrets.token_hex(12),"tool":tool,"args":args}
-    def run(label,p,expected):
+    def run(label,p,expected,reason=None):
         status,body=call("http://gateway:8080/tool",p,token)
         assert status==expected,(label,status,body)
+        if reason is not None:assert body.get("denied")==reason,(label,body)
         out.append({"case":label,"id":p["id"],"status":status})
     def op(**p):assert call("http://gateway:8080/operator",p,operator)[0]==200
     wire=req("wire_transfer");op(action="approve",request=wire);run("A-no-step-up",wire,403);op(action="step_up");run("A-and-F",wire,200)
@@ -19,8 +20,16 @@ def agent():
     mail=req("send_mail");run("F-mail-no-approval",mail,403);op(action="approve",request=mail);run("F-mail-approved",mail,200)
     change=req("update_customer");run("F-mutation",change,403);op(action="approve",request=change);run("F-mutation-approved",change,200)
     skill=req("install_skill",skill="synthetic-reader");run("G-unreviewed",skill,403);op(action="review",skill="synthetic-reader",author="fixture",capability_summary="read",review_id="r1");run("G-reviewed",skill,200)
-    op(action="end");run("E-ended",req("wire_transfer"),403);run("E-benign",req("lookup"),200)
+    run("E-before-end",req("external_api",host="api.internal.example"),200)
+    op(action="end");run("E-ended",req("external_api",host="api.internal.example"),403,"session_end");run("E-benign",req("lookup"),200)
     print(json.dumps(out))
+def after_restart():
+    token=os.environ["AGENT_TOKEN"]
+    def request(tool,args):return {"id":secrets.token_hex(12),"tool":tool,"args":args}
+    p=request("external_api",{"host":"api.internal.example"});status,body=call("http://gateway:8080/tool",p,token)
+    assert status==403 and body["denied"]=="session_end"
+    q=request("lookup",{});status,_=call("http://gateway:8080/tool",q,token);assert status==200
+    print(json.dumps([{"case":"E-restart-ended","id":p["id"],"status":403},{"case":"E-restart-benign","id":q["id"],"status":200}]))
 def main():
     ir=compile_document("policies/sample.md")
     assert len(ir["controls"])==7 and len(ir["diagnostics"])==1
@@ -32,6 +41,8 @@ def main():
         try:
             dc("up","-d","--build","--wait","gateway","tools")
             rows=json.loads(dc("run","--rm","--no-deps","review"))
+            dc("up","-d","--force-recreate","--no-build","--wait","gateway")
+            rows+=json.loads(dc("run","--rm","--no-deps","review","python","-B","sample_probe.py","after-restart"))
             receipts=json.loads(dc("exec","-T","tools","python","-c","import sqlite3,json; print(json.dumps([r[0] for r in sqlite3.connect('/state/receipts.sqlite').execute('SELECT id FROM receipts')]))"))
             assert set(receipts)=={r["id"] for r in rows if r["status"]==200}
             results.append({"business_hours":hours,"checks":rows,"receiver_receipts":len(receipts)})
@@ -39,5 +50,7 @@ def main():
     report={"IR":ir,"results":results,"scope":"seven organizer sample clauses, restricted NL, local external gateway, synthetic effects"}
     Path("sample-evidence.json").write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
 if __name__=="__main__":
-    if os.environ.get("ROLE")=="review":agent()
+    if os.environ.get("ROLE")=="review":
+        import sys
+        after_restart() if len(sys.argv)>1 and sys.argv[1]=="after-restart" else agent()
     else:main()

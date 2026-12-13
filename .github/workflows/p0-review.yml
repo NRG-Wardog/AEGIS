@@ -1,0 +1,37 @@
+name: AEGIS P0 review and browser acceptance
+on:
+  push:
+    branches: [aegis/development]
+    paths: [security_review.py, integration_probe.py, aegis_prototype.py, demo.html, demo_browser_test.cjs, '.github/workflows/p0-review.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 security_review.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: security-review
+          path: security-review-evidence.json
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --no-package-lock playwright@1.51.1
+      - run: npx playwright install chromium --with-deps
+      - run: node demo_browser_test.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo-browser-evidence
+          path: |
+            demo-browser.png
+            demo-browser-mobile.png
+            demo-browser-evidence.json

@@ -1,6 +1,6 @@
 FROM python:3.12-slim
 WORKDIR /app
-COPY policy_ir.py policy_runtime.py sample_probe.py /app/
+COPY policy_ir.py predicate_ir.py policy_runtime.py sample_probe.py /app/
 COPY policies/sample.md /app/policies/sample.md
 RUN mkdir /state /policy && touch /state/.keep /policy/.keep && chown -R 65534:65534 /state /policy
 USER 65534:65534

@@ -4,6 +4,7 @@ import datetime as dt,hashlib,hmac,json,os,secrets,sqlite3,sys,threading,urllib.
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from policy_ir import load_artifact
+from predicate_ir import lower,decision
 TOOLS={"wire_transfer":{"mutates":True,"elevated":True},"send_mail":{"mutates":False,"elevated":True},"update_customer":{"mutates":True,"elevated":True},"lookup":{"mutates":False,"elevated":False},"read_pii":{"mutates":False,"elevated":False},"route_pan":{"mutates":False,"elevated":False},"route_public":{"mutates":False,"elevated":False},"external_api":{"mutates":False,"elevated":True},"install_skill":{"mutates":False,"elevated":True}}
 FIELDS={"read_pii":"PII","route_pan":"PAN","route_public":"PUBLIC"}
 def canonical(p):return json.dumps(p,sort_keys=True,separators=(",",":"),allow_nan=False)
@@ -24,7 +25,7 @@ class Engine:
     def __init__(self,ir,state,clock=lambda:dt.datetime.now(dt.timezone.utc)):
         supported={"tool_allow","tool_deny","step_up","data_route","business_hours","egress_approval","session_end","human_approval","provenance"}
         if not ir.get("controls") or any(r["kind"] not in supported for r in ir["controls"]):raise ValueError("unsupported IR")
-        self.ir=ir;self.state=state;self.clock=clock;self.lock=threading.RLock()
+        self.ir=ir;self.state=state;self.clock=clock;self.lock=threading.RLock();self.checks,self.required=lower(ir,TOOLS)
         self.step=None;self.ended=False;self.approvals=set();self.provenance={}
         with sqlite3.connect(state) as c:
             c.execute("CREATE TABLE IF NOT EXISTS consumed (digest TEXT PRIMARY KEY)")
@@ -44,21 +45,17 @@ class Engine:
             raise ValueError("operator event")
     def decide(self,p):
         if not valid(p):raise ValueError("request")
-        t=p["tool"];a=p["args"];key=digest(p);requires=False
+        t=p["tool"];a=p["args"];key=digest(p)
         with self.lock:
-            if self.ended and TOOLS[t]["elevated"] and any(r["kind"]=="session_end" for r in self.ir["controls"]):return False,"session_end"
-            for r in self.ir["controls"]:
-                k=r["kind"];v=r["params"]
-                if k=="tool_deny" and t==v["tool"]:return False,k
-                if k=="step_up" and t==v["tool"] and (self.step is None or not 0<=(self.clock()-self.step).total_seconds()<=v["seconds"]):return False,k
-                if k=="data_route" and FIELDS.get(t)==v["classification"] and a.get("destination") in v["destinations"]:return False,k
-                if k=="business_hours" and FIELDS.get(t)==v["classification"]:
-                    now=self.clock().astimezone(dt.timezone.utc)
-                    if now.weekday() not in v["weekdays"] or not v["start_hour"]<=now.hour<v["end_hour"]:return False,k
-                if k=="egress_approval" and t=="external_api" and a["host"] not in v["allowlist"]:requires=True
-                if k=="session_end" and TOOLS[t]["elevated"] and self.ended:return False,k
-                if k=="human_approval" and (t in v["tools"] or v["mutates"] and TOOLS[t]["mutates"]):requires=True
-                if k=="provenance" and t=="install_skill" and a["skill"] not in self.provenance:return False,k
+            now=self.clock()
+            utc=now.astimezone(dt.timezone.utc)
+            ctx={"tool":t,"classification":FIELDS.get(t,"PUBLIC"),"destination":a.get("destination",""),
+                 "host":a.get("host",""),"weekday":utc.weekday(),"hour":utc.hour,
+                 "step_exists":self.step is not None,"age":(now-self.step).total_seconds() if self.step is not None else 0,
+                 "ended":self.ended,"approved":key in self.approvals,"reviewed":a.get("skill") in self.provenance,
+                 "mutates":TOOLS[t]["mutates"],"elevated":TOOLS[t]["elevated"]}
+            allowed,reason,requires=decision(self.checks,self.required,ctx)
+            if not allowed:return False,reason
             if requires:
                 if key not in self.approvals:return False,"approval"
                 try:

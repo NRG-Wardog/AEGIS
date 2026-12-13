@@ -1,12 +1,6 @@
-# Scenario card — Challenge#4 (required)
-
-**Judges expect a team-invented background story and a specific use case** — which org/governance problem your policies address. Synthetic data only.
-
-1. **Background story** (who / where / what is at stake):  
-2. **Use case** (the concrete workflow you are securing):  
-3. **Imagined organization** (sector + size): e.g. mid-size hospital IT, regional bank, ministry digital service  
-4. **Policy 1** (paste NL + intended control):  
-5. **Policy 2**:  
-6. **(Optional) Policy 3**:  
-7. **Who is harmed if enforcement fails?**  
-8. **Grad/paper angle** (optional): research question in one sentence  
+# Scenario — AEGIS Policy Compiler
+A fictional regional bank uses an assistant to prepare customer correspondence and requests for payments. Governance wants auditable controls independent of model decisions.
+1. Agents must not call the `wire_transfer` tool unless the session has completed step-up authentication within the last 5 minutes.
+2. The `send_mail` tool requires explicit human approval before execution.
+A deterministic restricted-English parser maps the clauses to tool-specific IR; an external gateway uses trusted operator events rather than agent-supplied claims. Unknown policy syntax fails closed. The synthetic HTTP probe tests denial without approval/step-up, allowed calls after trusted events, agent attempts to impersonate the operator, and sequential approval replay. [CI evidence](https://github.com/NRG-Wardog/starter-ch4-policy-compiler/actions/runs/49102525509).
+The research question is how to preserve policy intent through a deterministic auditable compilation pipeline, including rejecting ambiguity. Residual risks: restricted grammar, synthetic tools, approval not yet bound to a full canonical payload, concurrency not yet certified, no official lab integration.

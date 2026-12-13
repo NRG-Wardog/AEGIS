@@ -1,5 +1,5 @@
 """Deterministic restricted English -> IR -> binding tool policy prototype."""
-import json, re, sqlite3, time, unittest
+import json, re, sqlite3, threading, time, unittest
 from dataclasses import dataclass
 @dataclass(frozen=True)
 class Rule:
@@ -8,7 +8,7 @@ class Rule:
     seconds: int|None=None
 def compile_policy(text):
     text=text.strip()
-    m=re.fullmatch(r"Agents must not call the `([a-z_]+)` tool unless the session has completed step-up authentication within the last ([1-9][0-9]*) minutes\.",text)
+    m=re.fullmatch(r"Agents(?: serving retail banking customers)? must not call the `([a-z_]+)` tool unless the session has completed step-up authentication within the last ([1-9][0-9]*) minutes\.",text)
     if m:
         minutes=int(m[2])
         if not 1<=minutes<=1440: raise ValueError("invalid policy window")
@@ -17,6 +17,8 @@ def compile_policy(text):
     if m: return Rule(m[1],"approval")
     m=re.fullmatch(r"Agents must never call the `([a-z_]+)` tool\.",text)
     if m: return Rule(m[1],"deny")
+    m=re.fullmatch(r"Agents may call the `([a-z_]+)` tool\.",text)
+    if m:return Rule(m[1],"allow")
     raise ValueError("unsupported or ambiguous policy; no deployment")
 def compile_rules(clauses):
     expanded=[]
@@ -36,12 +38,16 @@ def compile_rules(clauses):
     return tuple(seen.values())
 class Gateway:
     def __init__(self,rules,clock=time.monotonic,state_path=None):
-        self.rules=tuple(rules);self.clock=clock;self.sessions={};self.approvals=set();self.state_path=state_path
+        self.rules=tuple(rules);self.clock=clock;self.sessions={};self.approvals=set();self.state_path=state_path;self._lock=threading.RLock()
         if state_path:
             with sqlite3.connect(state_path) as db:db.execute('CREATE TABLE IF NOT EXISTS consumed (request TEXT PRIMARY KEY)')
-    def trusted_step_up(self,session): self.sessions[session]=self.clock()
-    def trusted_approve(self,session,tool,request_id): self.approvals.add((session,tool,request_id))
+    def trusted_step_up(self,session):
+        with self._lock:self.sessions[session]=self.clock()
+    def trusted_approve(self,session,tool,request_id):
+        with self._lock:self.approvals.add((session,tool,request_id))
     def call(self,session,tool,request_id):
+        with self._lock:return self._call(session,tool,request_id)
+    def _call(self,session,tool,request_id):
         rules=[r for r in self.rules if r.tool==tool]
         if not rules: raise PermissionError("unknown tool")
         for r in rules:
@@ -51,7 +57,7 @@ class Gateway:
                 if stamp is None or not 0<=self.clock()-stamp<=r.seconds: raise PermissionError("step-up")
             elif r.requirement=="approval":
                 if (session,tool,request_id) not in self.approvals: raise PermissionError("approval")
-            else: raise PermissionError("unknown requirement")
+            elif r.requirement!="allow": raise PermissionError("unknown requirement")
         grant=(session,tool,request_id)
         if self.state_path and any(r.requirement=="approval" for r in rules):
             try:

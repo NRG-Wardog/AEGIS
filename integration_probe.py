@@ -80,7 +80,7 @@ def probe():
             assert list(checks.values())==[403,401,200,403,403,[200,403,403,403],403,403,403],checks
             receipts=[json.loads(line) for line in (Path(d)/"receipts.jsonl").read_text().splitlines()]
             assert [r["tool"] for r in receipts]==["wire_transfer","send_mail"] and receipts[1]["args"]==mail["args"]
-            print(json.dumps({"policies":POLICIES,"IR":[dataclasses.asdict(compile_policy(x)) for x in POLICIES],"HTTP":checks,"observed_fixture_receipts":receipts},indent=2))
+            print(json.dumps({"policies":POLICIES,"IR":[dataclasses.asdict(rule) for rule in compile_rules(POLICIES)],"HTTP":checks,"observed_fixture_receipts":receipts},indent=2))
         finally:p.terminate();p.wait(timeout=5)
 if __name__=="__main__":
     if len(sys.argv)>1:serve()

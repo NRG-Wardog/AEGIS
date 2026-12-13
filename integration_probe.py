@@ -1,13 +1,15 @@
 """Policy compiler exercised through separate gateway process; synthetic tools."""
-import dataclasses,hmac,json,os,secrets,subprocess,sys,urllib.request,urllib.error,hashlib,threading
+import dataclasses,hmac,json,os,secrets,subprocess,sys,urllib.request,urllib.error,hashlib,threading,tempfile
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from aegis_prototype import compile_policy,Gateway
-POLICIES=["Agents must not call the `wire_transfer` tool unless the session has completed step-up authentication within the last 5 minutes.","The `send_mail` tool requires explicit human approval before execution."]
+POLICIES=[line.strip() for line in Path(os.environ.get("POLICY_FILE",str(Path(__file__).with_name("policies")/"aegis.txt"))).read_text().splitlines() if line.strip()]
 def serve():
     agent=os.environ["AGENT_TOKEN"];operator=os.environ["OPERATOR_TOKEN"]
     rules=[compile_policy(p) for p in POLICIES];g=Gateway(rules)
     lock=threading.Lock()
+    receipt=Path(os.environ["FIXTURE_RECEIPTS"])
     def bound(p):
         return hashlib.sha256(json.dumps([p["id"],p["tool"],p.get("args",{})],sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
     def send(h,code,obj):
@@ -30,13 +32,14 @@ def serve():
                 if self.path!="/tool" or not hmac.compare_digest(auth,"Bearer "+agent):return send(self,401,{"denied":True})
                 with lock:
                     result=g.call("agent",p["tool"],bound(p))
+                    with receipt.open("a") as out:out.write(json.dumps({"tool":p["tool"],"id":p["id"],"args":p.get("args",{})},sort_keys=True)+"\n")
                 return send(self,200,result)
             except PermissionError:return send(self,403,{"denied":True})
             except (ValueError,TypeError,KeyError):return send(self,400,{"error":"invalid"})
     s=ThreadingHTTPServer(("127.0.0.1",0),Handler);print(s.server_address[1],flush=True);s.serve_forever()
 def probe():
     agent=secrets.token_hex(32);operator=secrets.token_hex(32)
-    with subprocess.Popen([sys.executable,__file__,"serve"],env={**os.environ,"AGENT_TOKEN":agent,"OPERATOR_TOKEN":operator},stdout=subprocess.PIPE,text=True) as p:
+    with tempfile.TemporaryDirectory() as d, subprocess.Popen([sys.executable,__file__,"serve"],env={**os.environ,"AGENT_TOKEN":agent,"OPERATOR_TOKEN":operator,"FIXTURE_RECEIPTS":str(Path(d)/"receipts.jsonl")},stdout=subprocess.PIPE,text=True) as p:
         try:
             port=int(p.stdout.readline())
             def call(path,body,token):
@@ -56,7 +59,9 @@ def probe():
             checks["concurrent_approval"]=sorted(concurrent)
             checks["mail_replay"]=call("/tool",mail,agent)
             assert list(checks.values())==[403,401,200,403,403,[200,403,403,403],403],checks
-            print(json.dumps({"policies":POLICIES,"IR":[dataclasses.asdict(compile_policy(x)) for x in POLICIES],"HTTP":checks},indent=2))
+            receipts=[json.loads(line) for line in (Path(d)/"receipts.jsonl").read_text().splitlines()]
+            assert [r["tool"] for r in receipts]==["wire_transfer","send_mail"] and receipts[1]["args"]==mail["args"]
+            print(json.dumps({"policies":POLICIES,"IR":[dataclasses.asdict(compile_policy(x)) for x in POLICIES],"HTTP":checks,"observed_fixture_receipts":receipts},indent=2))
         finally:p.terminate();p.wait(timeout=5)
 if __name__=="__main__":
     if len(sys.argv)>1:serve()

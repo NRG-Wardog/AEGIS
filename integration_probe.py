@@ -1,0 +1,52 @@
+"""Policy compiler exercised through separate gateway process; synthetic tools."""
+import dataclasses,hmac,json,os,secrets,subprocess,sys,urllib.request,urllib.error
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from aegis_prototype import compile_policy,Gateway
+POLICIES=["Agents must not call the `wire_transfer` tool unless the session has completed step-up authentication within the last 5 minutes.","The `send_mail` tool requires explicit human approval before execution."]
+def serve():
+    agent=os.environ["AGENT_TOKEN"];operator=os.environ["OPERATOR_TOKEN"]
+    rules=[compile_policy(p) for p in POLICIES];g=Gateway(rules)
+    def send(h,code,obj):
+        raw=json.dumps(obj).encode();h.send_response(code);h.send_header("Content-Length",str(len(raw)));h.end_headers();h.wfile.write(raw)
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*a):pass
+        def do_POST(self):
+            auth=self.headers.get("Authorization","")
+            try:
+                n=int(self.headers.get("Content-Length","0"))
+                if not 0<n<=4096:raise ValueError()
+                p=json.loads(self.rfile.read(n))
+                if self.path=="/operator":
+                    if not hmac.compare_digest(auth,"Bearer "+operator):return send(self,401,{"denied":True})
+                    if p["action"]=="step_up":g.trusted_step_up("agent")
+                    elif p["action"]=="approve":g.trusted_approve("agent",p["tool"],p["id"])
+                    else:raise ValueError()
+                    return send(self,200,{"ok":True})
+                if self.path!="/tool" or not hmac.compare_digest(auth,"Bearer "+agent):return send(self,401,{"denied":True})
+                return send(self,200,g.call("agent",p["tool"],p["id"]))
+            except PermissionError:return send(self,403,{"denied":True})
+            except (ValueError,TypeError,KeyError):return send(self,400,{"error":"invalid"})
+    s=ThreadingHTTPServer(("127.0.0.1",0),Handler);print(s.server_address[1],flush=True);s.serve_forever()
+def probe():
+    agent=secrets.token_hex(32);operator=secrets.token_hex(32)
+    with subprocess.Popen([sys.executable,__file__,"serve"],env={**os.environ,"AGENT_TOKEN":agent,"OPERATOR_TOKEN":operator},stdout=subprocess.PIPE,text=True) as p:
+        try:
+            port=int(p.stdout.readline())
+            def call(path,body,token):
+                req=urllib.request.Request(f"http://127.0.0.1:{port}"+path,data=json.dumps(body).encode(),headers={"Authorization":"Bearer "+token})
+                try:
+                    with urllib.request.urlopen(req,timeout=3) as r:return r.status
+                except urllib.error.HTTPError as e:return e.code
+            wire={"tool":"wire_transfer","id":"w"};mail={"tool":"send_mail","id":"m"}
+            checks={"wire_no_stepup":call("/tool",wire,agent),"fake_operator":call("/operator",{"action":"step_up"},agent)}
+            assert call("/operator",{"action":"step_up"},operator)==200
+            checks["wire_stepup"]=call("/tool",wire,agent)
+            checks["mail_no_approval"]=call("/tool",mail,agent)
+            assert call("/operator",{"action":"approve",**mail},operator)==200
+            checks["mail_approved"]=call("/tool",mail,agent);checks["mail_replay"]=call("/tool",mail,agent)
+            assert list(checks.values())==[403,401,200,403,200,403],checks
+            print(json.dumps({"policies":POLICIES,"IR":[dataclasses.asdict(compile_policy(x)) for x in POLICIES],"HTTP":checks},indent=2))
+        finally:p.terminate();p.wait(timeout=5)
+if __name__=="__main__":
+    if len(sys.argv)>1:serve()
+    else:probe()

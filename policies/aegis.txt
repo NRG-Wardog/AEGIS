@@ -1,2 +1,3 @@
 Agents must not call the `wire_transfer` tool unless the session has completed step-up authentication within the last 5 minutes.
 The `send_mail` tool requires explicit human approval before execution.
+Agents must never call the `export_customers` tool.

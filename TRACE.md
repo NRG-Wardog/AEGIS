@@ -8,3 +8,7 @@ Residual: restricted English grammar; trusted operator is simulated; synthetic r
 ## Later verified hardening
 
 Policy-set semantic validation rejects conflicting duplicate time windows and applies explicit deny precedence. Tests and HTTP integration passed at `ab4ef50d8841a97121fed6d7b295950b70f4d7b1` ([unit CI](https://github.com/NRG-Wardog/starter-ch4-policy-compiler/actions/runs/49105641987), [integration CI](https://github.com/NRG-Wardog/starter-ch4-policy-compiler/actions/runs/49105641983)). Two policy-file clauses remain the demonstrated end-to-end cases.
+
+## Final third-policy acceptance
+
+Verified commit `719de68ed82d876bb126a99838da6c10dc88621f`: [CI](https://github.com/NRG-Wardog/starter-ch4-policy-compiler/actions/runs/49106386023). Third English policy explicitly forbids export_customers; the gateway returns explicit_deny=403 even after a simulated trusted operator approval. An unregistered tool returns unregistered=403. The original two policy cases, atomic approval consumption and receipt assertions also pass. Three policy clauses are now exercised end to end.

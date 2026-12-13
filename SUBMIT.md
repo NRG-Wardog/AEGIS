@@ -34,3 +34,5 @@ Full process: [hub submission guide](https://github.com/agentic-ai-security-biu-
 - [ ] Final team roster / event org / submission tag / judge review
 
 Do not mark the original official publication checklist complete until the event organization repository and tag actually exist. See [demo.pdf](demo.pdf) and [TRACE.md](TRACE.md).
+
+- [x] Third policy, explicit deny and unknown-tool rejection demonstrated end to end ([CI](https://github.com/NRG-Wardog/starter-ch4-policy-compiler/actions/runs/49106386023))

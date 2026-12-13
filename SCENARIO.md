@@ -8,3 +8,7 @@ The research question is how to preserve policy intent through a deterministic a
 ## Updated implementation and residual risk
 
 The two demonstrated policies are enforced using canonical payload-bound approvals, atomic consumption and synthetic receipts. Policy-set validation rejects conflicting duplicate time windows and explicit deny takes precedence. Restricted grammar and simulated operator/tool effects remain.
+
+## Final local acceptance
+
+Three English policy clauses are now compiled and enforced: recent step-up, human approval, and unconditional prohibition of customer export. Deny precedence was observed even after an operator approval. The input language remains a constrained English grammar, and all tool effects are synthetic.

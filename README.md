@@ -1,22 +1,35 @@
-# AEGIS — Challenge CH4
- 
-Development candidate. Confirmed roster and event slug pending owner sign-off.
+# AEGIS — Challenge 4: Policy Compiler
 
-## Current implementation
-A restricted policy grammar compiles to a source-bound IR and executable predicates. The external gateway enforces typed requests, per-session authorization and receiver-bound receipt state. The A–G SMT proof covers the declared normalized metadata model, including the conservative PAN destination registry. Policy H is a separate local capability target, not a kernel sandbox. General arbitrary-language equivalence is not claimed.
+**Team:** AEGIS (`@NRG-Wardog`, `@bar19072003`, `@YahavEfrati`, `@binyami8`, `@misskiki29`; final team roster and event slug pending owner sign-off)  
+**Challenge:** Challenge #4 — Policy Compiler ([GUIDE.md](GUIDE.md))  
+**Presentation:** [demo.pdf](demo.pdf) ([slides.html](slides.html)) · **Research Paper (4 pages):** [research-paper.pdf](research-paper.pdf) ([research-paper.html](research-paper.html)) · **Evidence:** [evidence/README.md](evidence/README.md)
+
+## Architecture
+
+A deterministic controlled-NL policy compiler (`policy_ir.py`) lowers banking clauses A–G, controlled paraphrases, and custom policies (`policies/aegis.txt`) into a SHA-256 source-bound typed IR and a single shared predicate algebra (`predicate_ir.py`). Both the containerized external gateway (`policy_runtime.py`) and the generalized Z3 verifier (`formal_verify.py`) evaluate that exact same predicate IR. Policy H is compiled and enforced separately via a local capability broker (`sandbox_target.py`, documented in [SANDBOX_TARGET.md](SANDBOX_TARGET.md); native kernel/OpenShell sandboxing is not claimed).
+
+## Measured Results (Frozen Revision `c909f335968f`)
+
+| Suite / Property | Target | Observed Result |
+| --- | --- | --- |
+| Symbolic equivalence `D ∧ (N ⊕ C)` | `policies/sample.md` (A–G) | **UNSAT** (0 counterexamples; 1103.05 ms Z3) |
+| Single-rule deletion mutations | `policies/sample.md` (A–G) | **7 / 7 SAT** witnesses |
+| Governed tool reachability & composition | `policies/sample.md` (8 tools) | **8 / 8 SAT**; non-payments PAN routing **UNSAT** |
+| Generalized custom policy Z3 check | `policies/aegis.txt` (3 rules) | **PASS** (`export_customers` deny dominance **UNSAT**, 193.89 ms) |
+| Authorization lifecycle & multi-session | `authorization_lifecycle_test.py` | **2 / 2 PASS** (expiry, concurrency, restart) |
+| Isolated Compose acceptance | `sample_probe.py` (A–G + restart) | **PASS** (12/11 exact correlated receipts; post-restart end enforced) |
+| Policy H local capability broker | `sandbox_target_test.py` (Linux Docker) | **23 / 23 cases PASS** (6 allowed receipts; symlinks/hardlinks/replay blocked) |
 
 ## Reproduce
-On Linux with Python 3.12 and Docker Compose v2:
+
+Requires Python 3.12 and Docker Compose v2:
 
 ```bash
-python authorization_lifecycle_test.py
-python sandbox_target_test.py
 python -m pip install -r requirements-formal.txt
 python formal_verify.py
+python authorization_lifecycle_test.py
+python sandbox_target_test.py
 python sample_probe.py
-
 ```
 
-[Scenario](SCENARIO.md) · [Trace](TRACE.md) · [Security scope](SECURITY_REVIEW.md) · [Submission](SUBMIT.md).
-The current CI workflow produces measured artifacts; no prior measurement is a claim about this revision.
-Earlier PDFs and evidence are historical until refreshed from a single passing runtime revision.
+See [SCENARIO.md](SCENARIO.md), [TRACE.md](TRACE.md), [SECURITY_REVIEW.md](SECURITY_REVIEW.md), [SANDBOX_TARGET.md](SANDBOX_TARGET.md), [evidence/formal-evidence.json](evidence/formal-evidence.json), and [SUBMIT.md](SUBMIT.md).

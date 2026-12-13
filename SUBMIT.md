@@ -40,8 +40,8 @@ Full process: [hub submission guide](https://github.com/agentic-ai-security-biu-
 
 Provisional label: AEGIS. Owner-supplied GitHub handles: @NRG-Wardog, @bar19072003, @YahavEfrati, @binyami8, @misskiki29. Official membership and names require team confirmation.
 
-[Archived presentation PDF](https://github.com/NRG-Wardog/AEGIS-CH4/blob/aegis/evidence-20261213-v1/49118514712/current-judging-slides/demo-current.pdf) (private reviewer access). [Evidence archive](https://github.com/NRG-Wardog/AEGIS-CH4/tree/aegis/evidence-20261213-v1).
+Presentation: [demo.pdf](demo.pdf) ([slides.html](slides.html)). Four-page research paper: [research-paper.pdf](research-paper.pdf) ([research-paper.html](research-paper.html)). Evidence manifest: [evidence/README.md](evidence/README.md).
 
-Policy H local capability target: SANDBOX_TARGET.md. The four-page research draft is archived; native OpenShell is not claimed.
+Policy H local capability target: [SANDBOX_TARGET.md](SANDBOX_TARGET.md) (23/23 cases verified in Linux Docker; native OpenShell is not claimed). Generalized Z3 verification and Compose acceptance verified against frozen runtime commit `c909f335968f`.
 
 Live model execution deferred by owner. No publication or tag in this rehearsal.

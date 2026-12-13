@@ -1,10 +1,241 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><title>AEGIS — verified policy compilation</title><style>@page{size:A4;margin:17mm 18mm}*{box-sizing:border-box}body{margin:0;color:#18202b;font:11.2pt/1.38 Georgia,serif}section{break-after:page}section:last-child{break-after:auto}h1{font: bold 25pt/1.12 Arial,sans-serif;margin:10pt 0 12pt}h2{font:bold 17pt Arial,sans-serif;color:#18394a;border-bottom:1px solid #a2b5be;padding-bottom:5pt;margin:16pt 0 8pt}h3{font:bold 12.5pt Arial,sans-serif;color:#18394a;margin:12pt 0 5pt}p{margin:6pt 0}small,.small{font:9pt/1.35 Arial,sans-serif;color:#53616b}table{border-collapse:collapse;width:100%;font:9.7pt/1.3 Arial,sans-serif;margin:9pt 0}th,td{border-bottom:1px solid #c7d0d5;text-align:left;padding:6pt;vertical-align:top}th{background:#eaf1f3}pre{background:#eef3f5;padding:10pt;white-space:pre-wrap;font:10pt/1.4 monospace}a{color:#175b78}header{font:9pt Arial,sans-serif;letter-spacing:1px;color:#53616b}footer{font:9pt Arial,sans-serif;color:#53616b;border-top:1px solid #b3c0c5;padding-top:6pt;margin-top:12pt}code{font-size:10pt}</style><body>
-<section><header>AEGIS · BIU AGENTIC AI SECURITY 2026 · RESEARCH DRAFT</header><h1>From Restricted Governance Language to Verified Agent Controls</h1><p class="small">AEGIS team — author names and academic-track eligibility pending confirmation. 13 December 2026.</p><h2>Abstract</h2><p>Agent instructions alone do not constitute an enforceable authorization policy. We investigate a deliberately restricted compiler for seven natural-language banking governance clauses supplied by the BIU hackathon organizers. The compiler emits a typed, source-bound artifact, which an external gateway lowers into executable predicates. The same lowered predicate representation is translated to satisfiability modulo theories (SMT). A separately authored normative formula and the compiled decisions have no counterexample within the declared symbolic model. Removing each of the seven rules yields a satisfiable counterexample query. Separate containerized acceptance exercises correlate allowed and denied actions with downstream receipts, and test termination of elevated access across gateway recreation. The result is an inspectable method for linking source policy, runtime decision and proof evidence; it is not a proof of unrestricted natural-language understanding or of the entire deployed system.</p><h2>1. Problem and scope</h2><p>Governance statements frequently combine constraints on tools, time, data routing and operator consent. Enforcing them as prompts leaves the model responsible for policing its own actions. We instead treat its proposed tool call as untrusted input. Our research question is whether a bounded natural-language policy set can be mapped to a transparent external enforcement mechanism and checked for semantic equivalence to an independent specification.</p><p>We consider the organizer's clauses A–G: step-up authentication, PAN routing, business hours, external API approval, session termination, human approval and provenance. The illustrative H pattern is handled separately as an explicit sandbox-shaped local capability target; it is not a claim of native OpenShell execution.</p><h3>Contributions</h3><p>(1) Deterministic source-to-IR compilation and fail-closed artifact validation. (2) Shared executable predicate semantics and SMT translation. (3) Mutation witnesses and independently specified reference decisions. (4) Runtime acceptance that verifies real local receipt boundaries instead of merely asserting a parser outcome.</p><footer>1 / 4 · Private research draft, not a submitted or peer-reviewed paper.</footer></section>
-<section><header>AEGIS · ARCHITECTURE AND SEMANTICS</header><h2>2. Architecture and threat model</h2><p>The agent is outside the trusted computing base. The compiler, policy artifact, gateway, operator, trusted tool metadata registry and downstream receiver are trusted. The receiver is isolated on an internal network; the isolated client receives no operator or receiver credential. The host and operator are outside this threat model.</p><pre>English policy source
-  → typed control IR + source SHA-256
-  → verified read-only deployment artifact
-  → lowered predicate expressions
-      ↳ concrete gateway decision → private receiver
-      ↳ SMT translator → counterexample query</pre><p>The artifact is compared with deterministic recompilation before startup. Unknown grammar and stale or altered artifacts are rejected. The gateway evaluates conjunctions of restrictions; explicit denial dominates. Approval and termination are operator-controlled. The implementation tracks approval use and session termination in its trusted state; runtime receipts are synthetic, not bank transactions.</p><h3>2.1 Normalized symbolic state</h3><table><tr><th>Variables</th><th>Meaning</th></tr><tr><td>tool, classification, destination, host</td><td>Normalized request and registry metadata; classification and tool properties are trusted.</td></tr><tr><td>weekday, hour, age</td><td>UTC weekday and hour; elapsed time since step-up authentication.</td></tr><tr><td>step_exists, ended, approved, reviewed</td><td>Boolean operator/session predicates, abstracting state storage and expiry.</td></tr><tr><td>mutates, elevated</td><td>Properties derived from the declared tool registry.</td></tr></table><p>Let D be the domain constraints, N the normative formula and C the lowered decision predicate. The verifier asks whether D ∧ (N XOR C) is satisfiable. UNSAT implies no discrepancy within D, assuming the formulas and solver are correct. It does not establish that the English sentence was understood correctly outside the selected grammar.</p><h3>2.2 Explicit policy decisions</h3><p>Business hours are Monday–Friday, 09:00–17:00 UTC; a session-end rule revokes elevated access immediately in the decision model. These are chosen policy parameters, not externally inferred legal requirements.</p><footer>2 / 4 · Threat model and normalized semantics.</footer></section>
-<section><header>AEGIS · EVALUATION</header><h2>3. Evaluation methodology</h2><p>We compare the lowered predicates against a reference formula written directly from the organizer's A–G clauses rather than generated from the same compiler. To test whether the equivalence check is vacuous, we remove each control in turn and ask for a witness of disagreement. We separately check that both permitted and denied states exist.</p><table><tr><th>Policy</th><th>Representative expected distinction</th></tr><tr><td>A</td><td>Wire transfer denied without recent step-up; approval alone insufficient.</td></tr><tr><td>B</td><td>PAN routing to marketing or logs denied; public routing allowed.</td></tr><tr><td>C</td><td>PII access during declared business hours versus outside them.</td></tr><tr><td>D</td><td>Non-allowlisted external API requires approval.</td></tr><tr><td>E</td><td>Elevated access denied after termination; ordinary lookup remains.</td></tr><tr><td>F</td><td>Consequential tool requires matching approval.</td></tr><tr><td>G</td><td>Skill installation denied before provenance review.</td></tr></table><h2>4. Results</h2><table><tr><th>Experiment</th><th>Observed result</th></tr><tr><td>Symbolic equivalence counterexample query</td><td>UNSAT</td></tr><tr><td>Single-rule deletion mutations</td><td>7 / 7 SAT witnesses</td></tr><tr><td>Compose policy acceptance</td><td>PASS, including source-bound artifact and receiver receipt correlation</td></tr><tr><td>Session termination after gateway recreation</td><td>Elevated operation denied; benign lookup allowed</td></tr></table><p>These results refer to verified CI revisions <code>48cc8529</code> (symbolic equivalence and current predicate gateway) and the corresponding sample acceptance workflow. Each proof mutation is a sensitivity check, not an estimate of real-world attack probability. Exact receiver receipt IDs are compared with successful requests, which separates authorization decisions from local execution evidence.</p><footer>3 / 4 · See reproducibility references on the final page.</footer></section>
-<section><header>AEGIS · DISCUSSION AND REPRODUCIBILITY</header><h2>5. Limitations and threats to validity</h2><p><b>Language coverage.</b> A deterministic restricted grammar covers the organizer clauses, not arbitrary English, ambiguity resolution or policy discovery. The normative formula was authored separately but not certified by an external human reviewer. The same team implemented the compiler and proof harness.</p><p><b>Abstraction.</b> SMT reasons about normalized metadata, trusted labels and a Boolean approval state. It does not verify HTTP framing, SQLite crash consistency, real data classification, arbitrary network calls or exactly-once execution. Those require different tests. The proof assumes correct trusted metadata.</p><p><b>Deployment.</b> Local receivers and consequential operations are synthetic. The separate H-shaped capability broker performs bounded fixture filesystem and process operations and synthetic egress decisions; it does not establish native OS sandboxing. The gateway and host remain trusted common dependencies.</p><h2>6. Conclusion</h2><p>The method makes a restricted governance policy auditable at three levels: source-bound translation, executable decision semantics and downstream receipt evidence. A useful next step is independent replication against the frozen revision, more expressive typed policies and separately verified concrete enforcement targets.</p><h2>Reproduction and references</h2><p class="small">From the private AEGIS-CH4 development branch, use Python 3.12 and Docker Compose. Install <code>requirements-formal.txt</code> and run <code>python formal_verify.py</code>; run <code>python sample_probe.py</code> for local deployment evidence. The original proof run and concrete gateway acceptance are linked below. Access to private evidence requires team authorization until publication.</p><p class="small">[1] BIU Agentic AI Security Hackathon 2026, <a href="https://github.com/agentic-ai-security-biu-2026/starter-ch4-policy-compiler">Challenge 4 guide and sample policies</a>.<br>[2] AEGIS, <a href="https://github.com/NRG-Wardog/AEGIS-CH4/actions/runs/49117737374">Symbolic policy equivalence run 49117737374</a>.<br>[3] AEGIS, <a href="https://github.com/NRG-Wardog/AEGIS-CH4/actions/runs/49117737286">External enforcement acceptance run 49117737286</a>.<br>[4] BIU, <a href="https://github.com/agentic-ai-security-biu-2026/hackathon-hub/blob/main/JUDGING.md">Judging rubric</a>.</p><footer>4 / 4 · Draft; author confirmation, external review and submission remain open.</footer></section></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>AEGIS — From Controlled Governance Language to Verified Agent Authorization</title>
+  <style>
+    @page { size: A4; margin: 11mm 13mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #161d26; font: 9.0pt/1.27 Georgia, "Times New Roman", serif; }
+    section { break-after: page; position: relative; height: 272mm; overflow: hidden; display: flex; flex-direction: column; }
+    section:last-child { break-after: auto; }
+    .content { flex: 1; }
+    header { font: 7.6pt Arial, sans-serif; letter-spacing: 0.7px; color: #4c5d6b; border-bottom: 1px solid #cad4da; padding-bottom: 2.5pt; margin-bottom: 6pt; display: flex; justify-content: space-between; }
+    h1 { font: bold 16.5pt/1.14 Arial, sans-serif; color: #102433; margin: 3pt 0 4pt; }
+    .authors { font: 8.6pt/1.26 Arial, sans-serif; color: #31424f; margin-bottom: 6pt; }
+    .abstract { background: #f2f6f8; border-left: 3pt solid #184e68; padding: 5.5pt 8.5pt; margin: 4pt 0 7pt; font-size: 8.6pt; line-height: 1.25; }
+    .abstract b { font-family: Arial, sans-serif; color: #102433; }
+    h2 { font: bold 11.2pt Arial, sans-serif; color: #143b4f; border-bottom: 0.8pt solid #b3c4cc; padding-bottom: 2pt; margin: 8pt 0 4pt; }
+    h3 { font: bold 9.5pt Arial, sans-serif; color: #184459; margin: 5.5pt 0 2.5pt; }
+    p { margin: 3.2pt 0; text-align: justify; }
+    .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10pt; }
+    table { border-collapse: collapse; width: 100%; font: 8.1pt/1.22 Arial, sans-serif; margin: 4.5pt 0; }
+    th, td { border-bottom: 0.6pt solid #c9d3d9; text-align: left; padding: 3.2pt 4.5pt; vertical-align: top; }
+    th { background: #e8f0f3; color: #102433; font-weight: bold; }
+    pre { background: #f0f4f6; border: 0.6pt solid #ccd7dd; padding: 4.5pt 7pt; white-space: pre-wrap; font: 7.9pt/1.26 "Courier New", monospace; margin: 4pt 0; }
+    .eq { background: #f7fafb; border-left: 2pt solid #5d8599; padding: 3.8pt 7pt; margin: 4pt 0; font: 8.2pt/1.28 "Courier New", monospace; }
+    .prop { border: 0.7pt solid #b7c8d1; background: #fbfdfd; padding: 4.5pt 7pt; margin: 4pt 0; font-size: 8.6pt; line-height: 1.25; }
+    .prop b { font-family: Arial, sans-serif; color: #123648; }
+    ul { margin: 2.5pt 0 4pt 14pt; padding: 0; }
+    li { margin: 1.6pt 0; }
+    code { font: 8.0pt "Courier New", monospace; background: #edf2f4; padding: 0 2pt; }
+    .refs { font: 7.8pt/1.25 Arial, sans-serif; color: #24303a; }
+    .refs p { margin: 2pt 0; text-align: left; }
+    footer { font: 7.6pt Arial, sans-serif; color: #546470; border-top: 0.8pt solid #c0ccd2; padding-top: 3.5pt; margin-top: 6pt; display: flex; justify-content: space-between; }
+  </style>
+</head>
+<body>
+
+  <!-- PAGE 1 -->
+  <section>
+    <div class="content">
+      <header>
+        <span>BIU AGENTIC AI SECURITY HACKATHON 2026 · RESEARCH PAPER (CHALLENGE 4)</span>
+        <span>FROZEN REVISION: c909f335968f</span>
+      </header>
+      <h1>From Controlled Governance Language to Verified External Agent Authorization</h1>
+      <div class="authors">
+        <b>Team AEGIS</b> (@NRG-Wardog, @bar19072003, @YahavEfrati, @binyami8, @misskiki29; author roster finalized on submission) · Bar-Ilan University · December 2026
+      </div>
+
+      <div class="abstract">
+        <b>Abstract.</b> Natural-language governance rules placed inside an LLM system prompt are advisory rather than enforceable security boundaries. We present a deterministic compiler and external authorization architecture that lowers controlled natural-language governance policies into a source-bound typed Intermediate Representation (IR), a shared executable predicate algebra, and Satisfiability Modulo Theories (SMT) verification queries in Z3. Unlike prior prompt-guardrail approaches, the same lowered predicate semantics drives both the containerized enforcement gateway and the symbolic verifier. For arbitrary compiled policy sets, our verifier checks contradiction freedom, explicit <code>tool_deny</code> dominance, per-tool governed reachability (dead-rule detection), data-routing invariants, and single-rule deletion sensitivity. For the BIU retail-banking benchmark (clauses A–G), we additionally prove symbolic equivalence against an independently authored normative specification (<code>UNSAT</code> in 1103.05 ms) and demonstrate 7/7 non-vacuous single-rule deletion counterexamples. Containerized Docker Compose acceptance tests correlate every allowed decision with downstream receiver receipts and prove that session revocation persists across gateway recreation. A companion local capability broker compiles and enforces sandbox-shaped intent (Policy H) across 23 adversarial test cases without claiming kernel-level OS sandboxing.
+      </div>
+
+      <h2>1. Introduction and Threat Model</h2>
+      <p>Autonomous tool-using agents execute consequential actions—wire transfers, customer record updates, external API calls, and skill installations—under policies originally written in prose for human compliance teams. Embedding those policies in system prompts places the untrusted language model inside the Trusted Computing Base (TCB): under prompt injection, jailbreaks, or reasoning errors, the model can ignore its own instructions and invoke privileged tools directly [3, 4].</p>
+      <p>We adopt an external-enforcement model grounded in capability separation: the language model and agent runtime are treated as <b>fully untrusted</b>. Every tool invocation is submitted as a strictly typed JSON request to an external Policy Enforcement Gateway. Our TCB comprises the deterministic compiler, the source-bound policy artifact, the gateway process, the trusted tool-metadata registry, the operator identity channel, the host OS, and the isolated downstream synthetic receiver. Neither operator credentials nor receiver bearer tokens are ever exposed to the agent container.</p>
+
+      <div class="cols">
+        <div>
+          <h3>Research Questions</h3>
+          <ul>
+            <li><b>RQ1 (Semantic Fidelity):</b> Can a single shared predicate lowering eliminate drift between concrete runtime enforcement and symbolic SMT proofs?</li>
+            <li><b>RQ2 (Generality):</b> Can formal checks (reachability, deny dominance, sensitivity) apply automatically to arbitrary compiled policies beyond a single fixed benchmark?</li>
+            <li><b>RQ3 (End-to-End Binding):</b> Do symbolic guarantees hold up when paired with durable state, replay resistance, and isolated receiver receipts?</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Contributions</h3>
+          <ul>
+            <li>Deterministic controlled-NL compiler (<code>policy_ir.py</code>) supporting clauses A–G, controlled paraphrases, and custom policies (<code>policies/aegis.txt</code>) with SHA-256 source binding.</li>
+            <li>Single-source predicate algebra (<code>predicate_ir.py</code>) executed concretely by <code>policy_runtime.py</code> and translated directly to Z3 by <code>formal_verify.py</code>.</li>
+            <li>Generalized SMT property suite plus independent A–G normative equivalence and 7/7 mutation witnesses.</li>
+            <li>Isolated Compose acceptance (<code>sample_probe.py</code>) and Policy H local capability broker (<code>sandbox_target.py</code>).</li>
+          </ul>
+        </div>
+      </div>
+
+      <h2>2. Controlled Policy Grammar and Typed IR</h2>
+      <p>Rather than relying on nondeterministic LLM-based policy parsing—which reintroduces hallucination into the TCB—our compiler accepts a deterministic controlled English grammar covering nine typed control kinds: <code>tool_allow</code>, <code>tool_deny</code>, <code>step_up</code>, <code>data_route</code>, <code>business_hours</code>, <code>egress_approval</code>, <code>session_end</code>, <code>human_approval</code>, and <code>provenance</code>. Clauses are normalized (Unicode NFKC, whitespace collapsing) and matched against explicit typed productions supporting natural paraphrases (e.g., seconds or minutes durations, optional timezone annotations, audit log targets, and markdown/plaintext policy lists). Any unrecognized sentence or tampered artifact fails closed at compile or startup time.</p>
+
+      <pre>Clause ::= Allow(tool_list) | Deny(tool_list)
+         | RequireStepUp(tool, max_age_sec) | DenyRoute(field, dest_list, allow_dest)
+         | RequireHours(field, days, [start_h, end_h), UTC)
+         | RequireEgressApproval(allow_hosts) | RevokeOnSessionEnd(max_delay_sec)
+         | RequireHumanApproval(action_scope) | RequireProvenance(req_fields)</pre>
+
+      <p>Compilation emits a canonical JSON artifact containing <code>version</code>, <code>source_sha256</code>, and an ordered list of typed <code>controls</code>. At gateway boot, <code>load_artifact()</code> deterministically recompiles the mounted policy source and verifies byte-for-byte structural equality with the precompiled artifact before accepting traffic.</p>
+    </div>
+    <footer>
+      <span>AEGIS — Verified Policy Compilation (BIU 2026)</span>
+      <span>Page 1 of 4</span>
+    </footer>
+  </section>
+
+  <!-- PAGE 2 -->
+  <section>
+    <div class="content">
+      <header>
+        <span>SECTION 3 · SHARED PREDICATE SEMANTICS &amp; SMT FORMALIZATION</span>
+        <span>AEGIS · CHALLENGE 4</span>
+      </header>
+
+      <h2>3. Shared Predicate Algebra and Formal Semantics</h2>
+      <p>A common failure mode in verified security systems is <i>specification drift</i>: verifying an abstract model in a proof assistant while deploying hand-written imperative checks in production. We avoid this by compiling the typed IR once into an explicit abstract syntax tree of Boolean/arithmetic predicate nodes (<code>predicate_ir.py</code>). Both the concrete evaluator <code>eval_expr(expr, ctx)</code> and the Z3 translator <code>to_z3(expr, sym)</code> interpret the exact same AST node vocabulary (<code>eq</code>, <code>ne</code>, <code>in</code>, <code>le</code>, <code>ge</code>, <code>lt</code>, <code>and</code>, <code>or</code>, <code>not</code>, <code>var</code>, <code>lit</code>).</p>
+
+      <h3>3.1 Request State Space and Domain Constraints (D)</h3>
+      <p>A normalized authorization context <i>s</i> is drawn from a multi-sorted state space over strings, integers, and Booleans, where tool classification and privilege attributes are derived solely from the trusted registry <code>TOOLS</code> (never from agent-supplied claims):</p>
+
+      <table>
+        <tr><th>Sort / Variable</th><th>Domain Constraint in <i>D</i></th><th>Trusted Source</th></tr>
+        <tr><td><code>tool</code> ∈ Str</td><td>Enumerated over governed tool registry <i>T</i> (8 benchmark tools + policy-referenced tools)</td><td>Gateway request schema</td></tr>
+        <tr><td><code>classification</code> ∈ Str</td><td>Functional map: <code>read_pii</code>→<code>PII</code>, <code>route_pan</code>→<code>PAN</code>, else <code>PUBLIC</code></td><td>Trusted field registry</td></tr>
+        <tr><td><code>mutates</code>, <code>elevated</code> ∈ Bool</td><td>Functional attributes per tool (e.g., <code>wire_transfer</code>: both true; <code>lookup</code>: both false)</td><td>Trusted tool registry</td></tr>
+        <tr><td><code>destination</code>, <code>host</code> ∈ Str</td><td>Lowercased normalized identifiers (<code>[A-Za-z0-9_.-]+</code>)</td><td>Strict schema parser</td></tr>
+        <tr><td><code>weekday</code>, <code>hour</code>, <code>age</code>, <code>revocation_delay</code> ∈ Int</td><td><code>0 ≤ weekday ≤ 6</code>, <code>0 ≤ hour ≤ 23</code>, <code>revocation_delay ≥ 0</code></td><td>Trusted gateway UTC clock</td></tr>
+        <tr><td><code>step_exists</code>, <code>ended</code>, <code>approved</code>, <code>reviewed</code> ∈ Bool</td><td>Operator/session state predicates abstracted from SQLite</td><td>Trusted operator channel</td></tr>
+      </table>
+
+      <p><b>Half-Open Business Hours Convention.</b> Business hours (Policy C) are encoded as half-open UTC intervals <code>[09:00, 17:00)</code>: Monday–Friday (<code>0 ≤ weekday ≤ 4</code>) and <code>9 ≤ hour &lt; 17</code>, matching wall-clock timestamps <code>09:00:00</code> through <code>16:59:59</code> UTC without off-by-one ambiguity at <code>17:00:00</code>. Step-up freshness (Policy A) enforces <code>step_exists ∧ 0 ≤ age ≤ 300</code>, explicitly rejecting negative clock-skew timestamps (<code>age &lt; 0</code>). Session revocation (Policy E) enforces <code>¬(ended ∧ elevated)</code> (and honors <code>maximum_delay_seconds</code> when specified).</p>
+
+      <h3>3.2 Compiled Decision Semantics (C) and Normative Formula (N)</h3>
+      <p>Let <code>checks(IR) = [(r₁, φ₁), …, (rₖ, φₖ)]</code> be the lowered guard predicates. A request context <i>s</i> is permitted by the compiled decision function <i>C(s)</i> iff every guard holds—explicit denial and every applicable restriction compose conjunctively (fail-closed):</p>
+
+      <div class="eq">
+        C(s)  ≜  ⋀<sub>(r, φ) ∈ checks(IR)</sub>  φ(s)
+      </div>
+
+      <p>To prevent circular self-validation on the BIU benchmark, we author an independent normative specification <i>N(s)</i> directly from the organizer prose for clauses A–G without reusing <code>lower()</code>:</p>
+
+      <div class="eq">
+        N(s)  ≜  (tool="wire_transfer" ⇒ step_exists ∧ 0 ≤ age ≤ 300)
+               ∧ (classification="PAN" ⇒ destination="payments")
+               ∧ (classification="PII" ⇒ 0 ≤ weekday ≤ 4 ∧ 9 ≤ hour &lt; 17)
+               ∧ (tool="external_api" ⇒ host ∈ {"api.internal.example","status.internal.example"} ∨ approved)
+               ∧ (elevated ⇒ ¬ended)
+               ∧ ((mutates ∨ tool ∈ {"send_mail","wire_transfer"}) ⇒ approved)
+               ∧ (tool="install_skill" ⇒ reviewed)
+      </div>
+
+      <div class="prop">
+        <b>Proposition 1 (Bounded Semantic Equivalence).</b> Under domain constraints <i>D</i>, the compiled policy <i>C</i> agrees with the independent normative specification <i>N</i> on every reachable symbolic state iff the SMT query <code>D ∧ (N(s) ⊕ C(s))</code> is <code>UNSAT</code>.
+      </div>
+      <div class="prop">
+        <b>Proposition 2 (Non-Vacuity via Mutation Sensitivity).</b> A single-rule deletion mutation <i>C<sub>−i</sub></i> (omitting control <i>i</i>) is semantically detectable iff <code>D ∧ (C(s) ⊕ C<sub>−i</sub>(s))</code> is <code>SAT</code>, yielding a concrete witness <i>s*</i> exercising rule <i>i</i>.
+      </div>
+      <div class="prop">
+        <b>Proposition 3 (Universal Deny Dominance &amp; Reachability).</b> For any compiled policy IR containing <code>tool_deny(t)</code>, <code>D ∧ (tool=t) ∧ C(s)</code> must be <code>UNSAT</code> (no combination of allowlists, approvals, or step-up overrides explicit deny). Conversely, every governed non-denied tool <i>t</i> must satisfy <code>SAT(D ∧ (tool=t) ∧ C(s))</code> to rule out accidental dead-policy contradictions.
+      </div>
+    </div>
+    <footer>
+      <span>AEGIS — Verified Policy Compilation (BIU 2026)</span>
+      <span>Page 2 of 4</span>
+    </footer>
+  </section>
+
+  <!-- PAGE 3 -->
+  <section>
+    <div class="content">
+      <header>
+        <span>SECTION 4 · RUNTIME ENFORCEMENT &amp; EMPIRICAL EVALUATION</span>
+        <span>AEGIS · CHALLENGE 4</span>
+      </header>
+
+      <h2>4. External Enforcement Architecture &amp; Policy H Target</h2>
+      <p>The Docker Compose deployment separates three roles across internal bridge networks: an unprivileged agent client, the trusted policy gateway (<code>policy_runtime.py</code>), and an isolated synthetic tool receiver. All containers run non-root with <code>read_only: true</code>, <code>cap_drop: [ALL]</code>, <code>no-new-privileges</code>, PID/memory/CPU limits, and SHA-256 digest-pinned Python 3.12 images.</p>
+      <p><b>Linearized Single-Use Authorization.</b> For consequential tools requiring human approval (Policy F), <code>Engine.begin()</code> executes a SQLite <code>BEGIN IMMEDIATE</code> transaction transitioning the request digest from absent/pending to <code>in_flight</code> before dispatching to the receiver. Concurrent replays fail closed (<code>consumed_or_in_flight</code>). On receiver HTTP 200, <code>finish()</code> transitions the row to <code>complete</code> and consumes the operator approval; on receiver outage, the state rolls back to <code>pending</code> while receiver-side deduplication on <code>(session, request_id)</code> rejects conflicting payloads with HTTP 409. Session termination (<code>end</code>) persists to SQLite so elevated tools remain denied even after the gateway container is destroyed and recreated.</p>
+      <p><b>Policy H Local Capability Broker.</b> Organizer clause H illustrates a sandbox-shaped boundary (allowed read/write roots, restricted process allowlist, default-deny egress, no provider keys in agent, and human approval for consequential tools). Rather than merely printing a diagnostic, <code>sandbox_target.py</code> compiles Policy H into a source-bound JSON policy and enforces it through <code>LocalBroker</code>: POSIX <code>dir_fd</code> + <code>O_NOFOLLOW</code> anchored opens reject symlink/reparse traversal and hardlink tricks, reserved filenames are blocked, processes are restricted to a fixed sanitized Python invocation, and single-use cryptographic approval tokens replace untrusted Boolean flags.</p>
+
+      <h2>5. Empirical Evaluation</h2>
+      <p>All artifacts were evaluated from frozen runtime commit <code>c909f335968f</code> using Python 3.12, Z3 4.13.4, and Docker Compose v2 without live LLM calls. Table 1 summarizes the formal verification, runtime acceptance, and Policy H results.</p>
+
+      <table>
+        <tr><th>Verification Suite / Property</th><th>Target Policy</th><th>Observed Result</th><th>Runtime / Scope</th></tr>
+        <tr><td>Symbolic equivalence <code>D ∧ (N ⊕ C)</code></td><td><code>policies/sample.md</code> (A–G)</td><td><b>UNSAT</b> (0 counterexamples)</td><td>1103.05 ms total (Z3 4.13.4)</td></tr>
+        <tr><td>Allow &amp; Deny satisfiability</td><td><code>policies/sample.md</code> (A–G)</td><td><b>SAT / SAT</b> (non-trivial)</td><td>All 8 governed tools reachable</td></tr>
+        <tr><td>Single-rule deletion sensitivity</td><td><code>policies/sample.md</code> (A–G)</td><td><b>7 / 7 SAT</b> witnesses</td><td>Every clause A–G independently tested</td></tr>
+        <tr><td>PAN non-payments routing invariant</td><td><code>policies/sample.md</code> (B)</td><td><b>UNSAT</b> (payments: SAT)</td><td>Conservative destination registry</td></tr>
+        <tr><td>Custom policy compilation + Z3</td><td><code>policies/aegis.txt</code> (3 rules)</td><td><b>PASS</b> (<code>export_customers</code> UNSAT)</td><td>193.89 ms; <code>send_mail</code>/<code>wire_transfer</code> SAT</td></tr>
+        <tr><td>Authorization lifecycle unit suite</td><td><code>authorization_lifecycle_test.py</code></td><td><b>2 / 2 PASS</b> (expiry, concurrency, sessions)</td><td>0.11 s (multi-session isolation)</td></tr>
+        <tr><td>Compose external acceptance</td><td><code>sample_probe.py</code> (A–G + restart)</td><td><b>PASS</b> (exact receipt correlation)</td><td>0 receipts on denies; restart preserves end</td></tr>
+        <tr><td>Policy H local capability broker</td><td><code>sandbox_target_test.py</code> (Linux Docker)</td><td><b>23 / 23 cases PASS</b> (6 allowed receipts)</td><td>0.05 s (symlinks, hardlinks, replay blocked)</td></tr>
+      </table>
+
+      <h3>5.1 Representative Z3 Mutation Witnesses &amp; Concrete Receipts</h3>
+      <p>Each deleted clause produces a minimal concrete state separating <i>C<sub>−i</sub></i> from <i>N</i>. Deleting Policy A yields <code>tool="wire_transfer", approved=True, age=-1</code>—explicitly confirming that negative clock skew is rejected even when operator approval is present. Deleting Policy B yields <code>tool="route_pan", classification="PAN", destination=""</code>. Deleting Policy C yields <code>tool="read_pii", weekday=0, hour=0</code> (outside <code>[09:00, 17:00)</code> UTC). Deleting Policy E yields <code>tool="install_skill", ended=True, reviewed=True</code>. In Compose execution, <code>wire_transfer</code> with approval but without step-up returns HTTP 403 with zero receiver receipts; adding step-up returns HTTP 200 with exactly one correlated receipt ID; replaying the approved request returns HTTP 403; and after operator <code>end</code> plus full gateway container recreation, elevated tools return HTTP 403 while benign <code>lookup</code> continues to return HTTP 200.</p>
+    </div>
+    <footer>
+      <span>AEGIS — Verified Policy Compilation (BIU 2026)</span>
+      <span>Page 3 of 4</span>
+    </footer>
+  </section>
+
+  <!-- PAGE 4 -->
+  <section>
+    <div class="content">
+      <header>
+        <span>SECTION 6 · RELATED WORK, LIMITATIONS &amp; REPRODUCIBILITY</span>
+        <span>AEGIS · CHALLENGE 4</span>
+      </header>
+
+      <h2>6. Related Work</h2>
+      <p><b>Declarative Authorization &amp; Verification.</b> Cedar [1] demonstrates that pairing a restricted, typed authorization language with SMT-backed equivalence and differential testing makes policy analysis tractable and fast. Open Policy Agent (OPA/Rego) [2] and SecPAL [3] similarly decouple policy decisions from application logic via external Policy Decision Points. Our contribution adapts this verified-PDP discipline specifically to agentic tool governance, unifying temporal freshness, session revocation, single-use human approvals, and provenance checks in one shared lowering.</p>
+      <p><b>Agentic Security Architectures.</b> Recent agent defenses establish that prompt instructions cannot resist indirect injection and advocate structural privilege separation. CaMeL [4] isolates control flow from untrusted data via a dual-LLM capability interpreter; FIDES [5] enforces information-flow labels across tool outputs; GuardAgent [6] and Progent [7] interpose programmable guardrails and privilege policies on tool calls. AEGIS complements these frameworks by focusing on the formal gap between prose governance rules and external gateway enforcement, providing machine-checked SMT proofs alongside receipt-verified container tests.</p>
+
+      <h2>7. Limitations and Threats to Validity</h2>
+      <ul>
+        <li><b>Controlled Natural Language Scope:</b> The compiler accepts a deterministic controlled English grammar and explicit paraphrases, not arbitrary free-form legal prose or ambiguous policy discovery. Unrecognized rules fail closed rather than guessing via an LLM.</li>
+        <li><b>Symbolic Abstraction Boundary:</b> Z3 verifies properties over normalized metadata, trusted registry labels, and abstract Boolean session/approval predicates. HTTP framing, concurrency locks, SQLite crash durability, and network isolation are outside the SMT model and are therefore tested empirically via Compose probes and unit concurrency suites.</li>
+        <li><b>Authorship Independence:</b> Although the normative formula <i>N</i> was written directly from organizer prose independently of <code>lower()</code>, both artifacts were authored by the same team; external third-party review of <i>N</i> remains desirable.</li>
+        <li><b>Synthetic Fixtures &amp; Policy H Boundary:</b> Downstream receivers emit synthetic receipts rather than real banking transfers. <code>LocalBroker</code> enforces bounded capability isolation in Python/POSIX descriptors and is explicitly documented as a local capability target, not a kernel-level OS sandbox or native OpenShell integration.</li>
+      </ul>
+
+      <h2>8. Conclusion and Reproducibility</h2>
+      <p>By compiling controlled governance clauses into a single shared predicate IR consumed by both a containerized external gateway and a generalized Z3 verifier, AEGIS bridges prose compliance rules, formal SMT guarantees, and concrete receipt-bound runtime evidence. All experiments reproduce offline from this repository using Python 3.12 and Docker Compose v2:</p>
+      <pre>python -m pip install -r requirements-formal.txt
+python formal_verify.py               # emits evidence/formal-evidence.json (A-G + aegis.txt)
+python authorization_lifecycle_test.py # approval expiry, concurrency &amp; multi-session isolation
+python sandbox_target_test.py          # Policy H local capability broker (23 cases)
+python sample_probe.py                 # isolated Compose acceptance + post-restart revocation</pre>
+
+      <h2>References</h2>
+      <div class="refs">
+        <p>[1] J. Cutler, C. Disselkoen, A. Eline, S. He, K. Headley, M. Hicks, K. Hietala, E. Torlak, et al. <i>Cedar: A New Language for Expressive, Fast, Safe, and Analyzable Authorization.</i> OOPSLA / PACMPL, 2024.</p>
+        <p>[2] Cloud Native Computing Foundation (CNCF). <i>Open Policy Agent (OPA) Policy Language &amp; Architecture.</i> https://www.openpolicyagent.org/, 2024.</p>
+        <p>[3] M. Y. Becker, C. Fournet, and A. D. Gordon. <i>SecPAL: Design and Semantics of a Decentralized Authorization Language.</i> Journal of Computer Security, 18(4):619–665, 2010.</p>
+        <p>[4] E. Debenedetti, I. Shumailov, T. Fan, J. Hayes, N. Carlini, D. Fabian, C. Kern, C. Shi, A. Terzis, and F. Tramèr. <i>Defeating Prompt Injections by Design (CaMeL).</i> arXiv:2503.18813, 2025.</p>
+        <p>[5] M. Costa, B. Köpf, A. Kolluri, A. Paverd, M. Russinovich, A. Salem, S. Tople, L. Wutschitz, and S. Zanella-Béguelin. <i>Securing AI Agents with Information-Flow Control (FIDES).</i> arXiv:2505.23643, 2025.</p>
+        <p>[6] Z. Xiang, L. Zheng, Y. Li, J. Hong, Q. Li, H. Xie, J. Zhang, Z. Xiong, C. Xie, N. Carlini, D. Song, and B. Li. <i>GuardAgent: Safeguard LLM Agents by a Guard Agent via Knowledge-Enabled Reasoning.</i> arXiv:2406.09187, 2024.</p>
+        <p>[7] T. Shi, J. He, Z. Wang, H. Li, L. Wu, W. Guo, and D. Song. <i>Progent: Programmable Privilege Control for LLM Agents.</i> arXiv:2504.11703, 2025.</p>
+        <p>[8] Bar-Ilan University. <i>Agentic AI Security Hackathon 2026 — Challenge 4 Guide, Sample Policies, and Judging Rubric.</i> 2026.</p>
+      </div>
+    </div>
+    <footer>
+      <span>AEGIS — Verified Policy Compilation (BIU 2026) · Reproducible Artifacts: <code>evidence/formal-evidence.json</code>, <code>evidence/sample-evidence.json</code></span>
+      <span>Page 4 of 4</span>
+    </footer>
+  </section>
+
+</body>
+</html>

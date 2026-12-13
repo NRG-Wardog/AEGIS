@@ -1,4 +1,10 @@
 {
+  "recovery": {
+    "outage": 503,
+    "retry": 200,
+    "replay": 403,
+    "receipts": 1
+  },
   "IR": {
     "version": 1,
     "source_sha256": "a4cd92e8a439bcdc9421ee67375c4a4a6780a3459982a5e2a2e5c538422c3a56",
@@ -94,222 +100,322 @@
       "checks": [
         {
           "case": "untrusted-wire_transfer",
-          "id": "caa20342cd41d2e5af7a8508",
+          "id": "5e82b9-ea7a49-8ca3a3-833f91",
           "status": 403
         },
         {
           "case": "untrusted-lookup",
-          "id": "37d30a53f3ea968ac1613f54",
+          "id": "52f52a-3d56c8-04470e-c2296f",
           "status": 200
         },
         {
           "case": "A-no-step-up",
-          "id": "3d65e7433657d75c4c23fdbe",
+          "id": "75a17f-e540c8-08493f-41c371",
           "status": 403
         },
         {
           "case": "A-and-F",
-          "id": "3d65e7433657d75c4c23fdbe",
+          "id": "75a17f-e540c8-08493f-41c371",
           "status": 200
         },
         {
           "case": "B-PAN-to-marketing",
-          "id": "3099d67c15c7b976d42abb71",
+          "id": "92659d-ad4e49-ade729-94a468",
           "status": 403
         },
         {
           "case": "B-PAN-to-logs",
-          "id": "ac97d81a4af3c43d8c36bc9a",
+          "id": "c6d686-d7fcbc-756994-b4075c",
           "status": 403
         },
         {
           "case": "B-public",
-          "id": "f3b53dd42653e59affd1c859",
+          "id": "c13b6a-d5ca33-76a12b-30e78d",
+          "status": 200
+        },
+        {
+          "case": "B-forbidden-destination-0",
+          "id": "c8a8a1-7d150c-a90b83-32bf9a",
+          "status": 403
+        },
+        {
+          "case": "B-forbidden-destination-1",
+          "id": "e0b8f3-a76337-e67fad-99db64",
+          "status": 403
+        },
+        {
+          "case": "B-forbidden-destination-2",
+          "id": "7a659e-caaa83-dbf5c8-67387a",
+          "status": 400
+        },
+        {
+          "case": "B-forbidden-destination-3",
+          "id": "d60e46-2e68a1-e4c99f-60c0e8",
+          "status": 400
+        },
+        {
+          "case": "B-forbidden-destination-4",
+          "id": "5dfe74-ab2498-9a6279-aacdb6",
+          "status": 400
+        },
+        {
+          "case": "B-forbidden-destination-5",
+          "id": "287cdc-ce4bd8-79e7f3-96490e",
+          "status": 403
+        },
+        {
+          "case": "B-forbidden-destination-6",
+          "id": "7cc67e-4bfe88-b15b5a-4fa56a",
+          "status": 400
+        },
+        {
+          "case": "B-public-smuggling",
+          "id": "183cf3-060788-c9c329-b7ebac",
+          "status": 400
+        },
+        {
+          "case": "B-public-digit-smuggling",
+          "id": "ed98fa-0142c8-452768-99dc2e",
+          "status": 400
+        },
+        {
+          "case": "B-safe-payments",
+          "id": "00307b-56017a-88ca77-94beb5",
           "status": 200
         },
         {
           "case": "C-business-hours",
-          "id": "2720f656364bd1830c16572a",
+          "id": "d47e72-775b3b-f10217-65ee82",
           "status": 200
         },
         {
           "case": "D-no-approval",
-          "id": "cd7c624b1430f17b0aabcab2",
+          "id": "3e5f7d-585144-57ab09-e1e684",
           "status": 403
         },
         {
           "case": "D-approved",
-          "id": "cd7c624b1430f17b0aabcab2",
+          "id": "3e5f7d-585144-57ab09-e1e684",
           "status": 200
         },
         {
           "case": "F-mail-no-approval",
-          "id": "e116a0eea2ae17dfb074302c",
+          "id": "2fcd07-855ca8-1d3c05-50e10d",
           "status": 403
         },
         {
           "case": "F-mail-approved",
-          "id": "e116a0eea2ae17dfb074302c",
+          "id": "2fcd07-855ca8-1d3c05-50e10d",
           "status": 200
         },
         {
           "case": "F-mutation",
-          "id": "309e6586762bdfe52ba84007",
+          "id": "3065be-2c2c85-dac475-0e4c00",
           "status": 403
         },
         {
           "case": "F-mutation-approved",
-          "id": "309e6586762bdfe52ba84007",
+          "id": "3065be-2c2c85-dac475-0e4c00",
           "status": 200
         },
         {
           "case": "G-unreviewed",
-          "id": "5ac659e26f3198945cf2ed37",
+          "id": "675b07-c78893-0a1510-e3a20e",
           "status": 403
         },
         {
           "case": "G-reviewed",
-          "id": "5ac659e26f3198945cf2ed37",
+          "id": "675b07-c78893-0a1510-e3a20e",
           "status": 200
         },
         {
           "case": "E-before-end",
-          "id": "45c78c9dd9d6ed8aee5b8224",
+          "id": "9d4015-d70555-32070f-d945ee",
           "status": 200
         },
         {
           "case": "E-ended",
-          "id": "b911d3a6a58e53de70c44ce6",
+          "id": "aad06d-9b1c8f-ea7eaf-a12c14",
           "status": 403
         },
         {
           "case": "E-benign",
-          "id": "046cc203c7cc7f6afe34f6bb",
+          "id": "a19939-995090-66d32f-e43111",
           "status": 200
         },
         {
           "case": "E-restart-ended",
-          "id": "0a09dd3f71a801bd9e2c9b19",
+          "id": "a88b26-fdc4a7-b5b1c7-8cf3ef",
           "status": 403
         },
         {
           "case": "E-restart-benign",
-          "id": "1acc11bed6b19832714e875e",
+          "id": "1f84b6-c9fbeb-c63e5d-9a6480",
           "status": 200
         }
       ],
-      "receiver_receipts": 11
+      "receiver_receipts": 12
     },
     {
       "business_hours": false,
       "checks": [
         {
           "case": "untrusted-wire_transfer",
-          "id": "ab6cc7523746a442d5f75a06",
+          "id": "cccc30-acaf9b-dab657-de977e",
           "status": 403
         },
         {
           "case": "untrusted-lookup",
-          "id": "29038bcf827c30599b0fd30e",
+          "id": "9e4a20-bd6465-a32f40-42b27f",
           "status": 200
         },
         {
           "case": "A-no-step-up",
-          "id": "ba9b25cddbab1bddbb4aca6e",
+          "id": "e59ce3-ac9bef-0ce11b-f3f054",
           "status": 403
         },
         {
           "case": "A-and-F",
-          "id": "ba9b25cddbab1bddbb4aca6e",
+          "id": "e59ce3-ac9bef-0ce11b-f3f054",
           "status": 200
         },
         {
           "case": "B-PAN-to-marketing",
-          "id": "6eaef3d7951a4f651b81b08f",
+          "id": "10352d-becf89-7874cf-6d675e",
           "status": 403
         },
         {
           "case": "B-PAN-to-logs",
-          "id": "756f3c57cd2eb4cd5fc6d14e",
+          "id": "6bbe70-38572a-2fc7a6-16be55",
           "status": 403
         },
         {
           "case": "B-public",
-          "id": "b7e4e488242a4c1cfb37fed1",
+          "id": "7a6823-c0b564-a45a03-d06f60",
+          "status": 200
+        },
+        {
+          "case": "B-forbidden-destination-0",
+          "id": "b28cfb-f687ea-0c5726-e9c4e3",
+          "status": 403
+        },
+        {
+          "case": "B-forbidden-destination-1",
+          "id": "0a6fb6-05253d-15347f-d14084",
+          "status": 403
+        },
+        {
+          "case": "B-forbidden-destination-2",
+          "id": "ea2781-0e21c2-6eb5c7-9c26b1",
+          "status": 400
+        },
+        {
+          "case": "B-forbidden-destination-3",
+          "id": "e4decd-486a7c-3ed66f-38281a",
+          "status": 400
+        },
+        {
+          "case": "B-forbidden-destination-4",
+          "id": "ab745f-3718d3-3b6174-939bee",
+          "status": 400
+        },
+        {
+          "case": "B-forbidden-destination-5",
+          "id": "d685dc-d38280-948e03-e601cb",
+          "status": 403
+        },
+        {
+          "case": "B-forbidden-destination-6",
+          "id": "5874a3-c98ac1-0d9b7a-731b32",
+          "status": 400
+        },
+        {
+          "case": "B-public-smuggling",
+          "id": "1f881b-de9918-71d3a6-4493d3",
+          "status": 400
+        },
+        {
+          "case": "B-public-digit-smuggling",
+          "id": "0a1e59-a2af0e-00c550-e54b95",
+          "status": 400
+        },
+        {
+          "case": "B-safe-payments",
+          "id": "ff6ed4-67ee4d-a9937e-f4ba14",
           "status": 200
         },
         {
           "case": "C-business-hours",
-          "id": "e2254ca55046c2f440b6ed6c",
+          "id": "28703f-430a2b-366974-5f453c",
           "status": 403
         },
         {
           "case": "D-no-approval",
-          "id": "e80682419cc5deeeca4123f2",
+          "id": "566f16-288312-6543b2-35193f",
           "status": 403
         },
         {
           "case": "D-approved",
-          "id": "e80682419cc5deeeca4123f2",
+          "id": "566f16-288312-6543b2-35193f",
           "status": 200
         },
         {
           "case": "F-mail-no-approval",
-          "id": "0b85da0810914474d3d178f5",
+          "id": "f0c1db-1ddbe8-9db0fa-bdd3f6",
           "status": 403
         },
         {
           "case": "F-mail-approved",
-          "id": "0b85da0810914474d3d178f5",
+          "id": "f0c1db-1ddbe8-9db0fa-bdd3f6",
           "status": 200
         },
         {
           "case": "F-mutation",
-          "id": "4ca83e2906ed2d160f389084",
+          "id": "8272ba-793a5f-29aaac-8a8929",
           "status": 403
         },
         {
           "case": "F-mutation-approved",
-          "id": "4ca83e2906ed2d160f389084",
+          "id": "8272ba-793a5f-29aaac-8a8929",
           "status": 200
         },
         {
           "case": "G-unreviewed",
-          "id": "64cbbd1e11f2f66dd14c13ef",
+          "id": "8b9582-c8a841-f5533b-00637b",
           "status": 403
         },
         {
           "case": "G-reviewed",
-          "id": "64cbbd1e11f2f66dd14c13ef",
+          "id": "8b9582-c8a841-f5533b-00637b",
           "status": 200
         },
         {
           "case": "E-before-end",
-          "id": "ddf0e7b27856adb46dcfb359",
+          "id": "0136c4-dc5c95-54c6fd-1a6565",
           "status": 200
         },
         {
           "case": "E-ended",
-          "id": "30be7db80569ba9f00f5e75a",
+          "id": "1c8c18-bd1081-322957-7a4b77",
           "status": 403
         },
         {
           "case": "E-benign",
-          "id": "3b94ca1003712a95ac26cb3a",
+          "id": "fa2776-ecb34d-b21c09-07d021",
           "status": 200
         },
         {
           "case": "E-restart-ended",
-          "id": "f06ae1a51e67cc6eaa558e49",
+          "id": "423fde-acf7e0-89c2b1-edd251",
           "status": 403
         },
         {
           "case": "E-restart-benign",
-          "id": "5dbc9bb5d9ce153cbbaad308",
+          "id": "4ab37f-99b9aa-f75831-409e9f",
           "status": 200
         }
       ],
-      "receiver_receipts": 10
+      "receiver_receipts": 11
     }
   ],
   "scope": "seven organizer sample clauses, restricted NL, local external gateway, synthetic effects"

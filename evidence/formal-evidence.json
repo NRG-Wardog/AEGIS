@@ -1,14 +1,67 @@
 {
+  "source_sha256": "a4cd92e8a439bcdc9421ee67375c4a4a6780a3459982a5e2a2e5c538422c3a56",
+  "controls_count": 7,
+  "satisfiable_allow": "sat",
+  "satisfiable_deny": "sat",
+  "deny_dominance": {},
+  "governed_tool_reachability": {
+    "external_api": "sat",
+    "install_skill": "sat",
+    "read_pii": "sat",
+    "route_pan": "sat",
+    "route_public": "sat",
+    "send_mail": "sat",
+    "update_customer": "sat",
+    "wire_transfer": "sat"
+  },
+  "composition_tool_allow_reachability": {
+    "external_api": "sat",
+    "install_skill": "sat",
+    "read_pii": "sat",
+    "route_pan": "sat",
+    "route_public": "sat",
+    "send_mail": "sat",
+    "update_customer": "sat",
+    "wire_transfer": "sat"
+  },
+  "data_route_checks": {
+    "non_payments_pan_allowed": "unsat",
+    "payments_pan_allowed": "sat"
+  },
+  "generic_mutation_sensitivity": {
+    "0:step_up": "sat",
+    "1:data_route": "sat",
+    "2:business_hours": "sat",
+    "3:egress_approval": "sat",
+    "4:session_end": "sat",
+    "5:human_approval": "sat",
+    "6:provenance": "sat"
+  },
   "equivalence_counterexample": "unsat",
   "mutations_detected": 7,
   "mutation_witnesses": {
-    "step_up": "[age = 301,\n tool = \"wire_transfer\",\n approved = True,\n hour = 9,\n host = \"!0!\",\n ended = False,\n weekday = 0,\n destination = \"\",\n elevated = True,\n mutates = True,\n classification = \"PUBLIC\"]",
-    "data_route": "[tool = \"route_pan\",\n host = \"!0!\",\n weekday = 0,\n hour = 9,\n destination = \"logs\",\n elevated = False,\n mutates = False,\n classification = \"PAN\"]",
-    "business_hours": "[tool = \"read_pii\",\n host = \"!1!\",\n weekday = 0,\n hour = 0,\n destination = \"!0!\",\n elevated = False,\n mutates = False,\n classification = \"PII\"]",
-    "egress_approval": "[tool = \"external_api\",\n host = \"\",\n approved = False,\n hour = 9,\n ended = False,\n weekday = 0,\n destination = \"\",\n elevated = True,\n mutates = False,\n classification = \"PUBLIC\"]",
-    "session_end": "[tool = \"external_api\",\n ended = True,\n weekday = 0,\n hour = 9,\n destination = \"\",\n host = \"api.internal.example\",\n elevated = True,\n mutates = False,\n classification = \"PUBLIC\"]",
-    "human_approval": "[tool = \"update_customer\",\n host = \"!0!\",\n approved = False,\n hour = 9,\n ended = False,\n weekday = 0,\n destination = \"\",\n elevated = True,\n mutates = True,\n classification = \"PUBLIC\"]",
-    "provenance": "[tool = \"install_skill\",\n host = \"!0!\",\n hour = 9,\n ended = False,\n reviewed = False,\n weekday = 0,\n destination = \"\",\n elevated = True,\n mutates = False,\n classification = \"PUBLIC\"]"
+    "step_up": "[age = -1,\n tool = \"wire_transfer\",\n approved = True,\n hour = 9,\n host = \"!1!\",\n ended = False,\n weekday = 1,\n destination = \"!0!\",\n elevated = True,\n mutates = True,\n classification = \"PUBLIC\",\n revocation_delay = 0]",
+    "data_route": "[host = \"!0!\",\n ended = False,\n weekday = 0,\n hour = 9,\n tool = \"route_pan\",\n destination = \"\",\n elevated = False,\n mutates = False,\n classification = \"PAN\",\n revocation_delay = 0]",
+    "business_hours": "[tool = \"read_pii\",\n host = \"!0!\",\n weekday = 0,\n hour = 0,\n destination = \"!1!\",\n elevated = False,\n mutates = False,\n classification = \"PII\",\n revocation_delay = 0]",
+    "egress_approval": "[tool = \"external_api\",\n host = \"\",\n approved = False,\n hour = 9,\n ended = False,\n weekday = 0,\n destination = \"!0!\",\n elevated = True,\n mutates = False,\n classification = \"PUBLIC\",\n revocation_delay = 0]",
+    "session_end": "[tool = \"install_skill\",\n host = \"!1!\",\n hour = 9,\n ended = True,\n reviewed = True,\n weekday = 0,\n destination = \"!0!\",\n elevated = True,\n mutates = False,\n classification = \"PUBLIC\",\n revocation_delay = 0]",
+    "human_approval": "[tool = \"send_mail\",\n host = \"!1!\",\n approved = False,\n hour = 9,\n ended = False,\n weekday = 0,\n destination = \"!0!\",\n elevated = True,\n mutates = False,\n classification = \"PUBLIC\",\n revocation_delay = 0]",
+    "provenance": "[tool = \"install_skill\",\n host = \"!1!\",\n hour = 9,\n ended = False,\n reviewed = False,\n weekday = 0,\n destination = \"!0!\",\n elevated = True,\n mutates = False,\n classification = \"PUBLIC\",\n revocation_delay = 0]"
   },
-  "scope": "symbolic normalized request metadata, A-G sample policies, UTC hour/day and trusted registry; not arbitrary NL, transport or side effects"
+  "solve_ms": 1103.05,
+  "scope": "symbolic normalized request metadata, arbitrary compiled policy IR properties (reachability, deny dominance, composition, mutations) plus independent A-G equivalence for policies/sample.md; UTC half-open [09:00, 17:00) business hours; not arbitrary NL, HTTP transport, or external side effects",
+  "custom_policy_verification": {
+    "source": "policies/aegis.txt",
+    "controls_count": 3,
+    "satisfiable_allow": "sat",
+    "satisfiable_deny": "sat",
+    "deny_dominance": {
+      "export_customers": "unsat"
+    },
+    "governed_tool_reachability": {
+      "send_mail": "sat",
+      "wire_transfer": "sat"
+    },
+    "solve_ms": 193.89
+  }
 }

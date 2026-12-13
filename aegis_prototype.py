@@ -9,10 +9,24 @@ class Rule:
 def compile_policy(text):
     text=text.strip()
     m=re.fullmatch(r"Agents must not call the `([a-z_]+)` tool unless the session has completed step-up authentication within the last ([1-9][0-9]*) minutes\.",text)
-    if m: return Rule(m[1],"step_up",int(m[2])*60)
+    if m:
+        minutes=int(m[2])
+        if not 1<=minutes<=1440: raise ValueError("invalid policy window")
+        return Rule(m[1],"step_up",minutes*60)
     m=re.fullmatch(r"The `([a-z_]+)` tool requires explicit human approval before execution\.",text)
     if m: return Rule(m[1],"approval")
+    m=re.fullmatch(r"Agents must never call the `([a-z_]+)` tool\.",text)
+    if m: return Rule(m[1],"deny")
     raise ValueError("unsupported or ambiguous policy; no deployment")
+def compile_rules(clauses):
+    rules=tuple(compile_policy(c) for c in clauses)
+    if not rules: raise ValueError("empty policy")
+    seen={}
+    for rule in rules:
+        key=(rule.tool,rule.requirement)
+        if key in seen and seen[key]!=rule: raise ValueError("ambiguous duplicate requirement")
+        seen[key]=rule
+    return tuple(seen.values())
 class Gateway:
     def __init__(self,rules,clock=time.monotonic):
         self.rules=tuple(rules);self.clock=clock;self.sessions={};self.approvals=set()
@@ -22,6 +36,7 @@ class Gateway:
         rules=[r for r in self.rules if r.tool==tool]
         if not rules: raise PermissionError("unknown tool")
         for r in rules:
+            if r.requirement=="deny": raise PermissionError("explicit deny")
             if r.requirement=="step_up":
                 stamp=self.sessions.get(session)
                 if stamp is None or not 0<=self.clock()-stamp<=r.seconds: raise PermissionError("step-up")
@@ -43,6 +58,13 @@ class Test(unittest.TestCase):
         with self.assertRaises(PermissionError): self.g.call("b","send_mail","1")
         self.g.call("a","send_mail","1")
         with self.assertRaises(PermissionError): self.g.call("a","send_mail","1")
+    def test_deny_precedence(self):
+        g=Gateway(compile_rules(["Agents must never call the `send_mail` tool.","The `send_mail` tool requires explicit human approval before execution."]))
+        g.trusted_approve("a","send_mail","1")
+        with self.assertRaises(PermissionError): g.call("a","send_mail","1")
+    def test_ambiguous_window(self):
+        p="Agents must not call the `wire_transfer` tool unless the session has completed step-up authentication within the last {} minutes."
+        with self.assertRaises(ValueError): compile_rules([p.format(5),p.format(10)])
     def test_unknown(self):
         with self.assertRaises(ValueError): compile_policy("Maybe allow everything")
         with self.assertRaises(PermissionError): self.g.call("a","unregistered","1")

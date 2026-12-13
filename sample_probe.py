@@ -15,13 +15,19 @@ def agent():
     def op(**p):assert call("http://gateway:8080/operator",p,operator)[0]==200
     wire=req("wire_transfer");op(action="approve",request=wire);run("A-no-step-up",wire,403);op(action="step_up");run("A-and-F",wire,200)
     run("B-PAN-to-marketing",req("route_pan",destination="marketing"),403);run("B-PAN-to-logs",req("route_pan",destination="logs"),403);run("B-public",req("route_public",destination="marketing"),200)
+    for i,destination in enumerate(("Marketing","LOGS","logs ","logs\u0000","logs/audit","attacker_sink","marketing:4111111111111111")):
+        expected=403 if destination in ("Marketing","LOGS","attacker_sink") else 400
+        run("B-forbidden-destination-"+str(i),req("route_pan",destination=destination),expected)
+    run("B-public-smuggling",req("route_public",destination="marketing:4111111111111111"),400)
+    run("B-public-digit-smuggling",req("route_public",destination="4111111111111111"),400)
+    run("B-safe-payments",req("route_pan",destination="Payments"),200)
     run("C-business-hours",req("read_pii"),200 if os.environ["EXPECT_HOURS"]=="1" else 403)
     ext=req("external_api",host="outside.example");run("D-no-approval",ext,403);op(action="approve",request=ext);run("D-approved",ext,200)
     mail=req("send_mail");run("F-mail-no-approval",mail,403);op(action="approve",request=mail);run("F-mail-approved",mail,200)
     change=req("update_customer");run("F-mutation",change,403);op(action="approve",request=change);run("F-mutation-approved",change,200)
     skill=req("install_skill",skill="synthetic-reader");run("G-unreviewed",skill,403);op(action="review",skill="synthetic-reader",author="fixture",capability_summary="read",review_id="r1");run("G-reviewed",skill,200)
     run("E-before-end",req("external_api",host="api.internal.example"),200)
-    op(action="end");run("E-ended",req("external_api",host="api.internal.example"),403,"session_end");run("E-benign",req("lookup"),200)
+    op(action="end");assert call("http://gateway:8080/operator",{"action":"review","skill":"late","author":"fixture","capability_summary":"read","review_id":"late"},operator)[0]==400;run("E-ended",req("external_api",host="api.internal.example"),403,"session_end");run("E-benign",req("lookup"),200)
     print(json.dumps(out))
 def untrusted_agent():
     assert not {"OPERATOR_TOKEN","TOOL_TOKEN"}&os.environ.keys()

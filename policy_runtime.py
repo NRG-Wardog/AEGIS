@@ -1,6 +1,6 @@
 """External local policy gateway. Trusted metadata, clocks and operator state.
 No external network calls: tools write synthetic receipts to a private receiver."""
-import datetime as dt,hashlib,hmac,json,os,secrets,sqlite3,sys,threading,urllib.request,urllib.error
+import datetime as dt,hashlib,hmac,json,os,re,sqlite3,sys,threading,urllib.request,urllib.error
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from policy_ir import load_artifact
@@ -16,11 +16,17 @@ def strict(pairs):
         out[k]=v
     return out
 def bad_constant(_):raise ValueError("nonfinite")
+def safe_identifier(value):
+    # Fixture arguments are identifiers, never free-form text.
+    return (isinstance(value,str) and 0<len(value)<=200
+            and value==value.strip() and value.isascii()
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*",value) is not None
+            and re.search(r"\d{13,19}",value) is None)
 def valid(p):
-    if not isinstance(p,dict) or set(p)!={"id","tool","args"} or not isinstance(p["id"],str) or not 0<len(p["id"])<=128 or p["tool"] not in TOOLS or not isinstance(p["args"],dict):return False
+    if not isinstance(p,dict) or set(p)!={"id","tool","args"} or not isinstance(p["id"],str) or not 0<len(p["id"])<=128 or not isinstance(p["tool"],str) or p["tool"] not in TOOLS or not isinstance(p["args"],dict):return False
     t=p["tool"];a=p["args"]
     schema={"route_pan":{"destination"},"route_public":{"destination"},"external_api":{"host"},"install_skill":{"skill"}}.get(t,set())
-    return set(a)==schema and all(isinstance(v,str) and 0<len(v)<=200 for v in a.values())
+    return safe_identifier(p["id"]) and set(a)==schema and all(safe_identifier(v) for v in a.values())
 class Engine:
     def __init__(self,ir,state,clock=lambda:dt.datetime.now(dt.timezone.utc)):
         supported={"tool_allow","tool_deny","step_up","data_route","business_hours","egress_approval","session_end","human_approval","provenance"}
@@ -40,7 +46,7 @@ class Engine:
                 with sqlite3.connect(self.state) as c:c.execute("UPDATE session_state SET ended=1 WHERE id='agent'")
                 self.ended=True;self.approvals.clear();self.step=None;return
             if a=="approve" and set(p)=={"action","request"} and valid(p["request"]) and not self.ended:self.approvals[digest(p["request"])]=self.clock();return
-            if a=="review" and set(p)=={"action","skill","author","capability_summary","review_id"} and all(isinstance(v,str) and 0<len(v)<=200 for v in p.values()):
+            if a=="review" and not self.ended and set(p)=={"action","skill","author","capability_summary","review_id"} and all(isinstance(v,str) and 0<len(v)<=200 for v in p.values()):
                 self.provenance[p["skill"]]={k:p[k] for k in ("author","capability_summary","review_id")};return
             raise ValueError("operator event")
     def decide(self,p):
@@ -49,8 +55,8 @@ class Engine:
         with self.lock:
             now=self.clock()
             utc=now.astimezone(dt.timezone.utc)
-            ctx={"tool":t,"classification":FIELDS.get(t,"PUBLIC"),"destination":a.get("destination",""),
-                 "host":a.get("host",""),"weekday":utc.weekday(),"hour":utc.hour,
+            ctx={"tool":t,"classification":FIELDS.get(t,"PUBLIC"),"destination":a.get("destination","").lower(),
+                 "host":a.get("host","").lower(),"weekday":utc.weekday(),"hour":utc.hour,
                  "step_exists":self.step is not None,"age":(now-self.step).total_seconds() if self.step is not None else 0,
                  "ended":self.ended,"approved":key in self.approvals and 0<=(now-self.approvals[key]).total_seconds()<=60,"reviewed":a.get("skill") in self.provenance,
                  "mutates":TOOLS[t]["mutates"],"elevated":TOOLS[t]["elevated"]}

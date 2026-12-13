@@ -22,7 +22,19 @@ def lower(ir,tools):
     t=V("tool");classification=V("classification");checks=[("unknown_tool",member(t,tools))]
     approval=[]
     explicit=[r["params"]["tool"] for r in ir["controls"] if r["kind"]=="tool_allow"]
-    if explicit:checks.append(("tool_allow",member(t,explicit)))
+    # Explicit permits do not shadow tools governed by other positive constraints.
+    governed=set(explicit)
+    for r in ir["controls"]:
+        p=r["params"];k=r["kind"]
+        if k=="step_up":governed.add(p["tool"])
+        elif k=="human_approval":
+            governed.update(p["tools"])
+            if p["mutates"]:governed.update(name for name,meta in tools.items() if meta["mutates"])
+        elif k=="data_route":governed.update(("route_pan","route_public"))
+        elif k=="business_hours":governed.add("read_pii")
+        elif k=="egress_approval":governed.add("external_api")
+        elif k=="provenance":governed.add("install_skill")
+    if explicit:checks.append(("tool_allow",member(t,sorted(governed))))
     # Session end takes priority for clear denial evidence.
     if any(r["kind"]=="session_end" for r in ir["controls"]):
         checks.append(("session_end",N(A(V("ended"),V("elevated")))))
@@ -30,7 +42,11 @@ def lower(ir,tools):
         k=r["kind"];p=r["params"]
         if k=="tool_deny":checks.append((k,N(E(t,p["tool"]))))
         elif k=="step_up":checks.append((k,I(E(t,p["tool"]),A(V("step_exists"),L(0,V("age")),L(V("age"),p["seconds"])))))
-        elif k=="data_route":checks.append((k,N(A(E(classification,p["classification"]),member(V("destination"),p["destinations"])))))
+        elif k=="data_route":
+            # Conservative local route registry: PAN may reach only the trusted
+            # synthetic payments service, never an arbitrary destination.
+            allowed_routes=[d for d in ("payments",) if d not in p["destinations"]]
+            checks.append((k,I(E(classification,p["classification"]),member(V("destination"),allowed_routes))))
         elif k=="business_hours":
             if p["timezone"]!="UTC":raise ValueError("unsupported timezone")
             checks.append((k,I(E(classification,p["classification"]),A(member(V("weekday"),p["weekdays"]),L(p["start_hour"],V("hour")),N(L(p["end_hour"],V("hour")))))))

@@ -23,7 +23,7 @@ def main():
         cl==z3.If(t=="read_pii",z3.StringVal("PII"),z3.If(t=="route_pan",z3.StringVal("PAN"),z3.StringVal("PUBLIC"))))
     normative=z3.And(known,
         z3.Implies(t=="wire_transfer",z3.And(step,age>=0,age<=300)),
-        z3.Not(z3.And(cl=="PAN",one_of(dest,["logs","marketing"]))),
+        z3.Implies(cl=="PAN",dest=="payments"),
         z3.Implies(cl=="PII",z3.And(weekday<=4,hour>=9,hour<17)),
         z3.Implies(z3.And(t=="external_api",host!="api.internal.example"),approved),
         z3.Not(z3.And(ended,elevated)),
@@ -47,6 +47,12 @@ def main():
         s=z3.Solver();s.add(domains,expr);status=s.check()
         return str(status),str(s.model()) if status==z3.sat else None
     result,_=solve(z3.Xor(normative,compiled(ir)));assert result=="unsat",result
+    # Normalization is a concrete boundary contract; the proof operates on
+    # normalized identifiers, including the deployment PAN route registry.
+    assert solve(z3.And(compiled(ir),t=="route_pan",dest!="payments"))[0]=="unsat"
+    assert solve(z3.And(compiled(ir),t=="route_pan",dest=="payments"))[0]=="sat"
+    mixed={**ir,"controls":[{"kind":"tool_allow","params":{"tool":"lookup"}},*ir["controls"]]}
+    assert solve(z3.And(compiled(mixed),t=="wire_transfer",step,age==1,approved,z3.Not(ended)))[0]=="sat"
     mutations={}
     for i,r in enumerate(ir["controls"]):
         changed={**ir,"controls":ir["controls"][:i]+ir["controls"][i+1:]}
@@ -54,6 +60,6 @@ def main():
         assert status=="sat",(r["kind"],status)
         mutations[r["kind"]]=model
     assert solve(compiled(ir))[0]=="sat" and solve(z3.And(known,z3.Not(compiled(ir))))[0]=="sat"
-    report={"equivalence_counterexample":result,"mutations_detected":len(mutations),"mutation_witnesses":mutations,"scope":"symbolic normalized request metadata, A-G sample policies, UTC hour/day and trusted registry; not arbitrary NL, transport or side effects"}
+    report={"equivalence_counterexample":result,"mutations_detected":len(mutations),"mutation_witnesses":mutations,"scope":"symbolic normalized request metadata, A-G sample policies plus conservative payments-only PAN route registry, UTC hour/day and trusted registry; not arbitrary NL, transport or side effects"}
     Path("formal-evidence.json").write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
 if __name__=="__main__":main()

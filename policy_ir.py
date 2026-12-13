@@ -35,8 +35,23 @@ def sample_clauses(path):
     if set(found)!=set("ABCDEFGH"):raise ValueError("unexpected sample document structure")
     return [found[k] for k in "ABCDEFG"],{"section":"H","status":"not_compiled","reason":"illustrative sandbox pattern, requires an explicitly selected runtime policy"}
 def compile_document(path):
-    clauses,diagnostic=sample_clauses(path)
+    source=Path(path)
+    if source.suffix==".md":clauses,diagnostic=sample_clauses(path);diagnostics=[diagnostic]
+    else:clauses=[l.strip() for l in source.read_text().splitlines() if l.strip()];diagnostics=[]
+    if not clauses:raise ValueError("empty policy")
     controls=[asdict(compile_clause(c)) for c in clauses]
-    return {"version":1,"source_sha256":hashlib.sha256(Path(path).read_bytes()).hexdigest(),"controls":controls,"diagnostics":[diagnostic]}
+    return {"version":1,"source_sha256":hashlib.sha256(source.read_bytes()).hexdigest(),"controls":controls,"diagnostics":diagnostics}
+def load_artifact(source,artifact):
+    parsed=json.loads(Path(artifact).read_text())
+    if parsed!=compile_document(source):raise ValueError("untrusted or stale compiled artifact")
+    return parsed
 if __name__=="__main__":
-    print(json.dumps(compile_document(sys.argv[1] if len(sys.argv)>1 else "policies/sample.md"),indent=2))
+    import argparse
+    parser=argparse.ArgumentParser()
+    parser.add_argument("source",nargs="?",default="policies/sample.md")
+    parser.add_argument("--output")
+    args=parser.parse_args()
+    compiled=json.dumps(compile_document(args.source),indent=2)
+    if args.output:
+        target=Path(args.output);temp=target.with_suffix(".tmp");temp.write_text(compiled+"\n");temp.replace(target)
+    print(compiled)

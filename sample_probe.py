@@ -23,6 +23,17 @@ def agent():
     run("E-before-end",req("external_api",host="api.internal.example"),200)
     op(action="end");run("E-ended",req("external_api",host="api.internal.example"),403,"session_end");run("E-benign",req("lookup"),200)
     print(json.dumps(out))
+def untrusted_agent():
+    assert not {"OPERATOR_TOKEN","TOOL_TOKEN"}&os.environ.keys()
+    token=os.environ["AGENT_TOKEN"];rows=[]
+    for tool,expected in (("wire_transfer",403),("lookup",200)):
+        p={"id":secrets.token_hex(12),"tool":tool,"args":{}}
+        status,_=call("http://gateway:8080/tool",p,token);assert status==expected
+        rows.append({"case":"untrusted-"+tool,"id":p["id"],"status":status})
+    try:call("http://tools:8080/tool",{"id":"direct","tool":"lookup","args":{}},"invalid")
+    except OSError:pass
+    else:raise AssertionError("untrusted agent reached tool receiver")
+    print(json.dumps(rows))
 def after_restart():
     token=os.environ["AGENT_TOKEN"]
     def request(tool,args):return {"id":secrets.token_hex(12),"tool":tool,"args":args}
@@ -40,7 +51,9 @@ def main():
         def dc(*a):return subprocess.check_output([*base,*a],env=env,text=True).strip()
         try:
             dc("up","-d","--build","--wait","gateway","tools")
-            rows=json.loads(dc("run","--rm","--no-deps","review"))
+            compiled=json.loads(dc("exec","-T","gateway","cat","/policy/compiled.json"));assert compiled==ir
+            rows=json.loads(dc("run","--rm","--no-deps","agent"))
+            rows+=json.loads(dc("run","--rm","--no-deps","review"))
             dc("up","-d","--force-recreate","--no-build","--wait","gateway")
             rows+=json.loads(dc("run","--rm","--no-deps","review","python","-B","sample_probe.py","after-restart"))
             receipts=json.loads(dc("exec","-T","tools","python","-c","import sqlite3,json; print(json.dumps([r[0] for r in sqlite3.connect('/state/receipts.sqlite').execute('SELECT id FROM receipts')]))"))
@@ -53,4 +66,5 @@ if __name__=="__main__":
     if os.environ.get("ROLE")=="review":
         import sys
         after_restart() if len(sys.argv)>1 and sys.argv[1]=="after-restart" else agent()
+    elif os.environ.get("ROLE")=="agent":untrusted_agent()
     else:main()

@@ -3,7 +3,7 @@ No external network calls: tools write synthetic receipts to a private receiver.
 import datetime as dt,hashlib,hmac,json,os,secrets,sqlite3,sys,threading,urllib.request,urllib.error
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
-from policy_ir import compile_document
+from policy_ir import load_artifact
 TOOLS={"wire_transfer":{"mutates":True,"elevated":True},"send_mail":{"mutates":False,"elevated":True},"update_customer":{"mutates":True,"elevated":True},"lookup":{"mutates":False,"elevated":False},"read_pii":{"mutates":False,"elevated":False},"route_pan":{"mutates":False,"elevated":False},"route_public":{"mutates":False,"elevated":False},"external_api":{"mutates":False,"elevated":True},"install_skill":{"mutates":False,"elevated":True}}
 FIELDS={"read_pii":"PII","route_pan":"PAN","route_public":"PUBLIC"}
 def canonical(p):return json.dumps(p,sort_keys=True,separators=(",",":"),allow_nan=False)
@@ -22,6 +22,8 @@ def valid(p):
     return set(a)==schema and all(isinstance(v,str) and 0<len(v)<=200 for v in a.values())
 class Engine:
     def __init__(self,ir,state,clock=lambda:dt.datetime.now(dt.timezone.utc)):
+        supported={"tool_allow","tool_deny","step_up","data_route","business_hours","egress_approval","session_end","human_approval","provenance"}
+        if not ir.get("controls") or any(r["kind"] not in supported for r in ir["controls"]):raise ValueError("unsupported IR")
         self.ir=ir;self.state=state;self.clock=clock;self.lock=threading.RLock()
         self.step=None;self.ended=False;self.approvals=set();self.provenance={}
         with sqlite3.connect(state) as c:
@@ -76,7 +78,7 @@ def serve(role):
     operator=os.environ.get("OPERATOR_TOKEN","")
     state=os.environ.get("STATE_DIR","/state")
     if role=="gateway":
-        ir=compile_document("policies/sample.md")
+        ir=load_artifact("policies/sample.md","/policy/compiled.json")
         # Explicit fixture clock is trusted configuration, never an agent-supplied field.
         fixed=os.environ.get("FIXTURE_CLOCK")
         engine=Engine(ir,Path(state)/"consumed.sqlite",clock=(lambda:dt.datetime.fromisoformat(fixed)) if fixed else lambda:dt.datetime.now(dt.timezone.utc))

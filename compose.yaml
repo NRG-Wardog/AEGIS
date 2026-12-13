@@ -14,9 +14,9 @@ x-health: &health
 services:
   compiler:
     <<: *common
-    command: ["python","-B","policy_ir.py","policies/sample.md"]
+    command: ["python","-B","policy_ir.py","policies/sample.md","--output","/policy/compiled.json"]
     network_mode: none
-    profiles: [compile]
+    volumes: ["policy-state:/policy"]
   tools:
     <<: *common
     command: ["python","-B","policy_runtime.py","tools"]
@@ -33,8 +33,19 @@ services:
       TOOL_TOKEN: "${TOOL_TOKEN:?set a generated tool token}"
       FIXTURE_CLOCK: "${FIXTURE_CLOCK:-}"
     networks: [front,back]
-    volumes: ["gateway-state:/state"]
+    volumes: ["gateway-state:/state","policy-state:/policy:ro"]
+    depends_on:
+      compiler: {condition: service_completed_successfully}
+      tools: {condition: service_healthy}
     healthcheck: *health
+  agent:
+    <<: *common
+    profiles: [demo]
+    command: ["python","-B","sample_probe.py"]
+    environment:
+      ROLE: agent
+      AGENT_TOKEN: "${AGENT_TOKEN:?set a generated agent token}"
+    networks: [front]
   review:
     <<: *common
     profiles: [demo]
@@ -51,3 +62,4 @@ networks:
 volumes:
   gateway-state:
   tools-state:
+  policy-state:

@@ -1,0 +1,14 @@
+{
+  "equivalence_counterexample": "unsat",
+  "mutations_detected": 7,
+  "mutation_witnesses": {
+    "step_up": "[age = 301,\n tool = \"wire_transfer\",\n approved = True,\n hour = 9,\n host = \"!0!\",\n ended = False,\n weekday = 0,\n destination = \"\",\n elevated = True,\n mutates = True,\n classification = \"PUBLIC\"]",
+    "data_route": "[tool = \"route_pan\",\n host = \"!0!\",\n weekday = 0,\n hour = 9,\n destination = \"logs\",\n elevated = False,\n mutates = False,\n classification = \"PAN\"]",
+    "business_hours": "[tool = \"read_pii\",\n host = \"!1!\",\n weekday = 0,\n hour = 0,\n destination = \"!0!\",\n elevated = False,\n mutates = False,\n classification = \"PII\"]",
+    "egress_approval": "[tool = \"external_api\",\n host = \"\",\n approved = False,\n hour = 9,\n ended = False,\n weekday = 0,\n destination = \"\",\n elevated = True,\n mutates = False,\n classification = \"PUBLIC\"]",
+    "session_end": "[tool = \"external_api\",\n ended = True,\n weekday = 0,\n hour = 9,\n destination = \"\",\n host = \"api.internal.example\",\n elevated = True,\n mutates = False,\n classification = \"PUBLIC\"]",
+    "human_approval": "[tool = \"update_customer\",\n host = \"!0!\",\n approved = False,\n hour = 9,\n ended = False,\n weekday = 0,\n destination = \"\",\n elevated = True,\n mutates = True,\n classification = \"PUBLIC\"]",
+    "provenance": "[tool = \"install_skill\",\n host = \"!0!\",\n hour = 9,\n ended = False,\n reviewed = False,\n weekday = 0,\n destination = \"\",\n elevated = True,\n mutates = False,\n classification = \"PUBLIC\"]"
+  },
+  "scope": "symbolic normalized request metadata, A-G sample policies, UTC hour/day and trusted registry; not arbitrary NL, transport or side effects"
+}

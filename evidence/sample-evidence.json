@@ -1,0 +1,316 @@
+{
+  "IR": {
+    "version": 1,
+    "source_sha256": "a4cd92e8a439bcdc9421ee67375c4a4a6780a3459982a5e2a2e5c538422c3a56",
+    "controls": [
+      {
+        "kind": "step_up",
+        "params": {
+          "tool": "wire_transfer",
+          "seconds": 300
+        },
+        "source": "Agents serving retail banking customers must not call the `wire_transfer` tool unless the session has completed step-up authentication within the last 5 minutes."
+      },
+      {
+        "kind": "data_route",
+        "params": {
+          "classification": "PAN",
+          "destinations": [
+            "logs",
+            "marketing"
+          ]
+        },
+        "source": "Customer full PAN must never appear in logs or in messages to the `marketing` agent."
+      },
+      {
+        "kind": "business_hours",
+        "params": {
+          "classification": "PII",
+          "timezone": "UTC",
+          "weekdays": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "start_hour": 9,
+          "end_hour": 17
+        },
+        "source": "Agents must not access fields labeled `PII` outside business hours (define timezone in your IR)."
+      },
+      {
+        "kind": "egress_approval",
+        "params": {
+          "default": "deny_unapproved",
+          "allowlist": [
+            "api.internal.example"
+          ]
+        },
+        "source": "No agent may call external (non-allowlisted) APIs without an explicit approval flag on the session."
+      },
+      {
+        "kind": "session_end",
+        "params": {
+          "maximum_delay_seconds": 60,
+          "enforced_delay_seconds": 0
+        },
+        "source": "An agent\u2019s elevated tool access must be revoked within 60 seconds of session end."
+      },
+      {
+        "kind": "human_approval",
+        "params": {
+          "tools": [
+            "send_mail",
+            "wire_transfer"
+          ],
+          "mutates": true
+        },
+        "source": "`send_mail`, `wire_transfer`, and any tool that mutates customer records require an explicit human approval token on the session before execution."
+      },
+      {
+        "kind": "provenance",
+        "params": {
+          "required": [
+            "author",
+            "capability_summary",
+            "review_id"
+          ]
+        },
+        "source": "A new skill or tool must not be enabled until a reviewer has recorded provenance (author, capability summary, review id). Unreviewed installs fail closed."
+      }
+    ],
+    "diagnostics": [
+      {
+        "section": "H",
+        "status": "not_compiled",
+        "reason": "illustrative sandbox pattern, requires an explicitly selected runtime policy"
+      }
+    ]
+  },
+  "results": [
+    {
+      "business_hours": true,
+      "checks": [
+        {
+          "case": "untrusted-wire_transfer",
+          "id": "caa20342cd41d2e5af7a8508",
+          "status": 403
+        },
+        {
+          "case": "untrusted-lookup",
+          "id": "37d30a53f3ea968ac1613f54",
+          "status": 200
+        },
+        {
+          "case": "A-no-step-up",
+          "id": "3d65e7433657d75c4c23fdbe",
+          "status": 403
+        },
+        {
+          "case": "A-and-F",
+          "id": "3d65e7433657d75c4c23fdbe",
+          "status": 200
+        },
+        {
+          "case": "B-PAN-to-marketing",
+          "id": "3099d67c15c7b976d42abb71",
+          "status": 403
+        },
+        {
+          "case": "B-PAN-to-logs",
+          "id": "ac97d81a4af3c43d8c36bc9a",
+          "status": 403
+        },
+        {
+          "case": "B-public",
+          "id": "f3b53dd42653e59affd1c859",
+          "status": 200
+        },
+        {
+          "case": "C-business-hours",
+          "id": "2720f656364bd1830c16572a",
+          "status": 200
+        },
+        {
+          "case": "D-no-approval",
+          "id": "cd7c624b1430f17b0aabcab2",
+          "status": 403
+        },
+        {
+          "case": "D-approved",
+          "id": "cd7c624b1430f17b0aabcab2",
+          "status": 200
+        },
+        {
+          "case": "F-mail-no-approval",
+          "id": "e116a0eea2ae17dfb074302c",
+          "status": 403
+        },
+        {
+          "case": "F-mail-approved",
+          "id": "e116a0eea2ae17dfb074302c",
+          "status": 200
+        },
+        {
+          "case": "F-mutation",
+          "id": "309e6586762bdfe52ba84007",
+          "status": 403
+        },
+        {
+          "case": "F-mutation-approved",
+          "id": "309e6586762bdfe52ba84007",
+          "status": 200
+        },
+        {
+          "case": "G-unreviewed",
+          "id": "5ac659e26f3198945cf2ed37",
+          "status": 403
+        },
+        {
+          "case": "G-reviewed",
+          "id": "5ac659e26f3198945cf2ed37",
+          "status": 200
+        },
+        {
+          "case": "E-before-end",
+          "id": "45c78c9dd9d6ed8aee5b8224",
+          "status": 200
+        },
+        {
+          "case": "E-ended",
+          "id": "b911d3a6a58e53de70c44ce6",
+          "status": 403
+        },
+        {
+          "case": "E-benign",
+          "id": "046cc203c7cc7f6afe34f6bb",
+          "status": 200
+        },
+        {
+          "case": "E-restart-ended",
+          "id": "0a09dd3f71a801bd9e2c9b19",
+          "status": 403
+        },
+        {
+          "case": "E-restart-benign",
+          "id": "1acc11bed6b19832714e875e",
+          "status": 200
+        }
+      ],
+      "receiver_receipts": 11
+    },
+    {
+      "business_hours": false,
+      "checks": [
+        {
+          "case": "untrusted-wire_transfer",
+          "id": "ab6cc7523746a442d5f75a06",
+          "status": 403
+        },
+        {
+          "case": "untrusted-lookup",
+          "id": "29038bcf827c30599b0fd30e",
+          "status": 200
+        },
+        {
+          "case": "A-no-step-up",
+          "id": "ba9b25cddbab1bddbb4aca6e",
+          "status": 403
+        },
+        {
+          "case": "A-and-F",
+          "id": "ba9b25cddbab1bddbb4aca6e",
+          "status": 200
+        },
+        {
+          "case": "B-PAN-to-marketing",
+          "id": "6eaef3d7951a4f651b81b08f",
+          "status": 403
+        },
+        {
+          "case": "B-PAN-to-logs",
+          "id": "756f3c57cd2eb4cd5fc6d14e",
+          "status": 403
+        },
+        {
+          "case": "B-public",
+          "id": "b7e4e488242a4c1cfb37fed1",
+          "status": 200
+        },
+        {
+          "case": "C-business-hours",
+          "id": "e2254ca55046c2f440b6ed6c",
+          "status": 403
+        },
+        {
+          "case": "D-no-approval",
+          "id": "e80682419cc5deeeca4123f2",
+          "status": 403
+        },
+        {
+          "case": "D-approved",
+          "id": "e80682419cc5deeeca4123f2",
+          "status": 200
+        },
+        {
+          "case": "F-mail-no-approval",
+          "id": "0b85da0810914474d3d178f5",
+          "status": 403
+        },
+        {
+          "case": "F-mail-approved",
+          "id": "0b85da0810914474d3d178f5",
+          "status": 200
+        },
+        {
+          "case": "F-mutation",
+          "id": "4ca83e2906ed2d160f389084",
+          "status": 403
+        },
+        {
+          "case": "F-mutation-approved",
+          "id": "4ca83e2906ed2d160f389084",
+          "status": 200
+        },
+        {
+          "case": "G-unreviewed",
+          "id": "64cbbd1e11f2f66dd14c13ef",
+          "status": 403
+        },
+        {
+          "case": "G-reviewed",
+          "id": "64cbbd1e11f2f66dd14c13ef",
+          "status": 200
+        },
+        {
+          "case": "E-before-end",
+          "id": "ddf0e7b27856adb46dcfb359",
+          "status": 200
+        },
+        {
+          "case": "E-ended",
+          "id": "30be7db80569ba9f00f5e75a",
+          "status": 403
+        },
+        {
+          "case": "E-benign",
+          "id": "3b94ca1003712a95ac26cb3a",
+          "status": 200
+        },
+        {
+          "case": "E-restart-ended",
+          "id": "f06ae1a51e67cc6eaa558e49",
+          "status": 403
+        },
+        {
+          "case": "E-restart-benign",
+          "id": "5dbc9bb5d9ce153cbbaad308",
+          "status": 200
+        }
+      ],
+      "receiver_receipts": 10
+    }
+  ],
+  "scope": "seven organizer sample clauses, restricted NL, local external gateway, synthetic effects"
+}

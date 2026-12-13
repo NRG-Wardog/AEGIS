@@ -34,6 +34,7 @@ services:
       OPERATOR_TOKEN: "${OPERATOR_TOKEN:?set a generated operator token}"
       TOOL_TOKEN: "${TOOL_TOKEN:?set a generated tool token}"
       FIXTURE_CLOCK: "${FIXTURE_CLOCK:-}"
+      SESSION_TOKENS: "${SESSION_TOKENS:-}"
     networks: [front,back]
     volumes: ["gateway-state:/state","policy-state:/policy:ro"]
     depends_on:

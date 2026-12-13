@@ -1,6 +1,7 @@
 """External local policy gateway. Trusted metadata, clocks and operator state.
 No external network calls: tools write synthetic receipts to a private receiver."""
-import datetime as dt,hashlib,hmac,json,os,re,sqlite3,sys,threading,urllib.request,urllib.error
+import datetime as dt,hashlib,hmac,json,os,re,socket,sqlite3,sys,threading,urllib.request,urllib.error
+from contextlib import closing,contextmanager
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from policy_ir import load_artifact
@@ -27,48 +28,133 @@ def valid(p):
     t=p["tool"];a=p["args"]
     schema={"route_pan":{"destination"},"route_public":{"destination"},"external_api":{"host"},"install_skill":{"skill"}}.get(t,set())
     return safe_identifier(p["id"]) and set(a)==schema and all(safe_identifier(v) for v in a.values())
+@contextmanager
+def database(path):
+    with closing(sqlite3.connect(path,timeout=3)) as db,db:
+        yield db
+
 class Engine:
-    def __init__(self,ir,state,clock=lambda:dt.datetime.now(dt.timezone.utc)):
-        supported={"tool_allow","tool_deny","step_up","data_route","business_hours","egress_approval","session_end","human_approval","provenance"}
-        if not ir.get("controls") or any(r["kind"] not in supported for r in ir["controls"]):raise ValueError("unsupported IR")
-        self.ir=ir;self.state=state;self.clock=clock;self.lock=threading.RLock();self.checks,self.required=lower(ir,TOOLS)
-        self.step=None;self.ended=False;self.approvals={};self.provenance={}
-        with sqlite3.connect(state) as c:
-            c.execute("CREATE TABLE IF NOT EXISTS consumed (digest TEXT PRIMARY KEY)")
-            c.execute("CREATE TABLE IF NOT EXISTS session_state (id TEXT PRIMARY KEY, ended INTEGER NOT NULL)")
-            c.execute("INSERT OR IGNORE INTO session_state VALUES ('agent',0)")
-            self.ended=bool(c.execute("SELECT ended FROM session_state WHERE id='agent'").fetchone()[0])
+    """One trusted session; authorization is linearized before dispatch.
+    A previously admitted effect may finish after session termination.
+    """
+    def __init__(self,ir,state,clock=lambda:dt.datetime.now(dt.timezone.utc),session="agent"):
+        supported={"tool_allow","tool_deny","step_up","data_route","business_hours",
+                   "egress_approval","session_end","human_approval","provenance"}
+        if not ir.get("controls") or any(r["kind"] not in supported for r in ir["controls"]):
+            raise ValueError("unsupported IR")
+        if not safe_identifier(session):
+            raise ValueError("invalid trusted session")
+        self.ir=ir
+        self.state=state
+        self.session=session
+        self.clock=clock
+        self.lock=threading.RLock()
+        self.checks,self.required=lower(ir,TOOLS)
+        self.step=None
+        self.approvals={}
+        with database(state) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS session_state (id TEXT PRIMARY KEY, ended INTEGER NOT NULL)")
+            db.execute("INSERT OR IGNORE INTO session_state VALUES (?,0)",(session,))
+            db.execute("""CREATE TABLE IF NOT EXISTS dispatch
+                       (session TEXT, digest TEXT, state TEXT, PRIMARY KEY(session,digest))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS provenance
+                       (session TEXT, skill TEXT, metadata TEXT, PRIMARY KEY(session,skill))""")
+            # Exactly one gateway process owns the state volume. Unknown
+            # outcomes after its termination are retried with receiver deduplication.
+            db.execute("UPDATE dispatch SET state='pending' WHERE session=? AND state='in_flight'",(session,))
+            self.ended=bool(db.execute("SELECT ended FROM session_state WHERE id=?",(session,)).fetchone()[0])
+            self.provenance={k:json.loads(v) for k,v in db.execute(
+                "SELECT skill,metadata FROM provenance WHERE session=?",(session,))}
+        self.required_provenance={field for r in ir["controls"] if r["kind"]=="provenance"
+                                  for field in r["params"]["required"]}
+
+    def prune(self,now):
+        self.approvals={k:v for k,v in self.approvals.items() if 0<=(now-v).total_seconds()<=60}
+
     def operator(self,p):
         with self.lock:
+            now=self.clock()
+            self.prune(now)
             a=p.get("action")
-            if a=="step_up" and set(p)=={"action"} and not self.ended:self.step=self.clock();return
+            if a=="step_up" and set(p)=={"action"} and not self.ended:
+                self.step=now
+                return
             if a=="end" and set(p)=={"action"}:
-                with sqlite3.connect(self.state) as c:c.execute("UPDATE session_state SET ended=1 WHERE id='agent'")
-                self.ended=True;self.approvals.clear();self.step=None;return
-            if a=="approve" and set(p)=={"action","request"} and valid(p["request"]) and not self.ended:self.approvals[digest(p["request"])]=self.clock();return
-            if a=="review" and not self.ended and set(p)=={"action","skill","author","capability_summary","review_id"} and all(isinstance(v,str) and 0<len(v)<=200 for v in p.values()):
-                self.provenance[p["skill"]]={k:p[k] for k in ("author","capability_summary","review_id")};return
+                with database(self.state) as db:
+                    db.execute("UPDATE session_state SET ended=1 WHERE id=?",(self.session,))
+                self.ended=True
+                self.approvals.clear()
+                self.step=None
+                return
+            if a=="approve" and set(p)=={"action","request"} and valid(p["request"]) and not self.ended:
+                key=digest(p["request"])
+                with database(self.state) as db:
+                    row=db.execute("SELECT state FROM dispatch WHERE session=? AND digest=?",
+                                   (self.session,key)).fetchone()
+                if not row or row[0]!="complete":
+                    self.approvals[key]=now
+                return
+            if a=="review" and not self.ended and set(p)=={"action","skill",*self.required_provenance}:
+                if not safe_identifier(p["skill"]) or not all(
+                        isinstance(v,str) and 0<len(v)<=200 for v in p.values()):
+                    raise ValueError("review metadata")
+                metadata={k:p[k] for k in self.required_provenance}
+                with database(self.state) as db:
+                    db.execute("INSERT OR REPLACE INTO provenance VALUES (?,?,?)",
+                               (self.session,p["skill"],canonical(metadata)))
+                self.provenance[p["skill"]]=metadata
+                return
             raise ValueError("operator event")
-    def decide(self,p):
-        if not valid(p):raise ValueError("request")
-        t=p["tool"];a=p["args"];key=digest(p)
+
+    def begin(self,p):
+        if not valid(p):
+            raise ValueError("request")
+        t=p["tool"]
+        a=p["args"]
+        key=digest(p)
         with self.lock:
             now=self.clock()
+            self.prune(now)
             utc=now.astimezone(dt.timezone.utc)
-            ctx={"tool":t,"classification":FIELDS.get(t,"PUBLIC"),"destination":a.get("destination","").lower(),
-                 "host":a.get("host","").lower(),"weekday":utc.weekday(),"hour":utc.hour,
-                 "step_exists":self.step is not None,"age":(now-self.step).total_seconds() if self.step is not None else 0,
-                 "ended":self.ended,"approved":key in self.approvals and 0<=(now-self.approvals[key]).total_seconds()<=60,"reviewed":a.get("skill") in self.provenance,
+            metadata=self.provenance.get(a.get("skill"),{})
+            ctx={"tool":t,"classification":FIELDS.get(t,"PUBLIC"),
+                 "destination":a.get("destination","").lower(),"host":a.get("host","").lower(),
+                 "weekday":utc.weekday(),"hour":utc.hour,"step_exists":self.step is not None,
+                 "age":(now-self.step).total_seconds() if self.step is not None else 0,
+                 "ended":self.ended,"approved":key in self.approvals,
+                 "reviewed":bool(metadata) and self.required_provenance<=metadata.keys(),
                  "mutates":TOOLS[t]["mutates"],"elevated":TOOLS[t]["elevated"]}
             allowed,reason,requires=decision(self.checks,self.required,ctx)
-            if not allowed:return False,reason
+            if not allowed:
+                return False,reason,False
             if requires:
-                if key not in self.approvals:return False,"approval"
-                try:
-                    with sqlite3.connect(self.state) as c:c.execute("INSERT INTO consumed VALUES (?)",(key,))
-                except sqlite3.Error:return False,"consumed_or_state_unavailable"
+                with database(self.state) as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    row=db.execute("SELECT state FROM dispatch WHERE session=? AND digest=?",
+                                   (self.session,key)).fetchone()
+                    if row and row[0]!="pending":
+                        self.approvals.pop(key,None) if row[0]=="complete" else None
+                        return False,"consumed_or_in_flight",False
+                    db.execute("INSERT OR REPLACE INTO dispatch VALUES (?,?,'in_flight')",
+                               (self.session,key))
+            return True,"allowed",requires
+
+    def finish(self,p,committed):
+        key=digest(p)
+        with self.lock:
+            with database(self.state) as db:
+                db.execute("UPDATE dispatch SET state=? WHERE session=? AND digest=? AND state='in_flight'",
+                           ("complete" if committed else "pending",self.session,key))
+            if committed:
                 self.approvals.pop(key,None)
-            return True,"allowed"
+
+    def decide(self,p):
+        """Decision-only probe: an admitted local test action completes immediately."""
+        allowed,reason,reserved=self.begin(p)
+        if reserved:
+            self.finish(p,True)
+        return allowed,reason
+
 def send(h,status,obj):
     raw=canonical(obj).encode();h.send_response(status);h.send_header("Content-Length",str(len(raw)));h.end_headers();h.wfile.write(raw)
 def call(url,p,token):
@@ -79,14 +165,33 @@ def call(url,p,token):
 def serve(role):
     role_key=os.environ["TOOL_TOKEN"] if role=="tools" else os.environ["AGENT_TOKEN"]
     operator=os.environ.get("OPERATOR_TOKEN","")
+    if not role_key or role=="gateway" and not operator:raise ValueError("nonempty credentials required")
     state=os.environ.get("STATE_DIR","/state")
     if role=="gateway":
         ir=load_artifact("policies/sample.md","/policy/compiled.json")
         # Explicit fixture clock is trusted configuration, never an agent-supplied field.
         fixed=os.environ.get("FIXTURE_CLOCK")
-        engine=Engine(ir,Path(state)/"consumed.sqlite",clock=(lambda:dt.datetime.fromisoformat(fixed)) if fixed else lambda:dt.datetime.now(dt.timezone.utc))
+        clock=(lambda:dt.datetime.fromisoformat(fixed)) if fixed else lambda:dt.datetime.now(dt.timezone.utc)
+        sessions=json.loads(os.environ.get("SESSION_TOKENS") or canonical({"agent":role_key}))
+        if not isinstance(sessions,dict) or not sessions or not all(safe_identifier(k) and isinstance(v,str) and v for k,v in sessions.items()) or len(set(sessions.values()))!=len(sessions) or operator in sessions.values():raise ValueError("invalid session credentials")
+        engines={name:Engine(ir,Path(state)/"consumed.sqlite",clock=clock,session=name) for name in sessions}
     else:
-        with sqlite3.connect(Path(state)/"receipts.sqlite") as c:c.execute("CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY,tool TEXT)")
+        with database(Path(state)/"receipts.sqlite") as db:db.execute("CREATE TABLE IF NOT EXISTS receipts (id TEXT,session TEXT,tool TEXT,args TEXT,digest TEXT,PRIMARY KEY(session,id))")
+    class Server(ThreadingHTTPServer):
+        daemon_threads=True
+        slots=threading.BoundedSemaphore(16)
+        request_queue_size=16
+        def process_request(self,request,address):
+            if not self.slots.acquire(False):self.shutdown_request(request);return
+            try:super().process_request(request,address)
+            except BaseException:self.slots.release();raise
+        def process_request_thread(self,request,address):
+            def expire():
+                try:request.shutdown(socket.SHUT_RDWR)
+                except OSError:pass
+            timer=threading.Timer(8,expire);timer.daemon=True;timer.start()
+            try:super().process_request_thread(request,address)
+            finally:timer.cancel();self.slots.release()
     class Handler(BaseHTTPRequestHandler):
         def setup(self):super().setup();self.connection.settimeout(2)
         def log_message(self,*a):pass
@@ -99,22 +204,38 @@ def serve(role):
                 if not 0<n<=4096:raise ValueError()
                 p=json.loads(self.rfile.read(n),object_pairs_hook=strict,parse_constant=bad_constant)
                 if role=="gateway" and self.path=="/operator":
-                    if not operator or not hmac.compare_digest(auth,"Bearer "+operator):return send(self,401,{"denied":"identity"})
-                    engine.operator(p);return send(self,200,{"ok":True})
-                if self.path!="/tool" or not hmac.compare_digest(auth,"Bearer "+role_key):return send(self,401,{"denied":"identity"})
-                if not valid(p):raise ValueError()
+                    if not hmac.compare_digest(auth,"Bearer "+operator):
+                        return send(self,401,{"denied":"identity"})
+                    session=p.pop("session_id","agent")
+                    if session not in engines:raise ValueError("session")
+                    engines[session].operator(p)
+                    return send(self,200,{"ok":True})
+                if self.path!="/tool":return send(self,404,{"denied":"route"})
                 if role=="tools":
-                    with sqlite3.connect(Path(state)/"receipts.sqlite") as c:c.execute("INSERT INTO receipts VALUES (?,?)",(p["id"],p["tool"]))
+                    if not hmac.compare_digest(auth,"Bearer "+role_key):
+                        return send(self,401,{"denied":"identity"})
+                    session=p.pop("session_id",None)
+                    if not safe_identifier(session) or not valid(p):raise ValueError("schema")
+                    with database(Path(state)/"receipts.sqlite") as db:
+                        db.execute("BEGIN IMMEDIATE")
+                        previous=db.execute("SELECT digest FROM receipts WHERE session=? AND id=?",
+                                            (session,p["id"])).fetchone()
+                        if previous and previous[0]!=digest(p):return send(self,409,{"denied":"id_conflict"})
+                        db.execute("INSERT OR IGNORE INTO receipts VALUES (?,?,?,?,?)",
+                                   (p["id"],session,p["tool"],canonical(p["args"]),digest(p)))
                     return send(self,200,{"receipt":p["id"],"tool":p["tool"]})
-                # Linearize operator session end against dispatch. A call already
-                # dispatched can finish before the end event is acknowledged.
-                with engine.lock:
-                    allowed,reason=engine.decide(p)
-                    if not allowed:return send(self,403,{"denied":reason})
-                    try:status,result=call("http://tools:8080/tool",p,os.environ["TOOL_TOKEN"])
-                    except OSError:return send(self,503,{"denied":"receiver_unavailable"})
+                session=next((name for name,key in sessions.items() if hmac.compare_digest(auth,"Bearer "+key)),None)
+                if session is None:return send(self,401,{"denied":"identity"})
+                engine=engines[session]
+                allowed,reason,reserved=engine.begin(p)
+                if not allowed:return send(self,403,{"denied":reason})
+                try:
+                    status,result=call("http://tools:8080/tool",{**p,"session_id":session},os.environ["TOOL_TOKEN"])
+                except (OSError,ValueError):
+                    status,result=503,{"denied":"receiver_unavailable"}
+                if reserved:engine.finish(p,status==200)
                 return send(self,status,result)
             except (ValueError,TypeError,KeyError,AttributeError):return send(self,400,{"denied":"schema"})
-            except sqlite3.Error:return send(self,409,{"denied":"state_conflict"})
-    ThreadingHTTPServer(("0.0.0.0",8080),Handler).serve_forever()
+            except sqlite3.Error:return send(self,503,{"denied":"state_unavailable"})
+    Server(("0.0.0.0",8080),Handler).serve_forever()
 if __name__=="__main__":serve(sys.argv[1])

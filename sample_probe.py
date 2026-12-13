@@ -66,7 +66,26 @@ def main():
             assert set(receipts)=={r["id"] for r in rows if r["status"]==200}
             results.append({"business_hours":hours,"checks":rows,"receiver_receipts":len(receipts)})
         finally:subprocess.run([*base,"down","-v","--remove-orphans"],env=env,check=True)
-    report={"IR":ir,"results":results,"scope":"seven organizer sample clauses, restricted NL, local external gateway, synthetic effects"}
+    # Fresh fixture: a downstream outage must not burn an unused approval.
+    env={**os.environ,**{k:secrets.token_hex(32) for k in ("AGENT_TOKEN","OPERATOR_TOKEN","TOOL_TOKEN")}}
+    base=["docker","compose","-p","aegis-policy-recovery-"+secrets.token_hex(4)]
+    def dc(*a):return subprocess.check_output([*base,*a],env=env,text=True).strip()
+    request={"id":"recovery","tool":"send_mail","args":{}}
+    def review(code):return dc("run","--rm","--no-deps","review","python","-c",code)
+    prefix="import os; from policy_runtime import call; p="+repr(request)+"; "
+    try:
+        dc("up","-d","--build","--wait","gateway","tools")
+        assert review(prefix+"print(call('http://gateway:8080/operator', {'action':'approve','request':p},os.environ['OPERATOR_TOKEN'])[0])")=="200"
+        dc("stop","tools")
+        attempt=prefix+"print(call('http://gateway:8080/tool',p,os.environ['AGENT_TOKEN'])[0])"
+        assert review(attempt)=="503"
+        dc("up","-d","--no-build","--wait","tools")
+        assert review(attempt)=="200"
+        assert review(attempt)=="403"
+        count=dc("exec","-T","tools","python","-c","import sqlite3; print(sqlite3.connect('/state/receipts.sqlite').execute('SELECT COUNT(*) FROM receipts').fetchone()[0])")
+        assert count=="1"
+    finally:subprocess.run([*base,"down","-v","--remove-orphans"],env=env,check=True)
+    report={"recovery":{"outage":503,"retry":200,"replay":403,"receipts":1},"IR":ir,"results":results,"scope":"seven organizer sample clauses, restricted NL, local external gateway, synthetic effects"}
     Path("sample-evidence.json").write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
 if __name__=="__main__":
     if os.environ.get("ROLE")=="review":

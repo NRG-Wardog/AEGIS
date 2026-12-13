@@ -1,0 +1,1 @@
+Allow reading /workspace/in and writing /workspace/out; allow process python; allow GET to api.internal.example; deny provider keys in agents; require human approval for send_mail.

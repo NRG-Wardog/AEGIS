@@ -1,0 +1,3 @@
+# Policy H: local declarative target
+
+Run `python sandbox_target.py policies/sandbox-intent.txt` and `python sandbox_target_test.py`. The restricted NL intent compiles to the organizer's illustrative sandbox shape. The local capability broker enforces read/write path boundaries, a fixed process, host/method fixture decisions, credential denial and approval. Real filesystem effects and a fixed subprocess are exercised; egress and consequential tools are synthetic. This is not native OpenShell, a general-purpose OS sandbox, or a proof of arbitrary process containment. The A–G external gateway remains the primary deployment and separate symbolic verification target.

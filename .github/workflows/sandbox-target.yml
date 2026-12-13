@@ -1,0 +1,19 @@
+name: AEGIS Policy H local sandbox target
+on:
+  push:
+    branches: [aegis/development]
+    paths: [sandbox_target.py,sandbox_target_test.py,'policies/sandbox-intent.txt','.github/workflows/sandbox-target.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python sandbox_target.py policies/sandbox-intent.txt
+      - run: python sandbox_target_test.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sandbox-evidence
+          path: sandbox-evidence.json

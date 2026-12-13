@@ -1,0 +1,20 @@
+name: AEGIS official sample policy acceptance
+on:
+  push:
+    branches: [aegis/development]
+    paths: [policy_ir.py,policy_runtime.py,sample_probe.py,compose.yaml,Dockerfile.policy,'policies/sample.md','.github/workflows/sample-acceptance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 policy_ir.py policies/sample.md
+      - run: python3 sample_probe.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sample-evidence
+          path: sample-evidence.json

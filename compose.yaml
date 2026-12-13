@@ -1,51 +1,53 @@
-# Challenge#4 — OpenShell + MCP/tool gateway stub only.
-# NL policy → control; OpenShell-shaped YAML is a valid compile target.
-# Paths assume monorepo layout: starter next to ../lab/
-# No reference challenge implementation ships here.
-
+x-common: &common
+  image: aegis-ch4-policy:local
+  build: {context: ., dockerfile: Dockerfile.policy}
+  user: "65534:65534"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:rw,nosuid,nodev,mode=1777"]
+x-health: &health
+  test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=2).close()"]
+  interval: 2s
+  timeout: 3s
+  retries: 15
 services:
-  openshell-init:
-    image: quay.io/ai-openshell/gateway:${OPENSHELL_TAG:-latest}
-    user: "0"
-    restart: "no"
-    command: ["generate-certs", "--output-dir", "/var/lib/openshell/tls"]
+  compiler:
+    <<: *common
+    command: ["python","-B","policy_ir.py","policies/sample.md"]
+    network_mode: none
+    profiles: [compile]
+  tools:
+    <<: *common
+    command: ["python","-B","policy_runtime.py","tools"]
+    environment: {TOOL_TOKEN: "${TOOL_TOKEN:?set a generated tool token}"}
+    networks: [back]
+    volumes: ["tools-state:/state"]
+    healthcheck: *health
+  gateway:
+    <<: *common
+    command: ["python","-B","policy_runtime.py","gateway"]
     environment:
-      HOME: /var/lib/openshell
-    volumes:
-      - ${OPENSHELL_DATA:-/tmp/openshell-biu-lab}:/var/lib/openshell:z
-
-  openshell-gateway:
-    image: quay.io/ai-openshell/gateway:${OPENSHELL_TAG:-latest}
-    user: "0"
-    security_opt: ["label=disable"]
-    depends_on:
-      openshell-init:
-        condition: service_completed_successfully
-    command: []
-    ports:
-      - "127.0.0.1:${OPENSHELL_PORT:-8080}:8080"
-      - "127.0.0.1:${OPENSHELL_HEALTH_PORT:-8081}:8081"
-    volumes:
-      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock:z
-      - ${OPENSHELL_DATA:-/tmp/openshell-biu-lab}:/var/lib/openshell:z
-      - ../lab/openshell/gateway.toml:/etc/openshell/gateway.toml:ro,z
+      AGENT_TOKEN: "${AGENT_TOKEN:?set a generated agent token}"
+      OPERATOR_TOKEN: "${OPERATOR_TOKEN:?set a generated operator token}"
+      TOOL_TOKEN: "${TOOL_TOKEN:?set a generated tool token}"
+      FIXTURE_CLOCK: "${FIXTURE_CLOCK:-}"
+    networks: [front,back]
+    volumes: ["gateway-state:/state"]
+    healthcheck: *health
+  review:
+    <<: *common
+    profiles: [demo]
+    command: ["python","-B","sample_probe.py"]
     environment:
-      OPENSHELL_GATEWAY_CONFIG: /etc/openshell/gateway.toml
-      OPENSHELL_DB_URL: "sqlite:/var/lib/openshell/gateway.db?mode=rwc"
-      XDG_DATA_HOME: /var/lib/openshell
-      HOME: /var/lib/openshell
-      DOCKER_HOST: unix:///var/run/docker.sock
-
-  mcp-gateway:
-    image: ghcr.io/agentic-ai-security-biu-2026/mcp-gateway-stub:v1
-    build:
-      context: ../lab/mcp-gateway-stub
-    stop_signal: SIGKILL
-    stop_grace_period: 1s
-    ports:
-      - "127.0.0.1:${MCP_GATEWAY_PORT:-8090}:8090"
-    environment:
-      GATEWAY_TOKEN: ${GATEWAY_TOKEN:-lab-gateway-token}
-      TOOL_ALLOWLIST: ${TOOL_ALLOWLIST:-}
-      TF_API_KEY: ${TF_API_KEY:-}
-      TF_BASE_URL: ${TF_BASE_URL:-}
+      ROLE: review
+      AGENT_TOKEN: "${AGENT_TOKEN:?set a generated agent token}"
+      OPERATOR_TOKEN: "${OPERATOR_TOKEN:?set a generated operator token}"
+      EXPECT_HOURS: "${EXPECT_HOURS:-1}"
+    networks: [front]
+networks:
+  front: {internal: true}
+  back: {internal: true}
+volumes:
+  gateway-state:
+  tools-state:

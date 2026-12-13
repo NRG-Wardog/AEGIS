@@ -1,3 +1,13 @@
+# Current private audit remediation
+
+Verified `a4111e8951fbbfb9e2668790b173bd5efc2d7153` — [CI evidence](https://github.com/NRG-Wardog/AEGIS-CH4/actions/runs/49115126465). Reproduce: `python sample_probe.py` on Linux Docker Compose.
+
+All seven sample clauses A-G compile to typed IR and run against the external Compose gateway and receipt service. H is illustrative, not compiled. Session termination persists after gateway recreation, and benign lookup remains allowed. Newer artifact-loading and separate client regression: run 49115373243, pending at the time of this record.
+
+Earlier public-fork evidence links are historical and may not resolve.
+
+---
+
 # TRACE — Policy Compiler
 Verified commit: 9ef6da472feecfc5627d84379472d5054c48fbfc. [CI run and JSON artifact](https://github.com/NRG-Wardog/starter-ch4-policy-compiler/actions/runs/49103747016).
 Run `python -m unittest -v aegis_prototype && python integration_probe.py` with Python 3.12. No model/API key required.

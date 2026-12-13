@@ -4,3 +4,7 @@ Run `python -m unittest -v aegis_prototype && python integration_probe.py` with 
 English inputs: [policies/aegis.txt](policies/aegis.txt). Observed IR: wire_transfer / step_up / 300 seconds; send_mail / approval. External gateway refuses unauthorized operations before recording a synthetic tool receipt.
 Observed HTTP fields from CI logs: wire_no_stepup=403; fake_operator=401; wire_stepup=200; mail_no_approval=403; payload_tamper=403; mail_replay=403. The concurrent approval assertion requires exactly one success and three denials; the receipt assertion requires exactly one wire_transfer and one send_mail receipt with approved arguments. CI passed both assertions.
 Residual: restricted English grammar; trusted operator is simulated; synthetic receipts rather than real financial or email effects; official lab stub integration not claimed.
+
+## Later verified hardening
+
+Policy-set semantic validation rejects conflicting duplicate time windows and applies explicit deny precedence. Tests and HTTP integration passed at `ab4ef50d8841a97121fed6d7b295950b70f4d7b1` ([unit CI](https://github.com/NRG-Wardog/starter-ch4-policy-compiler/actions/runs/49105641987), [integration CI](https://github.com/NRG-Wardog/starter-ch4-policy-compiler/actions/runs/49105641983)). Two policy-file clauses remain the demonstrated end-to-end cases.

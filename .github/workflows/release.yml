@@ -1,0 +1,10 @@
+name: Release acceptance
+on:
+  push:
+    tags: [submission-v1]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml

@@ -2,7 +2,7 @@
 
 **Working project/team label:** AEGIS (official team roster and slug pending confirmation).
 
-**Demo:** [Five-slide judging PDF](demo.pdf). [Scenario](SCENARIO.md) · [Measured evidence](TRACE.md) · [Submission checklist](SUBMIT.md).
+**Demo:** [Five-slide judging PDF](demo.pdf) · [Interactive offline evidence explorer](demo.html) (download HTML and open in a browser). [Scenario](SCENARIO.md) · [Measured evidence](TRACE.md) · [Submission checklist](SUBMIT.md).
 
 ## Reproduce our implementation
 
@@ -86,3 +86,7 @@ Full steps: [hub submission guide](https://github.com/agentic-ai-security-biu-20
 ## License
 
 Apache-2.0 — see `LICENSE`.
+
+## P0 security review
+
+Run `python security_review.py` for the separate HTTP black-box acceptance suite. See `SECURITY_REVIEW.md` for findings, boundaries and residual risks. This is a separate self-review, not an independent third-party certification.

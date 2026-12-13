@@ -3,11 +3,11 @@ import dataclasses,hmac,json,os,secrets,subprocess,sys,urllib.request,urllib.err
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
-from aegis_prototype import compile_policy,Gateway
+from aegis_prototype import compile_policy,compile_rules,Gateway
 POLICIES=[line.strip() for line in Path(os.environ.get("POLICY_FILE",str(Path(__file__).with_name("policies")/"aegis.txt"))).read_text().splitlines() if line.strip()]
 def serve():
     agent=os.environ["AGENT_TOKEN"];operator=os.environ["OPERATOR_TOKEN"]
-    rules=[compile_policy(p) for p in POLICIES];g=Gateway(rules)
+    rules=compile_rules(POLICIES);g=Gateway(rules)
     lock=threading.Lock()
     receipt=Path(os.environ["FIXTURE_RECEIPTS"])
     def bound(p):

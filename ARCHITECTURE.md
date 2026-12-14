@@ -65,3 +65,7 @@ We make governance changes testable: the same request domain permits proof of eq
 
 ## 8. Judge's checklist
 Security: show clause -> IR -> decision -> receiver receipt, and policy delta witness. Code: one predicate algebra and independent reference; no heavy runtime dependency. Demo: show approval alone insufficient, step-up plus approval succeeds, replay denied, then compare policy versions. Creativity: demonstrate a policy regression discovered by SMT rather than a handpicked unit test.
+
+### Bounded lifecycle differential verification
+
+`python lifecycle_model_test.py` passed two methods on the exact Engine source prefix (Git blob `7d0f2382869fb0579fbeea938030e84338af7a63`, extracted from runtime blob `17f9402ad9557ad6fd0756fbadd12f36bd6f6bea`) with current compiler/predicate sources. An independent state model reached 299 states and tested 2,414 representative outgoing traces plus five longer traces, checking admission, timestamps, approval memory and durable SQLite state. Scope: one synthetic wire-transfer request, one trusted session process, bounded action/time alphabet. It is not an unbounded temporal theorem or receiver-network proof; full local runtime qualification remains mandatory.

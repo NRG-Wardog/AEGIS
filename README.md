@@ -51,3 +51,7 @@ python policy_delta.py policies/sample.md policies/aegis.txt --output policy-del
 ## Parameterized controlled language
 
 The compiler supports explicit UTC day sets and whole-hour half-open business windows and unique, bounded provenance field lists. Duplicate/unknown markdown policy headings, ambiguous fields and unsupported classifications/timezones fail closed. `python compiler_semantics_test.py` independently compares 1,672 concrete decisions against direct mathematical conditions (160 step-up + 1,512 day/hour cases). Five tests passed locally on exact source blobs; canonical SMT and Compose acceptance on the new revision remain required. No unrestricted-English theorem is claimed.
+
+### Bounded lifecycle differential verification
+
+`python lifecycle_model_test.py` passed two methods on the exact Engine source prefix (Git blob `7d0f2382869fb0579fbeea938030e84338af7a63`, extracted from runtime blob `17f9402ad9557ad6fd0756fbadd12f36bd6f6bea`) with current compiler/predicate sources. An independent state model reached 299 states and tested 2,414 representative outgoing traces plus five longer traces, checking admission, timestamps, approval memory and durable SQLite state. Scope: one synthetic wire-transfer request, one trusted session process, bounded action/time alphabet. It is not an unbounded temporal theorem or receiver-network proof; full local runtime qualification remains mandatory.

@@ -12,3 +12,5 @@ Generated directly from frozen runtime commit `c909f335968fe19ca578ab41a0b856270
 ## Byte-integrity manifest
 
 [`SHA256SUMS`](SHA256SUMS) and [`EVIDENCE_SOURCES.tsv`](EVIDENCE_SOURCES.tsv) record exact committed bytes and the old measured runtime revision. The corrected HTML sources are drafts pending fresh results and PDF rendering; the historical PDFs are not their renderings. Run `sha256sum -c evidence/SHA256SUMS` from the repository root. Integrity is not execution or visual verification. Refresh the manifest after the new acceptance capture and rendering.
+
+**Policy-change candidate:** 90 native SMT-LIB queries, six offline test methods passed. Native Z3 solver adapter used the exact runtime tool registry extracted from Git; the pinned Python Z3 path and fresh integrated acceptance remain pending. No previous proof or PDF measurement was rebound.

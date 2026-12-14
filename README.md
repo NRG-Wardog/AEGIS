@@ -37,3 +37,11 @@ python sample_probe.py
 ```
 
 See [SCENARIO.md](SCENARIO.md), [TRACE.md](TRACE.md), [SECURITY_REVIEW.md](SECURITY_REVIEW.md), [SANDBOX_TARGET.md](SANDBOX_TARGET.md), [evidence/formal-evidence.json](evidence/formal-evidence.json), and [SUBMIT.md](SUBMIT.md).
+
+## Research extension — semantic policy changes
+
+`policy_delta.py` compares the old and new permissions over one shared symbolic request domain. It reports expansions, restrictions, equivalent or mixed changes, per-tool SAT witnesses, and a `--require-no-expansion` release check (exit 2 for expansion). Run `python policy_delta_test.py` with the pinned Z3 package. The exact generated SMT-LIB passed 90 native Z3 queries in six sandbox test methods (native Z3 4.13.3; pinned Python adapter remains a local gate). This compares normalized request semantics, not unrestricted English, Policy H, dispatch effects or temporal revocation.
+
+```bash
+python policy_delta.py policies/sample.md policies/aegis.txt --output policy-delta-evidence.json
+```

@@ -4,7 +4,7 @@
 
 **Team:** AEGIS (`@NRG-Wardog`, `@bar19072003`, `@YahavEfrati`, `@binyami8`, `@misskiki29`; final team roster and event slug pending owner sign-off)  
 **Challenge:** Challenge #4 — Policy Compiler ([GUIDE.md](GUIDE.md))  
-**Presentation:** [demo.pdf](demo.pdf) ([slides.html](slides.html)) · **Research Paper (4 pages):** [research-paper.pdf](research-paper.pdf) ([research-paper.html](research-paper.html)) · **Evidence:** [evidence/README.md](evidence/README.md)
+**Historical presentation:** [demo.pdf](demo.pdf) ([slides.html](slides.html)) · **Research Paper (4 pages):** [research-paper.pdf](research-paper.pdf) ([research-paper.html](research-paper.html)) · **Evidence:** [evidence/README.md](evidence/README.md)
 
 ## Architecture
 
@@ -55,3 +55,5 @@ The compiler supports explicit UTC day sets and whole-hour half-open business wi
 ### Bounded lifecycle differential verification
 
 `python lifecycle_model_test.py` passed two methods on the exact Engine source prefix (Git blob `7d0f2382869fb0579fbeea938030e84338af7a63`, extracted from runtime blob `17f9402ad9557ad6fd0756fbadd12f36bd6f6bea`) with current compiler/predicate sources. An independent state model reached 299 states and tested 2,414 representative outgoing traces plus five longer traces, checking admission, timestamps, approval memory and durable SQLite state. Scope: one synthetic wire-transfer request, one trusted session process, bounded action/time alphabet. It is not an unbounded temporal theorem or receiver-network proof; full local runtime qualification remains mandatory.
+
+**Judge narrative:** [DEMO_SCRIPT.md](DEMO_SCRIPT.md). Candidate measurements require fresh qualification.

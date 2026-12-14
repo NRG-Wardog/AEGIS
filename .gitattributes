@@ -4,3 +4,5 @@
 *.jsonl text eol=lf
 *.tsv text eol=lf
 *.pdf binary
+*.html text eol=lf
+evidence/SHA256SUMS text eol=lf

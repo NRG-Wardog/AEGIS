@@ -114,18 +114,50 @@ def verify_ir(ir, *, check_sample_normative=False):
         r["params"]["tool"] for r in ir["controls"] if r["kind"] == "tool_deny"
     }
     deny_checks = {}
+    deny_causality = {}
     for denied in sorted(denied_tools):
-        status, _ = solve(z3.And(formula, ctx["tool"] == denied))
+        target = ctx["tool"] == denied
+        status, _ = solve(z3.And(formula, target))
         assert status == "unsat", (denied, status)
         deny_checks[denied] = status
+        without_denial = {
+            **ir,
+            "controls": [
+                rule
+                for rule in ir["controls"]
+                if not (
+                    rule["kind"] == "tool_deny"
+                    and rule["params"]["tool"] == denied
+                )
+            ],
+        }
+        baseline = compiled(without_denial)
+        before, witness = solve(z3.And(baseline, target))
+        mutation, mutation_witness = solve(z3.And(target, z3.Xor(formula, baseline)))
+        assert before in ("sat", "unsat") and mutation == before
+        deny_causality[denied] = {
+            "registered": denied in TOOLS,
+            "without_explicit_denial": before,
+            "with_explicit_denial": status,
+            "rule_removal_mutation": mutation,
+            "witness": witness,
+            "mutation_witness": mutation_witness,
+            "classification": (
+                "non_vacuous"
+                if before == "sat"
+                else "registry_denial_only"
+                if denied not in TOOLS
+                else "redundant_or_shadowed"
+            ),
+        }
 
     # 3. Per-tool reachability (dead-rule / shadowing detection) for all governed tools.
     reachability = {}
     for tool_name in sorted(governed_tools(ir, TOOLS) - denied_tools):
-        if tool_name in TOOLS:
-            status, _ = solve(z3.And(formula, ctx["tool"] == tool_name))
-            assert status == "sat", f"governed tool shadowed/unreachable: {tool_name}"
-            reachability[tool_name] = status
+        assert tool_name in TOOLS, f"positive rule references unknown tool: {tool_name}"
+        status, _ = solve(z3.And(formula, ctx["tool"] == tool_name))
+        assert status == "sat", f"governed tool shadowed/unreachable: {tool_name}"
+        reachability[tool_name] = status
 
     # 4. Data-route safety invariant (whenever data_route is present).
     route_checks = {}
@@ -167,6 +199,7 @@ def verify_ir(ir, *, check_sample_normative=False):
     for idx, rule in enumerate(ir["controls"]):
         reduced = {**ir, "controls": ir["controls"][:idx] + ir["controls"][idx + 1 :]}
         status, model = solve(z3.Xor(formula, compiled(reduced)))
+        assert status in ("sat", "unsat"), (rule["kind"], status)
         generic_mutations[f"{idx}:{rule['kind']}"] = {
             "status": status,
             "witness": model,
@@ -178,12 +211,14 @@ def verify_ir(ir, *, check_sample_normative=False):
         "satisfiable_allow": allow_sat,
         "satisfiable_deny": deny_sat,
         "deny_dominance": deny_checks,
+        "deny_causality": deny_causality,
         "governed_tool_reachability": reachability,
         "composition_tool_allow_reachability": composition_reachability,
         "data_route_checks": route_checks,
         "generic_mutation_sensitivity": {
             k: v["status"] for k, v in generic_mutations.items()
         },
+        "generic_mutation_witnesses": generic_mutations,
     }
 
     # 7. Independent normative A-G equivalence check for the organizer sample.
@@ -256,12 +291,18 @@ def main():
     aegis_txt = Path(args.source).parent / "aegis.txt"
     if is_sample and aegis_txt.exists():
         custom = verify_ir(compile_document(aegis_txt), check_sample_normative=False)
+        assert any(
+            row["classification"] == "non_vacuous"
+            for row in custom["deny_causality"].values()
+        ), "custom demonstration needs a causal denial of a registered tool"
         report["custom_policy_verification"] = {
             "source": "policies/aegis.txt",
             "controls_count": custom["controls_count"],
             "satisfiable_allow": custom["satisfiable_allow"],
             "satisfiable_deny": custom["satisfiable_deny"],
             "deny_dominance": custom["deny_dominance"],
+            "deny_causality": custom["deny_causality"],
+            "generic_mutation_witnesses": custom["generic_mutation_witnesses"],
             "governed_tool_reachability": custom["governed_tool_reachability"],
             "solve_ms": custom["solve_ms"],
         }

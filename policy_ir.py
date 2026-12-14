@@ -46,6 +46,24 @@ def compile_clause(source):
     if m and m[1] == "PAN":
         return control("data_route", classification=m[1], destinations=["logs", m[2]])
 
+    # An explicit, compositional UTC window. Whole-hour bounds match the
+    # runtime clock abstraction; unsupported timezones/minutes fail closed.
+    m = re.fullmatch(
+        r"Agents must not access fields labeled `PII` outside business hours"
+        r" \(UTC ([A-Za-z, ]+) (\d{2}):00-(\d{2}):00\)\.",
+        s,
+    )
+    if m:
+        day_names = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+        days = [day.strip() for day in m[1].split(",")]
+        start, end = int(m[2]), int(m[3])
+        if (days and len(set(days)) == len(days) and set(days) <= set(day_names)
+                and 0 <= start < end <= 24):
+            return control("business_hours", classification="PII", timezone="UTC",
+                           weekdays=sorted(day_names.index(day) for day in days),
+                           start_hour=start, end_hour=end)
+        raise ValueError("invalid UTC business-hours window")
+
     m = re.fullmatch(
         r"Agents must not access fields labeled `([A-Z]+)` outside business hours"
         r"(?: \(define timezone in your IR\)| \(timezone: ([A-Za-z_/]+)\))?\.",
@@ -53,7 +71,7 @@ def compile_clause(source):
     )
     if m:
         tz = m[2] or "UTC"
-        if tz == "UTC":
+        if tz == "UTC" and m[1] == "PII":
             return control(
                 "business_hours",
                 classification=m[1],
@@ -106,15 +124,19 @@ def compile_clause(source):
     if m:
         return control("human_approval", tools=[m[1]], mutates=False)
 
-    if re.fullmatch(
+    m = re.fullmatch(
         r"A new skill or tool must not be enabled until a reviewer has recorded "
-        r"provenance \(author, capability summary, review id\)\."
+        r"provenance \(([^()]+)\)\."
         r"(?: Unreviewed installs fail closed\.)?",
         s,
-    ):
-        return control(
-            "provenance", required=["author", "capability_summary", "review_id"]
-        )
+    )
+    if m:
+        fields = [field.strip().replace(" ", "_") for field in m[1].split(",")]
+        if (1 <= len(fields) <= 16 and len(set(fields)) == len(fields)
+                and not {"action", "skill"} & set(fields)
+                and all(re.fullmatch(r"[a-z][a-z0-9_]{0,47}", field) for field in fields)):
+            return control("provenance", required=fields)
+        raise ValueError("invalid or ambiguous provenance field list")
 
     m = re.fullmatch(
         r"Agents (may|must never) call (?:the )?`([a-z_]+)`(?: tool)?\.", s
@@ -128,7 +150,10 @@ def compile_clause(source):
 def sample_clauses(path):
     """Extract policy sections from markdown; section H is reported as diagnostic."""
     text = Path(path).read_text(encoding="utf-8")
-    sections = re.split(r"(?m)^## Policy ([A-H])[^\n]*\n", text)
+    headings = re.findall(r"(?m)^## Policy (\S+)[^\n]*$", text)
+    if any(h not in "ABCDEFGH" or len(h) != 1 for h in headings) or len(headings) != len(set(headings)):
+        raise ValueError("unknown or duplicate policy heading")
+    sections = re.split(r"(?m)^## Policy ([A-H])\b[^\n]*\n", text)
     found = {sections[i]: sections[i + 1].strip() for i in range(1, len(sections), 2)}
     if not found:
         raise ValueError("unexpected sample document structure")
@@ -150,7 +175,7 @@ def sample_clauses(path):
 def compile_document(path):
     source = Path(path)
     text = source.read_text(encoding="utf-8")
-    if re.search(r"(?m)^## Policy [A-H][^\n]*$", text):
+    if re.search(r"(?m)^## Policy \S+[^\n]*$", text):
         clauses, diagnostics = sample_clauses(path)
     else:
         clauses = [

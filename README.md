@@ -45,3 +45,7 @@ See [SCENARIO.md](SCENARIO.md), [TRACE.md](TRACE.md), [SECURITY_REVIEW.md](SECUR
 ```bash
 python policy_delta.py policies/sample.md policies/aegis.txt --output policy-delta-evidence.json
 ```
+
+## Parameterized controlled language
+
+The compiler supports explicit UTC day sets and whole-hour half-open business windows and unique, bounded provenance field lists. Duplicate/unknown markdown policy headings, ambiguous fields and unsupported classifications/timezones fail closed. `python compiler_semantics_test.py` independently compares 1,672 concrete decisions against direct mathematical conditions (160 step-up + 1,512 day/hour cases). Five tests passed locally on exact source blobs; canonical SMT and Compose acceptance on the new revision remain required. No unrestricted-English theorem is claimed.

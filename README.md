@@ -6,7 +6,7 @@
 
 ## Architecture
 
-A deterministic controlled-NL policy compiler (`policy_ir.py`) lowers banking clauses A–G, controlled paraphrases, and custom policies (`policies/aegis.txt`) into a SHA-256 source-bound typed IR and a single shared predicate algebra (`predicate_ir.py`). Both the containerized external gateway (`policy_runtime.py`) and the generalized Z3 verifier (`formal_verify.py`) evaluate that exact same predicate IR. Policy H is compiled and enforced separately via a local capability broker (`sandbox_target.py`, documented in [SANDBOX_TARGET.md](SANDBOX_TARGET.md); native kernel/OpenShell sandboxing is not claimed).
+A deterministic controlled-NL policy compiler (`policy_ir.py`) lowers banking clauses A–G, controlled paraphrases, and custom policies (`policies/aegis.txt`) into a SHA-256 source-bound typed IR and a single shared predicate algebra (`predicate_ir.py`). The gateway evaluates the lowered predicate IR; the candidate Z3 verifier additionally compares its translation with independently implemented typed-IR semantics, and retains the separate A–G source-policy reference. New proof and custom-policy receipt results require fresh execution. Policy H is compiled and enforced separately via a local capability broker (`sandbox_target.py`, documented in [SANDBOX_TARGET.md](SANDBOX_TARGET.md); native kernel/OpenShell sandboxing is not claimed).
 
 > **Verification update:** The packaged measurements describe frozen revision `c909f335968f` only. The earlier custom `export_customers` denial was redundant because that name was not registered. The new candidate denies a registered tool and checks before/after reachability and rule-removal witnesses. Its Z3, live receipt and native Windows results are pending fresh execution. Do not present historical PDF or JSON results as measurements of this candidate.
 
@@ -29,6 +29,8 @@ Requires Python 3.12 and Docker Compose v2:
 ```bash
 python -m pip install -r requirements-formal.txt
 python formal_verify.py
+python formal_causality_test.py
+python custom_policy_probe.py
 python authorization_lifecycle_test.py
 python sandbox_target_test.py
 python sample_probe.py

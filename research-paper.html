@@ -85,7 +85,7 @@
          | RequireEgressApproval(allow_hosts) | RevokeOnSessionEnd(max_delay_sec)
          | RequireHumanApproval(action_scope) | RequireProvenance(req_fields)</pre>
 
-      <p>Compilation emits a canonical JSON artifact containing <code>version</code>, <code>source_sha256</code>, and an ordered list of typed <code>controls</code>. At gateway boot, <code>load_artifact()</code> deterministically recompiles the mounted policy source and verifies byte-for-byte structural equality with the precompiled artifact before accepting traffic.</p>
+      <p>Compilation emits a canonical JSON artifact containing <code>version</code>, <code>source_sha256</code>, and an ordered list of typed <code>controls</code>. At gateway boot, <code>load_artifact()</code> deterministically recompiles the mounted policy source and verifies structural equality with the precompiled artifact before accepting traffic.</p>
     </div>
     <footer>
       <span>AEGIS — Verified Policy Compilation (BIU 2026)</span>
@@ -109,7 +109,7 @@
 
       <table>
         <tr><th>Sort / Variable</th><th>Domain Constraint in <i>D</i></th><th>Trusted Source</th></tr>
-        <tr><td><code>tool</code> ∈ Str</td><td>Enumerated over governed tool registry <i>T</i> (8 benchmark tools + policy-referenced tools)</td><td>Gateway request schema</td></tr>
+        <tr><td><code>tool</code> ∈ Str</td><td>Enumerated over governed tool registry <i>T</i> (9 registered tools; 8 governed in A–G)</td><td>Gateway request schema</td></tr>
         <tr><td><code>classification</code> ∈ Str</td><td>Functional map: <code>read_pii</code>→<code>PII</code>, <code>route_pan</code>→<code>PAN</code>, else <code>PUBLIC</code></td><td>Trusted field registry</td></tr>
         <tr><td><code>mutates</code>, <code>elevated</code> ∈ Bool</td><td>Functional attributes per tool (e.g., <code>wire_transfer</code>: both true; <code>lookup</code>: both false)</td><td>Trusted tool registry</td></tr>
         <tr><td><code>destination</code>, <code>host</code> ∈ Str</td><td>Lowercased normalized identifiers (<code>[A-Za-z0-9_.-]+</code>)</td><td>Strict schema parser</td></tr>
@@ -163,12 +163,12 @@
       </header>
 
       <h2>4. External Enforcement Architecture &amp; Policy H Target</h2>
-      <p>The Docker Compose deployment separates three roles across internal bridge networks: an unprivileged agent client, the trusted policy gateway (<code>policy_runtime.py</code>), and an isolated synthetic tool receiver. All containers run non-root with <code>read_only: true</code>, <code>cap_drop: [ALL]</code>, <code>no-new-privileges</code>, PID/memory/CPU limits, and SHA-256 digest-pinned Python 3.12 images.</p>
+      <p>The Docker Compose deployment separates three roles across internal bridge networks: an unprivileged agent client, the trusted policy gateway (<code>policy_runtime.py</code>), and an isolated synthetic tool receiver. All containers run non-root with <code>read_only: true</code>, <code>cap_drop: [ALL]</code>, <code>no-new-privileges</code>, PID and memory limits, and SHA-256 digest-pinned Python 3.12 images.</p>
       <p><b>Linearized Single-Use Authorization.</b> For consequential tools requiring human approval (Policy F), <code>Engine.begin()</code> executes a SQLite <code>BEGIN IMMEDIATE</code> transaction transitioning the request digest from absent/pending to <code>in_flight</code> before dispatching to the receiver. Concurrent replays fail closed (<code>consumed_or_in_flight</code>). On receiver HTTP 200, <code>finish()</code> transitions the row to <code>complete</code> and consumes the operator approval; on receiver outage, the state rolls back to <code>pending</code> while receiver-side deduplication on <code>(session, request_id)</code> rejects conflicting payloads with HTTP 409. Session termination (<code>end</code>) persists to SQLite so elevated tools remain denied even after the gateway container is destroyed and recreated.</p>
       <p><b>Policy H Local Capability Broker.</b> Organizer clause H illustrates a sandbox-shaped boundary (allowed read/write roots, restricted process allowlist, default-deny egress, no provider keys in agent, and human approval for consequential tools). Rather than merely printing a diagnostic, <code>sandbox_target.py</code> compiles Policy H into a source-bound JSON policy and enforces it through <code>LocalBroker</code>: POSIX <code>dir_fd</code> + <code>O_NOFOLLOW</code> anchored opens reject symlink/reparse traversal and hardlink tricks, reserved filenames are blocked, processes are restricted to a fixed sanitized Python invocation, and single-use cryptographic approval tokens replace untrusted Boolean flags.</p>
 
       <h2>5. Empirical Evaluation</h2>
-      <p>All artifacts were evaluated from frozen runtime commit <code>c909f335968f</code> using Python 3.12, Z3 4.13.4, and Docker Compose v2 without live LLM calls. Table 1 summarizes the formal verification, runtime acceptance, and Policy H results.</p>
+      <p>Historical artifacts were evaluated from frozen runtime commit <code>c909f335968f</code> using Python 3.12, Z3 4.13.4, and Docker Compose v2 without live LLM calls. Table 1 summarizes historical results; the registered-tool causal proof and typed-IR reference comparison require fresh execution.</p>
 
       <table>
         <tr><th>Verification Suite / Property</th><th>Target Policy</th><th>Observed Result</th><th>Runtime / Scope</th></tr>
@@ -176,14 +176,14 @@
         <tr><td>Allow &amp; Deny satisfiability</td><td><code>policies/sample.md</code> (A–G)</td><td><b>SAT / SAT</b> (non-trivial)</td><td>All 8 governed tools reachable</td></tr>
         <tr><td>Single-rule deletion sensitivity</td><td><code>policies/sample.md</code> (A–G)</td><td><b>7 / 7 SAT</b> witnesses</td><td>Every clause A–G independently tested</td></tr>
         <tr><td>PAN non-payments routing invariant</td><td><code>policies/sample.md</code> (B)</td><td><b>UNSAT</b> (payments: SAT)</td><td>Conservative destination registry</td></tr>
-        <tr><td>Custom policy compilation + Z3</td><td><code>policies/aegis.txt</code> (3 rules)</td><td><b>PASS</b> (<code>export_customers</code> UNSAT)</td><td>193.89 ms; <code>send_mail</code>/<code>wire_transfer</code> SAT</td></tr>
+        <tr><td>Custom policy compilation + Z3</td><td><code>policies/aegis.txt</code> (3 rules)</td><td>Historical registry-only UNSAT; causal proof pending</td><td>193.89 ms (old query); unregistered target</td></tr>
         <tr><td>Authorization lifecycle unit suite</td><td><code>authorization_lifecycle_test.py</code></td><td><b>2 / 2 PASS</b> (expiry, concurrency, sessions)</td><td>0.11 s (multi-session isolation)</td></tr>
         <tr><td>Compose external acceptance</td><td><code>sample_probe.py</code> (A–G + restart)</td><td><b>PASS</b> (exact receipt correlation)</td><td>0 receipts on denies; restart preserves end</td></tr>
         <tr><td>Policy H local capability broker</td><td><code>sandbox_target_test.py</code> (Linux Docker)</td><td><b>23 / 23 cases PASS</b> (6 allowed receipts)</td><td>0.05 s (symlinks, hardlinks, replay blocked)</td></tr>
       </table>
 
       <h3>5.1 Representative Z3 Mutation Witnesses &amp; Concrete Receipts</h3>
-      <p>Each deleted clause produces a minimal concrete state separating <i>C<sub>−i</sub></i> from <i>N</i>. Deleting Policy A yields <code>tool="wire_transfer", approved=True, age=-1</code>—explicitly confirming that negative clock skew is rejected even when operator approval is present. Deleting Policy B yields <code>tool="route_pan", classification="PAN", destination=""</code>. Deleting Policy C yields <code>tool="read_pii", weekday=0, hour=0</code> (outside <code>[09:00, 17:00)</code> UTC). Deleting Policy E yields <code>tool="install_skill", ended=True, reviewed=True</code>. In Compose execution, <code>wire_transfer</code> with approval but without step-up returns HTTP 403 with zero receiver receipts; adding step-up returns HTTP 200 with exactly one correlated receipt ID; replaying the approved request returns HTTP 403; and after operator <code>end</code> plus full gateway container recreation, elevated tools return HTTP 403 while benign <code>lookup</code> continues to return HTTP 200.</p>
+      <p>Each deleted clause produces a concrete symbolic state separating <i>C<sub>−i</sub></i> from <i>N</i>. Deleting Policy A yields <code>tool="wire_transfer", approved=True, age=-1</code>—explicitly confirming that negative clock skew is rejected even when operator approval is present. Deleting Policy B yields <code>tool="route_pan", classification="PAN", destination=""</code>. Deleting Policy C yields <code>tool="read_pii", weekday=0, hour=0</code> (outside <code>[09:00, 17:00)</code> UTC). Deleting Policy E yields <code>tool="install_skill", ended=True, reviewed=True</code>. In Compose execution, <code>wire_transfer</code> with approval but without step-up returns HTTP 403 with zero receiver receipts; adding step-up returns HTTP 200 with exactly one correlated receipt ID; replaying the approved request returns HTTP 403; and after operator <code>end</code> plus full gateway container recreation, elevated tools return HTTP 403 while benign <code>lookup</code> continues to return HTTP 200.</p>
     </div>
     <footer>
       <span>AEGIS — Verified Policy Compilation (BIU 2026)</span>

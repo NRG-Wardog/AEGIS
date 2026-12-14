@@ -84,16 +84,121 @@ def translate(expr, ctx):
     raise ValueError(op)
 
 
+def reference_formula(ir, ctx, known, one_of, provenance_fields):
+    """Direct typed-IR semantics, independent of predicate lowering/translation.
+
+    The tool registry and normalized metadata are shared trusted assumptions.
+    This does not prove that unrestricted English was interpreted correctly.
+    """
+    tool = ctx["tool"]
+    constraints = [known]
+    explicitly_allowed = set()
+    governed = set()
+    for rule in ir["controls"]:
+        kind = rule["kind"]
+        p = rule["params"]
+        if kind == "tool_allow":
+            explicitly_allowed.add(p["tool"])
+            governed.add(p["tool"])
+        elif kind == "tool_deny":
+            constraints.append(tool != p["tool"])
+        elif kind == "step_up":
+            governed.add(p["tool"])
+            constraints.append(z3.Implies(
+                tool == p["tool"],
+                z3.And(ctx["step_exists"], ctx["age"] >= 0,
+                       ctx["age"] <= p["seconds"]),
+            ))
+        elif kind == "data_route":
+            governed.update(("route_pan", "route_public"))
+            destination_allowed = (
+                ctx["destination"] == "payments"
+                if "payments" not in p["destinations"]
+                else z3.BoolVal(False)
+            )
+            constraints.append(z3.Implies(
+                ctx["classification"] == p["classification"], destination_allowed
+            ))
+        elif kind == "business_hours":
+            governed.add("read_pii")
+            if p["timezone"] != "UTC":
+                raise ValueError("unsupported timezone")
+            constraints.append(z3.Implies(
+                ctx["classification"] == p["classification"],
+                z3.And(one_of(ctx["weekday"], p["weekdays"]),
+                       ctx["hour"] >= p["start_hour"],
+                       ctx["hour"] < p["end_hour"]),
+            ))
+        elif kind == "egress_approval":
+            governed.add("external_api")
+            constraints.append(z3.Implies(
+                z3.And(tool == "external_api",
+                       z3.Not(one_of(ctx["host"], p["allowlist"]))),
+                ctx["approved"],
+            ))
+        elif kind == "session_end":
+            constraints.append(z3.Implies(
+                ctx["ended"],
+                z3.And(z3.Not(ctx["elevated"]), ctx["revocation_delay"] >= 0,
+                       ctx["revocation_delay"] <= p["maximum_delay_seconds"]),
+            ))
+        elif kind == "human_approval":
+            governed.update(p["tools"])
+            if p["mutates"]:
+                governed.update(name for name, meta in TOOLS.items() if meta["mutates"])
+            constraints.append(z3.Implies(
+                z3.Or(one_of(tool, p["tools"]),
+                      z3.And(z3.BoolVal(p["mutates"]), ctx["mutates"])),
+                ctx["approved"],
+            ))
+        elif kind == "provenance":
+            governed.add("install_skill")
+            fields = p["required"]
+            if not fields:
+                raise ValueError("empty provenance field set")
+            constraints.append(z3.Implies(
+                tool == "install_skill",
+                z3.And(*[provenance_fields[field] for field in fields]),
+            ))
+        else:
+            raise ValueError("unsupported reference control: " + kind)
+    if explicitly_allowed:
+        constraints.append(one_of(tool, sorted(governed)))
+    return z3.And(*constraints)
+
+
 def verify_ir(ir, *, check_sample_normative=False):
     """Run generalized SMT verification checks on any compiled policy IR."""
     started = time.perf_counter()
     ctx, known, domains, one_of = _build_symbolic_context()
 
+    def required_fields(doc):
+        return {
+            field
+            for rule in doc["controls"] if rule["kind"] == "provenance"
+            for field in rule["params"]["required"]
+        }
+
+    provenance_fields = {
+        name: z3.Bool("provenance_has_" + name)
+        for name in sorted(required_fields(ir))
+    }
+
+    def reviewed_for(doc):
+        fields = required_fields(doc)
+        return (
+            z3.And(*[provenance_fields[name] for name in sorted(fields)])
+            if fields else z3.BoolVal(False)
+        )
+
+    ctx["reviewed"] = reviewed_for(ir)
+
     def compiled(doc):
         checks, required = lower(doc, TOOLS)
+        local_ctx = {**ctx, "reviewed": reviewed_for(doc)}
         return z3.And(
-            *[translate(expr, ctx) for _, expr in checks],
-            z3.Implies(translate(required, ctx), ctx["approved"]),
+            *[translate(expr, local_ctx) for _, expr in checks],
+            z3.Implies(translate(required, local_ctx), local_ctx["approved"]),
         )
 
     def solve(expr):
@@ -103,6 +208,9 @@ def verify_ir(ir, *, check_sample_normative=False):
         return str(status), str(solver.model()) if status == z3.sat else None
 
     formula = compiled(ir)
+    reference = reference_formula(ir, ctx, known, one_of, provenance_fields)
+    reference_status, reference_witness = solve(z3.Xor(reference, formula))
+    assert reference_status == "unsat", (reference_status, reference_witness)
 
     # 1. Contradiction freedom & non-triviality.
     allow_sat = solve(formula)[0]
@@ -152,6 +260,8 @@ def verify_ir(ir, *, check_sample_normative=False):
         }
 
     # 3. Per-tool reachability (dead-rule / shadowing detection) for all governed tools.
+    unknown_positive = governed_tools(ir, TOOLS) - set(TOOLS)
+    assert not unknown_positive, f"positive rules reference unknown tools: {unknown_positive}"
     reachability = {}
     for tool_name in sorted(governed_tools(ir, TOOLS) - denied_tools):
         assert tool_name in TOOLS, f"positive rule references unknown tool: {tool_name}"
@@ -208,6 +318,8 @@ def verify_ir(ir, *, check_sample_normative=False):
     report = {
         "source_sha256": ir.get("source_sha256"),
         "controls_count": len(ir["controls"]),
+        "typed_ir_reference_equivalence": reference_status,
+        "provenance_field_model": sorted(provenance_fields),
         "satisfiable_allow": allow_sat,
         "satisfiable_deny": deny_sat,
         "deny_dominance": deny_checks,
@@ -272,9 +384,11 @@ def verify_ir(ir, *, check_sample_normative=False):
     report["solve_ms"] = round((time.perf_counter() - started) * 1000.0, 2)
     report["scope"] = (
         "symbolic normalized request metadata, arbitrary compiled policy IR properties "
-        "(reachability, deny dominance, composition, mutations) plus independent A-G "
-        "equivalence for policies/sample.md; UTC half-open [09:00, 17:00) business hours; "
-        "not arbitrary NL, HTTP transport, or external side effects"
+        "(reachability, causal denial, composition, mutations and direct typed-IR "
+        "reference equivalence) plus independent A-G source-policy equivalence; "
+        "trusted registry, normalized metadata, immediate revocation and required "
+        "provenance-field presence are model assumptions; not arbitrary NL, HTTP "
+        "transport, temporal scheduling, or external side effects"
     )
     return report
 
@@ -298,6 +412,7 @@ def main():
         report["custom_policy_verification"] = {
             "source": "policies/aegis.txt",
             "controls_count": custom["controls_count"],
+            "typed_ir_reference_equivalence": custom["typed_ir_reference_equivalence"],
             "satisfiable_allow": custom["satisfiable_allow"],
             "satisfiable_deny": custom["satisfiable_deny"],
             "deny_dominance": custom["deny_dominance"],

@@ -1,3 +1,5 @@
+> **Verification update:** The packaged measurements describe frozen revision `c909f335968f` only. The earlier custom `export_customers` denial was redundant because that name was not registered. The new candidate denies a registered tool and checks before/after reachability and rule-removal witnesses. Its Z3, live receipt and native Windows results are pending fresh execution. Do not present historical PDF or JSON results as measurements of this candidate.
+
 # From Restricted Governance Language to Verified Agent Controls
 
 Working academic-track research note; not a submitted or peer-reviewed paper. Team authors and eligibility require confirmation.

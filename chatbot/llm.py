@@ -1,0 +1,105 @@
+"""The only module that talks to an LLM (OpenAI-compatible chat-completions API).
+
+Role today: phrase one short status line above the results. The LLM never sees
+the policy document and never produces or changes rules, IR or summaries: those
+come only from the adapter. It only gets the name of an event.
+
+LLM_MODE=mock -> fixed messages, no key, no network.
+LLM_MODE=real -> calls {LLM_BASE_URL}/chat/completions. Any failure falls back to
+the fixed message, and errors never include the key or the response body.
+"""
+
+import json
+import urllib.request
+
+from config import Settings
+
+TIMEOUT_SECONDS = 20
+MAX_REPLY_CHARS = 600
+
+EVENTS = ("greeting", "ready", "incomplete", "confirmed")
+
+FIXED_MESSAGES = {
+    "greeting": ("Paste your policy below, or load a .md or .txt file. I will list every "
+                 "rule I find and ask about anything that is unclear."),
+    "ready": "Every rule is clear. Review the cards, then confirm all.",
+    "incomplete": "Some rules need your input. Please check the highlighted cards.",
+    "confirmed": "The policy is confirmed. You can export it as JSON.",
+}
+
+SYSTEM_PROMPT = (
+    "You write one short, friendly sentence for a policy-authoring tool used by a "
+    "compliance officer. You only phrase a status line for the given event. "
+    "Never state, invent or change rule details, tools, numbers or interpretations: the "
+    "interface shows those separately. Plain text only, no markdown."
+)
+
+EVENT_HINTS = {
+    "greeting": "Invite the author to paste a policy or load a .md or .txt file.",
+    "ready": "Every rule was understood. Ask the author to review the cards and confirm all.",
+    "incomplete": "Some rules need the author's input. Ask them to check the highlighted cards.",
+    "confirmed": "The policy was confirmed. Mention that it can be exported as JSON.",
+}
+
+
+class LLMError(Exception):
+    """Raised internally; message never contains secrets or response bodies."""
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib would resend the Authorization header to a redirect target: refuse."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+class LLM:
+    def __init__(self, settings: Settings):
+        self._settings = settings
+
+    @property
+    def mode(self) -> str:
+        return self._settings.llm_mode
+
+    def message(self, event: str) -> str:
+        """Return the status line for an event. Never raises."""
+        if event not in EVENTS:
+            event = "incomplete"  # never claim more than we know
+        fallback = FIXED_MESSAGES[event]
+        if self._settings.llm_mode != "real":
+            return fallback
+        try:
+            payload = {"event": event, "instruction": EVENT_HINTS[event]}
+            reply = self.chat([
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": json.dumps(payload)},
+            ])
+            reply = " ".join(reply.split())[:MAX_REPLY_CHARS]
+            return reply or fallback
+        except Exception:
+            return fallback
+
+    def chat(self, messages: list[dict]) -> str:
+        """One chat-completions call. Raises LLMError without leaking details."""
+        s = self._settings
+        body = json.dumps({"model": s.llm_model, "messages": messages,
+                           "temperature": 0.2, "max_tokens": 200}).encode("utf-8")
+        request = urllib.request.Request(
+            s.llm_base_url + "/chat/completions",
+            data=body,
+            method="POST",
+            headers={"Content-Type": "application/json",
+                     "Authorization": "Bearer " + s.llm_api_key},
+        )
+        try:
+            with _OPENER.open(request, timeout=TIMEOUT_SECONDS) as response:
+                data = json.loads(response.read().decode("utf-8"))
+            content = data["choices"][0]["message"]["content"]
+        except Exception as exc:
+            raise LLMError(f"LLM call failed ({type(exc).__name__})") from None
+        if not isinstance(content, str):
+            raise LLMError("LLM reply has no text content")
+        return content

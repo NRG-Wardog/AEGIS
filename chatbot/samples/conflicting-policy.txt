@@ -1,0 +1,6 @@
+# Conflicting policy (synthetic example)
+
+Agents may call `delete_account`.
+Agents must never use the account deletion tool.
+Agents may call `get_balance`.
+Agents can call `get_balance`.

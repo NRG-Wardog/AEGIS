@@ -1,0 +1,6 @@
+# Defense in depth: the repo root already ignores these.
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc

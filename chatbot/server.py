@@ -1,0 +1,230 @@
+"""Local web server for the policy chatbot (stdlib only).
+
+Binds to 127.0.0.1 only. Run from chatbot/:  python3 server.py [--port 8765]
+
+API (interface v2: the whole policy document goes to the compiler):
+  GET  /api/greeting  -> {"message", "modes"}
+  POST /api/compile   {"document", "answers"?, "choices"?}
+                      -> {"result": DocumentResult, "message"}
+  GET  /samples/bank-policy.txt -> synthetic example policy (text/plain)
+"""
+
+import argparse
+import json
+import os
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from adapter import compile_document
+from config import ConfigError, Settings, load_settings
+from llm import LLM
+
+HOST = "127.0.0.1"
+DEFAULT_PORT = 8765
+BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = BASE_DIR / "static"
+STATIC_FILES = {  # fixed allowlist: URL path -> (file, content type)
+    "/": (STATIC_DIR / "index.html", "text/html; charset=utf-8"),
+    "/index.html": (STATIC_DIR / "index.html", "text/html; charset=utf-8"),
+    "/styles.css": (STATIC_DIR / "styles.css", "text/css; charset=utf-8"),
+    "/app.js": (STATIC_DIR / "app.js", "text/javascript; charset=utf-8"),
+    "/samples/bank-policy.txt": (BASE_DIR / "samples" / "bank-policy.txt",
+                                 "text/plain; charset=utf-8"),
+}
+MAX_DOCUMENT_CHARS = 50_000
+MAX_BODY_BYTES = 512 * 1024  # room for a full document after JSON escaping
+MAX_ANSWERS = 200
+MAX_CHOICES = 100
+MAX_VALUE_CHARS = 500
+MAX_ID_CHARS = 64
+
+SECURITY_HEADERS = {
+    "Content-Security-Policy": ("default-src 'self'; script-src 'self'; style-src 'self'; "
+                                "img-src 'self' data:; connect-src 'self'; "
+                                "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+    "Cache-Control": "no-store",
+}
+
+
+class BadRequest(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+def _is_short_str(value, limit: int) -> bool:
+    return isinstance(value, str) and len(value) <= limit
+
+
+def _check_document(body: dict) -> str:
+    document = body.get("document")
+    if not isinstance(document, str) or not document.strip():
+        raise BadRequest(400, "'document' must be a non-empty string")
+    if len(document) > MAX_DOCUMENT_CHARS:
+        raise BadRequest(400, f"'document' is longer than {MAX_DOCUMENT_CHARS} characters")
+    return document
+
+
+def _check_answers(body: dict) -> list[dict]:
+    answers = body.get("answers", [])
+    if not isinstance(answers, list) or len(answers) > MAX_ANSWERS:
+        raise BadRequest(400, f"'answers' must be a list of at most {MAX_ANSWERS} items")
+    for item in answers:
+        if not (isinstance(item, dict) and set(item) == {"rule_id", "id", "value"}
+                and _is_short_str(item["rule_id"], MAX_ID_CHARS)
+                and _is_short_str(item["id"], MAX_ID_CHARS)
+                and _is_short_str(item["value"], MAX_VALUE_CHARS)):
+            raise BadRequest(400, 'each answer must be {"rule_id": str, "id": str, "value": str}')
+    return answers
+
+
+def _check_choices(body: dict) -> list[dict]:
+    choices = body.get("choices", [])
+    if not isinstance(choices, list) or len(choices) > MAX_CHOICES:
+        raise BadRequest(400, f"'choices' must be a list of at most {MAX_CHOICES} items")
+    for item in choices:
+        if not (isinstance(item, dict) and set(item) == {"rule_id", "option_id"}
+                and _is_short_str(item["rule_id"], MAX_ID_CHARS)
+                and _is_short_str(item["option_id"], MAX_ID_CHARS)):
+            raise BadRequest(400, 'each choice must be {"rule_id": str, "option_id": str}')
+    return choices
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "PolicyChatbot"
+    sys_version = ""
+
+    # --- helpers -----------------------------------------------------------------
+
+    def _origins(self) -> set[str]:
+        port = self.server.server_address[1]
+        return {f"{HOST}:{port}", f"localhost:{port}"}
+
+    def _send(self, status: int, body: bytes, content_type: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        for name, value in SECURITY_HEADERS.items():
+            self.send_header(name, value)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _send_json(self, status: int, payload: dict) -> None:
+        self._send(status, json.dumps(payload).encode("utf-8"), "application/json")
+
+    def _check_host(self) -> None:
+        # Blocks DNS-rebinding: only requests addressed to this local server are served.
+        if self.headers.get("Host", "") not in self._origins():
+            raise BadRequest(403, "forbidden host")
+
+    def _read_json(self) -> dict:
+        origin = self.headers.get("Origin")
+        if origin is not None and origin.removeprefix("http://") not in self._origins():
+            raise BadRequest(403, "forbidden origin")
+        content_type = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
+        if content_type != "application/json":
+            raise BadRequest(415, "Content-Type must be application/json")
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            raise BadRequest(411, "Content-Length required") from None
+        if length < 0 or length > MAX_BODY_BYTES:
+            raise BadRequest(413, "request body too large")
+        try:
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise BadRequest(400, "body must be valid JSON") from None
+        if not isinstance(body, dict):
+            raise BadRequest(400, "body must be a JSON object")
+        return body
+
+    def _handle(self, route) -> None:
+        try:
+            self._check_host()
+            route()
+        except BadRequest as exc:
+            self._send_json(exc.status, {"error": str(exc)})
+        except Exception:
+            self._send_json(500, {"error": "internal error"})
+
+    # --- routes ------------------------------------------------------------------
+
+    def do_GET(self) -> None:
+        self._handle(self._get)
+
+    def do_HEAD(self) -> None:
+        self._handle(self._get)
+
+    def do_POST(self) -> None:
+        self._handle(self._post)
+
+    def _get(self) -> None:
+        path = urlsplit(self.path).path
+        if path == "/api/greeting":
+            settings: Settings = self.server.settings
+            self._send_json(200, {
+                "message": self.server.llm.message("greeting"),
+                "modes": {"compiler": settings.compiler_mode, "llm": settings.llm_mode},
+            })
+            return
+        entry = STATIC_FILES.get(path)
+        if not entry or not entry[0].is_file():
+            raise BadRequest(404, "not found")
+        self._send(200, entry[0].read_bytes(), entry[1])
+
+    def _post(self) -> None:
+        path = urlsplit(self.path).path
+        if path != "/api/compile":
+            raise BadRequest(404, "not found")
+        body = self._read_json()
+        document = _check_document(body)
+        answers, choices = _check_answers(body), _check_choices(body)
+        result = compile_document(document, answers, choices)
+        # The LLM only gets the status name, never the document.
+        self._send_json(200, {"result": result,
+                              "message": self.server.llm.message(result["document_status"])})
+
+    def log_message(self, format, *args) -> None:
+        # Request line and status only; bodies (policy text, answers) are never logged.
+        if not getattr(self.server, "quiet", False):
+            super().log_message(format, *args)
+
+
+def make_server(settings: Settings, port: int = DEFAULT_PORT, quiet: bool = False):
+    os.environ["COMPILER_MODE"] = settings.compiler_mode  # read by adapter.compile_document
+    server = ThreadingHTTPServer((HOST, port), Handler)
+    server.settings = settings
+    server.llm = LLM(settings)
+    server.quiet = quiet
+    return server
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Policy chatbot (local only)")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    args = parser.parse_args()
+    try:
+        settings = load_settings()
+    except ConfigError as exc:
+        print(f"Configuration error: {exc}", file=sys.stderr)
+        return 2
+    server = make_server(settings, args.port)
+    print(f"Policy chatbot on http://{HOST}:{server.server_address[1]}  "
+          f"(compiler={settings.compiler_mode}, llm={settings.llm_mode})")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

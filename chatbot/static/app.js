@@ -1,0 +1,478 @@
+// Policy Studio (interface v2): send the whole policy document, show one card per rule.
+// The UI never splits or interprets the policy: it only sends the document and
+// displays what the compiler returns (COMPILER_INTERFACE.md, section 8).
+// Security: all text is inserted with text nodes / textContent. innerHTML is never used.
+"use strict";
+
+const INTERFACE_VERSION = 2;
+const MAX_DOCUMENT_CHARS = 50000;
+const MAX_FILE_BYTES = 50 * 1024;
+const CONFIRMED_MESSAGE = "The policy is confirmed. You can export it as JSON.";
+const OFFLINE_MESSAGE = "I could not reach the local server. Is it running?";
+
+const KIND_LABELS = {
+  step_up: "Step-up auth",
+  data_route: "Data routing",
+  business_hours: "Business hours",
+  egress_approval: "Egress approval",
+  session_end: "Session end",
+  human_approval: "Human approval",
+  provenance: "Provenance",
+  tool_allow: "Tool allow",
+  tool_deny: "Tool deny",
+};
+
+const FINDING_LABELS = { contradiction: "Conflict", duplicate: "Duplicate", deadlock: "Deadlock" };
+
+const ICONS = {
+  check: ["M5 12.5l4.5 4.5L19 7.5"],
+  help: ["M12 21a9 9 0 100-18 9 9 0 000 18z", "M9.6 9.3a2.5 2.5 0 014.8.9c0 1.7-2.4 2.2-2.4 3.8", "M12 17.2h.01"],
+  split: ["M6 3.5v5a6 6 0 006 6 6 6 0 006-6v-5", "M12 14.5v6", "M3.5 6L6 3.5 8.5 6", "M15.5 6L18 3.5 20.5 6"],
+  alert: ["M12 21a9 9 0 100-18 9 9 0 000 18z", "M12 7.5v5.5", "M12 16.5h.01"],
+  warn: ["M10.3 4.2L2.8 17.5a2 2 0 001.7 3h15a2 2 0 001.7-3L13.7 4.2a2 2 0 00-3.4 0z", "M12 9.5v4", "M12 17h.01"],
+  edit: ["M4 20h4L18.5 9.5a2.1 2.1 0 00-3-3L5 17v3z", "M13.5 8.5l3 3"],
+  arrow: ["M5 12h13M13 6l6 6-6 6"],
+  undo: ["M9 14L4 9l5-5", "M4 9h10.5a5.5 5.5 0 010 11H11"],
+};
+
+const STATES = {
+  ok: { cls: "s-ok", icon: "check", label: "Ready" },
+  info: { cls: "s-info", icon: "help", label: "Needs an answer" },
+  amb: { cls: "s-amb", icon: "split", label: "Choose one" },
+  bad: { cls: "s-bad", icon: "alert", label: "Please rephrase" },
+};
+
+const $ = (id) => document.getElementById(id);
+const ui = {
+  compose: $("compose"), results: $("results"), textarea: $("document"), check: $("check"),
+  fileInput: $("file-input"), fileChip: $("file-chip"), counter: $("counter"),
+  composeError: $("compose-error"), statusMessage: $("status-message"), tally: $("tally"),
+  findings: $("findings"), ignored: $("ignored"), rules: $("rules"), edit: $("edit"),
+  confirmAll: $("confirm-all"), exportButton: $("export"), note: $("actionbar-note"),
+};
+
+const state = {
+  document: "",          // the document the current answers belong to
+  answers: new Map(),    // "rule_id\0id" -> {rule_id, id, value}
+  choices: new Map(),    // rule_id -> {rule_id, option_id}
+  result: null,          // last DocumentResult from the server
+  confirmedAt: null,
+  busy: false,
+};
+
+// ---------------------------------------------------------------- DOM helpers
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key === "class") node.className = value;
+    else if (key === "text") node.textContent = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else node.setAttribute(key, value === true ? "" : String(value));
+  }
+  node.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+  return node;
+}
+
+function icon(name) {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  for (const [k, v] of Object.entries({
+    viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2",
+    "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true",
+  })) svg.setAttribute(k, v);
+  for (const d of ICONS[name]) {
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
+  return svg;
+}
+
+// `backtick` spans become <code>; everything else stays plain text.
+function rich(text) {
+  return String(text).split(/`([^`]+)`/).map((part, i) => (i % 2 ? el("code", { text: part }) : part));
+}
+
+function jsonView(value) {
+  const code = el("code");
+  const text = JSON.stringify(value, null, 2);
+  const token = /("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g;
+  let last = 0;
+  for (const m of text.matchAll(token)) {
+    if (m.index > last) code.append(text.slice(last, m.index));
+    if (m[1]) {
+      code.append(el("span", { class: m[2] ? "j-key" : "j-str", text: m[1] }));
+      if (m[2]) code.append(m[2]);
+    } else if (m[3]) code.append(el("span", { class: "j-lit", text: m[3] }));
+    else code.append(el("span", { class: "j-num", text: m[4] }));
+    last = m.index + m[0].length;
+  }
+  code.append(text.slice(last));
+  return el("pre", { class: "json" }, code);
+}
+
+function irDetails(ir) {
+  const details = el("details", { class: "ir" }, el("summary", { text: "Technical details (IR)" }), jsonView(ir));
+  details.addEventListener("toggle", () => {
+    if (details.open) details.lastElementChild.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
+  return details;
+}
+
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+// ---------------------------------------------------------------- API
+
+async function api(path, body) {
+  const options = body === undefined ? {} : {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  };
+  const response = await fetch(path, options);
+  let data = null;
+  try { data = await response.json(); } catch { /* not JSON */ }
+  if (!response.ok) throw new Error((data && data.error) || `Request failed (${response.status})`);
+  return data;
+}
+
+function setBusy(on) {
+  state.busy = on;
+  document.body.classList.toggle("busy", on);
+  ui.check.replaceChildren(...(on
+    ? [el("span", { class: "spinner", "aria-hidden": "true" }), "Checking…"]
+    : ["Check policy", icon("arrow")]));
+  updateCompose();
+}
+
+// ---------------------------------------------------------------- step 1: the document
+
+function updateCompose() {
+  const length = ui.textarea.value.length;
+  ui.counter.textContent = `${length.toLocaleString()} / ${MAX_DOCUMENT_CHARS.toLocaleString()}`;
+  ui.check.disabled = state.busy || !ui.textarea.value.trim() || length > MAX_DOCUMENT_CHARS;
+}
+
+function showComposeError(message) {
+  ui.composeError.textContent = message;
+  ui.composeError.hidden = !message;
+}
+
+function setDocumentText(text, fileName) {
+  ui.textarea.value = text;
+  ui.fileChip.textContent = fileName ? `Loaded ${fileName}` : "";
+  ui.fileChip.hidden = !fileName;
+  showComposeError("");
+  updateCompose();
+  ui.textarea.focus();
+  ui.textarea.setSelectionRange(0, 0);
+  ui.textarea.scrollTop = 0;
+}
+
+function loadFile(file) {
+  if (!file) return;
+  if (!/\.(md|txt)$/i.test(file.name)) {
+    showComposeError("Please choose a .md or .txt file.");
+    return;
+  }
+  if (file.size > MAX_FILE_BYTES) {
+    showComposeError("This file is larger than 50 KB. Please shorten the policy.");
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    const text = String(reader.result);
+    if (text.length > MAX_DOCUMENT_CHARS) showComposeError("This file has more than 50,000 characters.");
+    else setDocumentText(text, file.name);
+  };
+  reader.onerror = () => showComposeError("The file could not be read.");
+  reader.readAsText(file);  // read in the browser only; nothing is uploaded except the text
+}
+
+async function loadSample() {
+  try {
+    const response = await fetch("/samples/bank-policy.txt");
+    if (!response.ok) throw new Error();
+    setDocumentText(await response.text(), "bank-policy.txt (sample)");
+  } catch {
+    showComposeError(OFFLINE_MESSAGE);
+  }
+}
+
+async function checkPolicy() {
+  const text = ui.textarea.value;
+  if (!text.trim() || state.busy) return;
+  if (text !== state.document) {  // contract: an edited document starts over
+    state.answers.clear();
+    state.choices.clear();
+  }
+  state.document = text;
+  state.confirmedAt = null;
+  await compile({ first: true });
+}
+
+function editDocument() {
+  state.confirmedAt = null;
+  ui.results.hidden = true;
+  ui.compose.hidden = false;
+  window.scrollTo({ top: 0 });
+  ui.textarea.focus();
+}
+
+// ---------------------------------------------------------------- compile rounds
+
+async function compile({ first = false, focusRule = null } = {}) {
+  setBusy(true);
+  showComposeError("");
+  try {
+    const data = await api("/api/compile", {
+      document: state.document,
+      answers: [...state.answers.values()],
+      choices: [...state.choices.values()],
+    });
+    state.result = data.result;
+    render(data.message, { first, focusRule });
+  } catch (error) {
+    const message = error instanceof TypeError ? OFFLINE_MESSAGE : `Something went wrong: ${error.message}`;
+    if (first || ui.results.hidden) showComposeError(message);
+    else ui.statusMessage.textContent = message;
+  } finally {
+    setBusy(false);
+  }
+}
+
+function ruleState(result) {
+  if (result.status === "ok") return "ok";
+  if (result.status === "ambiguous") return "amb";
+  return result.missing.some((m) => m.id === "rephrase") ? "bad" : "info";
+}
+
+function render(message, { first = false, focusRule = null } = {}) {
+  const { rules, ignored, policy_findings: findings } = state.result;
+  const numbers = new Map(rules.map((rule, i) => [rule.id, i + 1]));
+  const scrollY = window.scrollY;
+
+  ui.statusMessage.textContent = state.confirmedAt ? CONFIRMED_MESSAGE : message;
+  renderTally(rules);
+  renderFindings(findings, numbers);
+  renderIgnored(ignored);
+  ui.rules.classList.toggle("animate", first);
+  ui.rules.replaceChildren(...rules.map((rule, i) => ruleCard(rule, i + 1)));
+  renderActionBar(rules, findings);
+
+  if (first) {
+    ui.compose.hidden = true;
+    ui.results.hidden = false;
+    window.scrollTo({ top: 0 });
+  } else {
+    window.scrollTo({ top: scrollY });
+    if (focusRule) flashRule(focusRule);
+  }
+}
+
+function renderTally(rules) {
+  const ready = rules.filter((r) => r.result.status === "ok").length;
+  const waiting = rules.length - ready;
+  const chips = [
+    el("span", { text: plural(rules.length, "rule") }),
+    el("span", { class: "t-ok" }, icon("check"), `${ready} ready`),
+  ];
+  if (waiting) chips.push(el("span", { class: "t-wait" }, `${waiting} need${waiting === 1 ? "s" : ""} your input`));
+  ui.tally.replaceChildren(...chips);
+}
+
+function renderFindings(findings, numbers) {
+  ui.findings.replaceChildren(...findings.map((finding) => el("div",
+    { class: `notice ${finding.severity}`, role: finding.severity === "error" ? "alert" : "status" },
+    icon(finding.severity === "error" ? "alert" : "warn"),
+    el("div", {},
+      el("p", {}, el("b", { text: `${FINDING_LABELS[finding.kind] || finding.kind}: ` }), rich(finding.message)),
+      el("div", { class: "refs" }, finding.rules.map((id) => el("button", {
+        type: "button", class: "ref", onclick: () => flashRule(id),
+      }, `Rule ${numbers.get(id)}`)))))));
+}
+
+function renderIgnored(ignored) {
+  ui.ignored.replaceChildren(ignored.length ? el("details", { class: "ignored" },
+    el("summary", { text: `${plural(ignored.length, "line")} not treated as rules` }),
+    el("ul", {}, ignored.map((item) => el("li", {}, item.text, el("span", { text: ` — ${item.reason}` }))))) : "");
+}
+
+function renderActionBar(rules, findings) {
+  const ready = state.result.document_status === "ready";
+  const confirmed = Boolean(state.confirmedAt);
+  ui.results.classList.toggle("locked", confirmed);
+  ui.confirmAll.disabled = !ready || confirmed;
+  ui.confirmAll.hidden = confirmed;
+  ui.exportButton.hidden = !confirmed;
+  ui.note.classList.toggle("done", confirmed);
+  const waiting = rules.filter((r) => r.result.status !== "ok").length;
+  const errors = findings.filter((f) => f.severity === "error").length;
+  ui.note.textContent = confirmed
+    ? `Confirmed at ${new Date(state.confirmedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+    : ready ? "Everything is clear."
+      : waiting ? `${plural(waiting, "rule")} still need${waiting === 1 ? "s" : ""} your input.`
+        : errors ? "Resolve the problems above first." : "Not ready yet.";
+}
+
+function flashRule(id) {
+  const card = $(`rule-${id}`);
+  if (!card) return;
+  card.scrollIntoView({ behavior: "smooth", block: "center" });
+  card.classList.add("flash");
+  setTimeout(() => card.classList.remove("flash"), 1400);
+}
+
+// ---------------------------------------------------------------- rule cards
+
+function ruleCard(rule, number) {
+  const kind = ruleState(rule.result);
+  const look = STATES[kind];
+  const locked = Boolean(state.confirmedAt);
+  const headId = `rule-${rule.id}-title`;
+  const body = el("div", { class: "card-body" }, el("p", { class: "source" }, rich(rule.source)));
+
+  if (kind === "ok") {
+    body.append(el("p", { class: "summary" }, rich(rule.result.summary)), irDetails(rule.result.ir));
+    if (state.choices.has(rule.id) && !locked) {
+      body.append(el("div", { class: "row" }, el("button", {
+        type: "button", class: "btn btn-ghost",
+        onclick: () => { state.choices.delete(rule.id); compile({ focusRule: rule.id }); },
+      }, icon("undo"), "Change interpretation")));
+    }
+  } else if (kind === "info") {
+    body.append(questionsForm(rule, locked));
+  } else if (kind === "amb") {
+    body.append(...optionsPicker(rule, locked));
+  } else {
+    body.append(el("p", { class: "prompt" }, rich(rule.result.missing[0].question)),
+      el("div", { class: "row" }, el("button", {
+        type: "button", class: "btn btn-ghost", onclick: editDocument, disabled: locked,
+      }, icon("edit"), "Edit document")));
+  }
+
+  return el("li", { class: `card ${look.cls}`, id: `rule-${rule.id}`, "aria-labelledby": headId },
+    el("div", { class: "card-head" },
+      el("span", { class: "rule-num", id: headId, text: `Rule ${number}` }),
+      el("span", { class: "badge" }, icon(look.icon), look.label),
+      kind === "ok" ? el("span", { class: "pill", text: KIND_LABELS[rule.result.ir.kind] || rule.result.ir.kind }) : null),
+    body);
+}
+
+function questionsForm(rule, locked) {
+  const form = el("form", { class: "stack", novalidate: true });
+  for (const item of rule.result.missing) {
+    const inputId = `q-${rule.id}-${item.id}`;
+    const previous = state.answers.get(`${rule.id}\u0000${item.id}`);
+    form.append(el("div", { class: "question" },
+      el("label", { for: inputId }, rich(item.question)),
+      el("input", {
+        id: inputId, name: item.id, type: "text", maxlength: 500, autocomplete: "off",
+        value: previous ? previous.value : null, disabled: locked,
+      })));
+  }
+  form.append(el("div", { class: "row" },
+    el("button", { type: "submit", class: "btn btn-warn", disabled: locked }, icon("arrow"),
+      rule.result.missing.length > 1 ? "Send answers" : "Send answer")));
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (state.busy) return;
+    const fields = [...form.querySelectorAll("input")];
+    const empty = fields.find((field) => !field.value.trim());
+    if (empty) { empty.focus(); return; }
+    for (const field of fields) {
+      state.answers.set(`${rule.id}\u0000${field.name}`,
+        { rule_id: rule.id, id: field.name, value: field.value.trim() });
+    }
+    compile({ focusRule: rule.id });
+  });
+  return form;
+}
+
+function optionsPicker(rule, locked) {
+  const group = `pick-${rule.id}`;
+  const use = el("button", { type: "button", class: "btn btn-amb", disabled: true }, icon("check"),
+    "Use this meaning");
+  const list = el("div", { class: "options", role: "radiogroup", "aria-label": "Possible meanings" },
+    rule.result.options.map((option, i) => {
+      const letter = String.fromCharCode(65 + i);
+      return el("label", { class: "option" },
+        el("input", {
+          type: "radio", name: group, value: option.id, "aria-label": `Meaning ${letter}`, disabled: locked,
+          onchange: () => { use.disabled = locked; },
+        }),
+        el("span", { class: "option-letter", text: letter }),
+        el("span", { class: "option-body" }, el("p", {}, rich(option.summary)), irDetails(option.ir)));
+    }));
+  use.addEventListener("click", () => {
+    const picked = list.querySelector("input:checked");
+    if (!picked || state.busy) return;
+    state.choices.set(rule.id, { rule_id: rule.id, option_id: picked.value });
+    compile({ focusRule: rule.id });
+  });
+  return [el("p", { class: "prompt", text: "Which meaning did you intend?" }), list,
+    el("div", { class: "row" }, use)];
+}
+
+// ---------------------------------------------------------------- confirm & export
+
+function confirmAll() {
+  if (!state.result || state.result.document_status !== "ready" || state.busy) return;
+  state.confirmedAt = new Date().toISOString();
+  render(CONFIRMED_MESSAGE);
+  ui.exportButton.focus();
+}
+
+function exportPolicy() {
+  if (!state.confirmedAt) return;
+  const { rules, ignored, policy_findings } = state.result;
+  const payload = {
+    interface_version: INTERFACE_VERSION,
+    exported_at: new Date().toISOString(),
+    confirmed_at: state.confirmedAt,
+    document: state.document,
+    rules: rules.map(({ id, source, result }) => ({ id, source, ir: result.ir, summary: result.summary })),
+    ignored,
+    policy_findings,
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2) + "\n"], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
+  const link = el("a", { href: url, download: `policy-${stamp}.json` });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// ---------------------------------------------------------------- start
+
+async function init() {
+  ui.textarea.addEventListener("input", () => { ui.fileChip.hidden = true; updateCompose(); });
+  ui.textarea.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); checkPolicy(); }
+  });
+  ui.check.addEventListener("click", checkPolicy);
+  ui.fileInput.addEventListener("change", () => { loadFile(ui.fileInput.files[0]); ui.fileInput.value = ""; });
+  $("load-sample").addEventListener("click", loadSample);
+  ui.edit.addEventListener("click", editDocument);
+  ui.confirmAll.addEventListener("click", confirmAll);
+  ui.exportButton.addEventListener("click", exportPolicy);
+  updateCompose();
+
+  try {
+    const data = await api("/api/greeting");
+    $("greeting").textContent = data.message;
+    $("modes").append(...Object.entries(data.modes).map(([name, mode]) =>
+      el("span", { class: "mode" },
+        el("span", { class: mode === "real" ? "dot real" : "dot" }),
+        `${name === "llm" ? "LLM" : "Compiler"} `, el("b", { text: mode }))));
+  } catch {
+    $("greeting").textContent = OFFLINE_MESSAGE;
+  }
+  ui.textarea.focus();
+}
+
+init();

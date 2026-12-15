@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Policy Studio · AEGIS</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2.5l7.5 3v6c0 4.7-3.2 8.6-7.5 10-4.3-1.4-7.5-5.3-7.5-10v-6l7.5-3z"/>
+          <path d="M8.5 12.2l2.4 2.4 4.6-4.8"/>
+        </svg>
+      </span>
+      <div>
+        <h1>Policy Studio</h1>
+        <p>Plain-English governance, compiled into enforceable rules</p>
+      </div>
+    </div>
+    <div class="modes" id="modes" aria-label="Active modes"></div>
+  </header>
+
+  <main class="page">
+    <!-- Step 1: the policy document -->
+    <section class="panel" id="compose" aria-labelledby="compose-title">
+      <div class="lead">
+        <span class="avatar" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2.5l7.5 3v6c0 4.7-3.2 8.6-7.5 10-4.3-1.4-7.5-5.3-7.5-10v-6l7.5-3z"/>
+            <path d="M8.5 12.2l2.4 2.4 4.6-4.8"/>
+          </svg>
+        </span>
+        <p class="lead-text" id="greeting">Loading…</p>
+      </div>
+
+      <div class="editor">
+        <div class="editor-head">
+          <h2 id="compose-title">Your policy</h2>
+          <span class="file-chip" id="file-chip" hidden></span>
+        </div>
+        <textarea id="document" spellcheck="true" maxlength="50000"
+                  placeholder="Paste your policy here, one rule per sentence or line.&#10;&#10;Example: Agents must never use the account deletion tool."
+                  aria-labelledby="compose-title"></textarea>
+        <div class="editor-foot">
+          <label class="btn btn-ghost" for="file-input">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 16V4M7.5 8.5L12 4l4.5 4.5M5 20h14"/>
+            </svg>
+            Load file
+          </label>
+          <input type="file" id="file-input" accept=".md,.txt,text/plain,text/markdown" hidden>
+          <button type="button" class="btn btn-ghost" id="load-sample">Load sample</button>
+          <span class="counter" id="counter">0 / 50,000</span>
+          <button type="button" class="btn btn-primary" id="check" disabled>
+            Check policy
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 12h13M13 6l6 6-6 6"/>
+            </svg>
+          </button>
+        </div>
+        <p class="alert" id="compose-error" role="alert" hidden></p>
+      </div>
+    </section>
+
+    <!-- Step 2: what the compiler understood -->
+    <section class="results" id="results" aria-label="Results" hidden>
+      <div class="lead">
+        <span class="avatar" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2.5l7.5 3v6c0 4.7-3.2 8.6-7.5 10-4.3-1.4-7.5-5.3-7.5-10v-6l7.5-3z"/>
+            <path d="M8.5 12.2l2.4 2.4 4.6-4.8"/>
+          </svg>
+        </span>
+        <div class="lead-body">
+          <p class="lead-text" id="status-message" aria-live="polite"></p>
+          <div class="tally" id="tally"></div>
+        </div>
+      </div>
+
+      <div id="findings"></div>
+      <div id="ignored"></div>
+      <ol class="rules" id="rules" aria-label="Rules"></ol>
+
+      <div class="actionbar">
+        <button type="button" class="btn btn-ghost" id="edit">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 20h4L18.5 9.5a2.1 2.1 0 00-3-3L5 17v3z"/><path d="M13.5 8.5l3 3"/>
+          </svg>
+          Edit document
+        </button>
+        <span class="actionbar-note" id="actionbar-note"></span>
+        <button type="button" class="btn btn-ghost" id="export" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14"/>
+          </svg>
+          Export JSON
+        </button>
+        <button type="button" class="btn btn-ok" id="confirm-all" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 12.5l4.5 4.5L19 7.5"/>
+          </svg>
+          Confirm all
+        </button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

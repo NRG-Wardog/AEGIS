@@ -1,0 +1,11 @@
+# Retail banking agent policy (synthetic example)
+
+This policy applies to every AI agent that serves retail banking customers.
+
+Agents must complete step-up authentication of the customer within the last 5 minutes before any wire transfer.
+Full card numbers (PAN) must never appear in logs or in messages to the `marketing` agent.
+Agents may access fields labeled PII only during business hours.
+Refunds require approval.
+Agents must never use the account deletion tool.
+Agents may call `get_balance`.
+Elevated tool access must be revoked within 1 minute of session end.

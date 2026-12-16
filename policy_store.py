@@ -8,7 +8,7 @@ from pathlib import Path
 from action_registry import canonical, registry_digest, sha
 from policy_contract import validate_control
 
-def publish(path, document, result):
+def publish(path, document, result, *, scenarios=None, expectations=None):
     # Only call from the trusted authoring server after explicit human confirmation.
     from hybrid_verify import verify_controls
     if result["document_status"] != "ready" or not result["rules"]:
@@ -28,10 +28,16 @@ def publish(path, document, result):
     findings = verify_controls(rules)
     if any(f["severity"] == "error" for f in findings):
         raise ValueError("formal verification failed")
+    if scenarios is not None:
+        from policy_scenarios import check_expectations
+        if not scenarios or check_expectations(scenarios, expectations):
+            raise ValueError("scenario review failed")
     payload = {"schema": 1, "default_deny": True, "registry_sha256": registry_digest(),
                "source_sha256": hashlib.sha256(document.encode()).hexdigest(),
                "document": document, "rules": [{"id": rid, "ir": ir} for rid, ir in rules],
-               "findings": findings, "ignored": result["ignored"]}
+               "findings": findings, "ignored": result["ignored"],
+               "scenario_review": {"examples": scenarios, "expectations": expectations}
+               if scenarios is not None else None}
     path = Path(path).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path, timeout=5)) as db:

@@ -62,3 +62,13 @@ text triggers whole-document compilation and invalidates previous answers and
 choices. Conflicts link to affected rules for correction. In real mode,
 confirmation requires a current server-issued review token and a successful
 SQLite version receipt; a failed compile or publish cannot be shown as saved.
+
+## Formal language and scenario review
+See POLICY_GRAMMAR.md for the abstract typed grammar and predicate grammar.
+For a fully compiled document, policy_scenarios.py produces up to 48 feasible
+SMT witnesses, including per-tool decisions and rule boundaries. Every witness
+is replayed through the deterministic predicate evaluator. The author selects
+ALLOW or DENY before the expected outcome is revealed. Any disagreement blocks
+activation; correct the policy and recompile. The server binds the choices to
+the exact review token and persists the cases and choices in the approved
+SQLite version. These are synthetic authorization checks, not tool receipts.

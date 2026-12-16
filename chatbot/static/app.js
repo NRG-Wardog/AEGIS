@@ -59,6 +59,8 @@ const state = {
   confirmedAt: null,
   reviewToken: null,
   confirmationRequired: null,
+  scenarios: [],
+  expectations: new Map(),
   policyVersion: null,
   busy: false,
 };
@@ -231,6 +233,8 @@ async function compile({ first = false, focusRule = null } = {}) {
   setBusy(true);
   state.reviewToken = null;
   state.confirmationRequired = null;
+  state.scenarios = [];
+  state.expectations.clear();
   ui.confirmAll.disabled = true;
   showComposeError("");
   try {
@@ -240,6 +244,7 @@ async function compile({ first = false, focusRule = null } = {}) {
       choices: [...state.choices.values()],
     });
     state.result = data.result;
+    state.scenarios = Array.isArray(data.scenarios) ? data.scenarios : [];
     state.reviewToken = data.review_token || null;
     state.confirmationRequired = data.confirmation_required === true ? true : data.confirmation_required === false ? false : null;
     render(data.message, { first, focusRule });
@@ -267,6 +272,7 @@ function render(message, { first = false, focusRule = null } = {}) {
   renderTally(rules);
   renderFindings(findings, numbers);
   renderIgnored(ignored);
+  renderScenarios(numbers);
   ui.rules.classList.toggle("animate", first);
   ui.rules.replaceChildren(...rules.map((rule, i) => ruleCard(rule, i + 1)));
   renderActionBar(rules, findings);
@@ -309,12 +315,58 @@ function renderIgnored(ignored) {
     el("ul", {}, ignored.map((item) => el("li", {}, item.text, el("span", { text: ` — ${item.reason}` }))))) : "");
 }
 
+function scenariosAgreed() {
+  return state.scenarios.length > 0 && state.scenarios.every(
+    item => state.expectations.get(item.id) === item.outcome);
+}
+
+function renderScenarios(numbers) {
+  if (!state.scenarios.length) return;
+  const section = el("section", { class: "notice", "aria-label": "Policy behavior review" },
+    el("div", { class: "stack" },
+      el("h3", { text: "What should the gateway do?" }),
+      el("p", { text: "These synthetic cases are derived from the complete compiled policy with Z3. Choose the intended decision. If it differs from the gateway, revise the rule." })));
+  const container = section.firstElementChild;
+  for (const scenario of state.scenarios) {
+    const answer = state.expectations.get(scenario.id);
+    const feedback = el("p", { class: answer ? (answer === scenario.outcome ? "s-ok" : "s-bad") : "",
+      text: answer ? "Gateway: " + scenario.outcome + ". " + scenario.reason +
+        (answer === scenario.outcome ? " Matches your intention." : " Does not match your intention.") : "Choose ALLOW or DENY to reveal the compiled decision." });
+    const field = el("select", { "aria-label": "Expected decision for " + scenario.tool,
+      disabled: Boolean(state.confirmedAt) },
+      el("option", { value: "", text: "Choose expected decision" }),
+      el("option", { value: "ALLOW", text: "ALLOW" }),
+      el("option", { value: "DENY", text: "DENY" }));
+    field.value = answer || "";
+    field.addEventListener("change", () => {
+      if (state.busy || state.confirmedAt) return;
+      if (field.value) state.expectations.set(scenario.id, field.value);
+      else state.expectations.delete(scenario.id);
+      const picked = state.expectations.get(scenario.id);
+      feedback.className = picked ? (picked === scenario.outcome ? "s-ok" : "s-bad") : "";
+      feedback.textContent = picked ? "Gateway: " + scenario.outcome + ". " + scenario.reason +
+        (picked === scenario.outcome ? " Matches your intention." : " Does not match your intention.") :
+        "Choose ALLOW or DENY to reveal the compiled decision.";
+      renderActionBar(state.result.rules, state.result.policy_findings);
+    });
+    container.append(el("div", { class: "card stack" },
+      el("b", { text: scenario.tool }),
+      el("ul", {}, scenario.context.map(item => el("li", { text: item.label + ": " + item.value }))),
+      field, feedback,
+      el("div", { class: "refs" }, scenario.rules.map(id => el("button", {
+        type: "button", class: "ref", onclick: () => flashRule(id)
+      }, "Rule " + numbers.get(id)))),
+      el("button", { type: "button", class: "btn btn-ghost", onclick: editDocument }, "Revise policy")));
+  }
+  ui.findings.append(section);
+}
+
 function renderActionBar(rules, findings) {
   const ready = state.result.document_status === "ready";
   const confirmed = Boolean(state.confirmedAt);
   ui.results.classList.toggle("locked", confirmed);
   ui.confirmAll.disabled = !ready || confirmed || state.confirmationRequired === null ||
-    (state.confirmationRequired && !state.reviewToken);
+    (state.confirmationRequired && (!state.reviewToken || !scenariosAgreed()));
   ui.confirmAll.hidden = confirmed;
   ui.exportButton.hidden = !confirmed;
   ui.note.classList.toggle("done", confirmed);
@@ -322,6 +374,7 @@ function renderActionBar(rules, findings) {
   const errors = findings.filter((f) => f.severity === "error").length;
   ui.note.textContent = confirmed
     ? `Confirmed at ${new Date(state.confirmedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+    : ready && state.confirmationRequired && !scenariosAgreed() ? "Review and agree with every scenario, or revise the policy."
     : ready ? "Review each interpretation and any ignored text before confirming."
       : waiting ? `${plural(waiting, "rule")} still need${waiting === 1 ? "s" : ""} your input.`
         : errors ? "Resolve the problems above first." : "Not ready yet.";
@@ -469,7 +522,7 @@ function optionsPicker(rule, locked) {
 
 async function confirmAll() {
   if (!state.result || state.result.document_status !== "ready" || state.busy) return;
-  if (state.confirmationRequired === null || (state.confirmationRequired && !state.reviewToken)) {
+  if (state.confirmationRequired === null || (state.confirmationRequired && (!state.reviewToken || !scenariosAgreed()))) {
     ui.statusMessage.textContent = "No current verified review. Check the policy again.";
     return;
   }
@@ -478,7 +531,8 @@ async function confirmAll() {
     setBusy(true);
     ui.confirmAll.disabled = true;
     try {
-      const data = await api("/api/confirm", {review_token: state.reviewToken});
+      const data = await api("/api/confirm", {review_token: state.reviewToken,
+        expectations: [...state.expectations].map(([id, outcome]) => ({id, outcome}))});
       if (!Number.isInteger(data.policy_version) || data.policy_version < 1) throw new Error("Invalid confirmation receipt");
       state.policyVersion = data.policy_version;
       state.reviewToken = null;

@@ -192,18 +192,41 @@ class Handler(BaseHTTPRequestHandler):
             token = body.get("review_token")
             if self.server.settings.compiler_mode != "real" or not isinstance(token, str):
                 raise BadRequest(409, "no real policy to activate")
+            from policy_scenarios import check_expectations
             with self.server.review_lock:
-                entry = self.server.reviews.pop(token, None)
-            if entry is None or entry[0] < time.monotonic():
-                raise BadRequest(409, "review expired; compile the policy again")
+                entry = self.server.reviews.get(token)
+                if entry is None or entry[0] < time.monotonic():
+                    raise BadRequest(409, "review expired; compile the policy again")
+                try:
+                    mismatches = check_expectations(entry[3], body.get("expectations"))
+                except ValueError as exc:
+                    raise BadRequest(400, str(exc)) from None
+                if mismatches:
+                    raise BadRequest(409, "Scenario expectations disagree with the compiled policy. Revise the rules.")
+                self.server.reviews.pop(token)
             from policy_store import publish
-            version = publish(self.server.policy_db, entry[1], entry[2])
+            with self.server.compiler_lock:
+                version = publish(self.server.policy_db, entry[1], entry[2],
+                                  scenarios=entry[3], expectations=body["expectations"])
             self._send_json(200, {"policy_version": version,
                                   "message": "Approved policy saved. Restart the DB-backed gateway to load it."})
             return
         document = _check_document(body)
         answers, choices = _check_answers(body), _check_choices(body)
-        result = compile_document(document, answers, choices)
+        with self.server.compiler_lock:
+            result = compile_document(document, answers, choices)
+            scenarios = []
+            if self.server.settings.compiler_mode == "real" and result["document_status"] == "ready":
+                from policy_scenarios import generate_scenarios
+                try:
+                    scenarios = generate_scenarios([(r["id"], r["result"]["ir"]) for r in result["rules"]])
+                    if not scenarios:
+                        raise ValueError("no scenario witnesses")
+                except (ValueError, RuntimeError):
+                    result["document_status"] = "incomplete"
+                    result["policy_findings"].append({"severity": "error", "kind": "scenario_verification",
+                        "rules": [r["id"] for r in result["rules"]],
+                        "message": "Could not verify executable policy scenarios. No activation is possible."})
         token = None
         if self.server.settings.compiler_mode == "real" and result["document_status"] == "ready":
             token = secrets.token_urlsafe(32)
@@ -212,8 +235,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.reviews = {k: v for k, v in self.server.reviews.items() if v[0] > now}
                 if len(self.server.reviews) >= 64:
                     self.server.reviews.pop(next(iter(self.server.reviews)))
-                self.server.reviews[token] = (now + 1800, document, result)
-        self._send_json(200, {"result": result, "review_token": token,
+                self.server.reviews[token] = (now + 1800, document, result, scenarios)
+        self._send_json(200, {"result": result, "review_token": token, "scenarios": scenarios,
                               "confirmation_required": self.server.settings.compiler_mode == "real",
                               "message": self.server.llm.message(result["document_status"])})
 
@@ -230,6 +253,7 @@ def make_server(settings: Settings, port: int = DEFAULT_PORT, quiet: bool = Fals
     server.llm = LLM(settings)
     real.configure(server.llm)
     server.review_lock = threading.Lock()
+    server.compiler_lock = threading.Lock()  # serialize shared Z3 context use
     server.reviews = {}
     server.policy_db = Path(os.environ.get("POLICY_DB", str(BASE_DIR.parent / "policy-state" / "policies.sqlite3")))
     server.quiet = quiet

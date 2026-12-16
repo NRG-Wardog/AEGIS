@@ -78,3 +78,26 @@ ALLOW or DENY before the expected outcome is revealed. Any disagreement blocks
 activation; correct the policy and recompile. The server binds the choices to
 the exact review token and persists the cases and choices in the approved
 SQLite version. These are synthetic authorization checks, not tool receipts.
+
+
+## MCP integration and test sandboxes
+The organizer lab stub is an HTTP echo, not a standard tools/list server.
+This branch adds a local stdio MCP adapter via the Python SDK. It exposes
+per-tool JSON Schemas and routes all calls to the enforcing gateway using
+only the agent credential. No MCP client receives operator or backend tokens.
+
+With hybrid Compose services running, configure the MCP host to launch:
+    docker compose -f compose.yaml -f compose.hybrid.yaml run --rm -T mcp
+
+For an accessible local gateway, install requirements-mcp.txt and launch
+python mcp_gateway.py with AGENT_TOKEN and MCP_GATEWAY_URL set.
+mcp_discover.py exports actual tools/list schemas from a trusted MCP command.
+
+Scope: the current compiler/gateway supports the nine implemented banking
+actions. Discovery exports arbitrary MCP schemas, but does not authorize or
+register unsupported external actions. General external registry compilation
+and arbitrary typed argument predicates remain outstanding.
+
+Run the isolated tests:
+    python -m pip install -r requirements-hybrid.txt -r requirements-mcp.txt
+    python tests_sandbox/run.py

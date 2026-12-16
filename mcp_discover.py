@@ -1,0 +1,48 @@
+"""Export a real MCP tools/list dictionary. Discovery never grants authority."""
+import argparse
+import asyncio
+import json
+import os
+from pathlib import Path
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+async def discover(params):
+    async with stdio_client(params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            catalog, seen_cursors = {}, set()
+            cursor = None
+            for _ in range(100):
+                result = await session.list_tools(cursor=cursor) if cursor else await session.list_tools()
+                for tool in result.tools:
+                    if tool.name in catalog or len(catalog) >= 1000:
+                        raise ValueError("Duplicate tool or catalog limit exceeded")
+                    catalog[tool.name] = {"description": tool.description or "",
+                                          "inputSchema": tool.inputSchema}
+                cursor = result.nextCursor
+                if not cursor:
+                    return catalog
+                if cursor in seen_cursors:
+                    raise ValueError("Cyclic tool pagination")
+                seen_cursors.add(cursor)
+            raise ValueError("Catalog pagination limit exceeded")
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    command = args.command
+    if command and command[0] == "--":
+        command = command[1:]
+    if not command:
+        parser.error("a trusted MCP server command is required")
+    env = {key: os.environ[key] for key in
+           ("PATH", "SYSTEMROOT", "WINDIR", "HOME", "USERPROFILE", "AGENT_TOKEN", "MCP_GATEWAY_URL")
+           if key in os.environ}
+    catalog = asyncio.run(discover(StdioServerParameters(command=command[0], args=command[1:], env=env)))
+    args.output.write_text(json.dumps(catalog, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+if __name__ == "__main__":
+    main()

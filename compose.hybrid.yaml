@@ -8,3 +8,23 @@ services:
         source: ./policy-state
         target: /approved
         read_only: true
+
+  mcp:
+    profiles: [mcp]
+    build:
+      context: .
+      dockerfile: Dockerfile.mcp
+    environment:
+      AGENT_TOKEN: "${AGENT_TOKEN:?set a generated agent token}"
+      MCP_GATEWAY_URL: http://gateway:8080/tool
+    networks: [front]
+    depends_on:
+      gateway:
+        condition: service_healthy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 256m
+    stdin_open: true
+    tty: false

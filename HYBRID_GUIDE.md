@@ -54,3 +54,11 @@ organizer sample mode.
   Loopback authoring assumes a trusted local OS user. Checksums detect accidental
   corruption, not malicious DB writers. No remote multi-user authoring or live
   reload. In-flight admitted actions retain existing gateway semantics.
+
+## Iterative intent review
+Every compiled rule displays its deterministic IR summary, not an LLM-generated
+paraphrase. The author may correct any rule, even one marked ready. The revised
+text triggers whole-document compilation and invalidates previous answers and
+choices. Conflicts link to affected rules for correction. In real mode,
+confirmation requires a current server-issued review token and a successful
+SQLite version receipt; a failed compile or publish cannot be shown as saved.

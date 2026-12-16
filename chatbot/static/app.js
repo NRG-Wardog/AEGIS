@@ -58,6 +58,7 @@ const state = {
   result: null,          // last DocumentResult from the server
   confirmedAt: null,
   reviewToken: null,
+  confirmationRequired: null,
   policyVersion: null,
   busy: false,
 };
@@ -229,6 +230,7 @@ function editDocument() {
 async function compile({ first = false, focusRule = null } = {}) {
   setBusy(true);
   state.reviewToken = null;
+  state.confirmationRequired = null;
   ui.confirmAll.disabled = true;
   showComposeError("");
   try {
@@ -239,6 +241,7 @@ async function compile({ first = false, focusRule = null } = {}) {
     });
     state.result = data.result;
     state.reviewToken = data.review_token || null;
+    state.confirmationRequired = data.confirmation_required === true ? true : data.confirmation_required === false ? false : null;
     render(data.message, { first, focusRule });
   } catch (error) {
     const message = error instanceof TypeError ? OFFLINE_MESSAGE : `Something went wrong: ${error.message}`;
@@ -310,7 +313,8 @@ function renderActionBar(rules, findings) {
   const ready = state.result.document_status === "ready";
   const confirmed = Boolean(state.confirmedAt);
   ui.results.classList.toggle("locked", confirmed);
-  ui.confirmAll.disabled = !ready || confirmed;
+  ui.confirmAll.disabled = !ready || confirmed || state.confirmationRequired === null ||
+    (state.confirmationRequired && !state.reviewToken);
   ui.confirmAll.hidden = confirmed;
   ui.exportButton.hidden = !confirmed;
   ui.note.classList.toggle("done", confirmed);
@@ -318,7 +322,7 @@ function renderActionBar(rules, findings) {
   const errors = findings.filter((f) => f.severity === "error").length;
   ui.note.textContent = confirmed
     ? `Confirmed at ${new Date(state.confirmedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
-    : ready ? "Everything is clear."
+    : ready ? "Review each interpretation and any ignored text before confirming."
       : waiting ? `${plural(waiting, "rule")} still need${waiting === 1 ? "s" : ""} your input.`
         : errors ? "Resolve the problems above first." : "Not ready yet.";
 }
@@ -333,6 +337,42 @@ function flashRule(id) {
 
 // ---------------------------------------------------------------- rule cards
 
+function correctionForm(rule) {
+  const field = el("textarea", { rows: 3, maxlength: MAX_DOCUMENT_CHARS,
+    "aria-label": "Correct this rule", class: "correction-input" });
+  field.value = rule.source;
+  const details = el("details", { class: "ir" }, el("summary", { text: "Not what I meant — revise this rule" }),
+    el("form", { class: "stack" }, el("label", { text: "Rewrite the rule in your own words. The entire policy will be checked again." }),
+      field, el("button", { type: "submit", class: "btn btn-ghost" }, "Recompile corrected rule")));
+  details.querySelector("form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (state.busy || state.confirmedAt) return;
+    const revised = field.value.trim();
+    if (!revised || revised === rule.source) return;
+    const start = state.document.indexOf(rule.source);
+    if (start < 0 || state.document.indexOf(rule.source, start + 1) !== -1) {
+      editDocument();
+      showComposeError("This wording occurs more than once. Edit the intended occurrence in the full document.");
+      return;
+    }
+    const next = state.document.slice(0, start) + revised + state.document.slice(start + rule.source.length);
+    if (next.length > MAX_DOCUMENT_CHARS) {
+      ui.statusMessage.textContent = "Corrected policy exceeds the document limit.";
+      return;
+    }
+    state.document = next;
+    ui.textarea.value = next;
+    // Rule IDs are document-scoped. Do not carry answers across edits.
+    state.answers.clear();
+    state.choices.clear();
+    state.confirmedAt = null;
+    state.policyVersion = null;
+    await compile({ focusRule: rule.id });
+  });
+  return details;
+}
+
+
 function ruleCard(rule, number) {
   const kind = ruleState(rule.result);
   const look = STATES[kind];
@@ -341,7 +381,8 @@ function ruleCard(rule, number) {
   const body = el("div", { class: "card-body" }, el("p", { class: "source" }, rich(rule.source)));
 
   if (kind === "ok") {
-    body.append(el("p", { class: "summary" }, rich(rule.result.summary)), irDetails(rule.result.ir));
+    body.append(el("p", { class: "prompt", text: "How I understood your rule:" }),
+      el("p", { class: "summary" }, rich(rule.result.summary)), irDetails(rule.result.ir));
     if (state.choices.has(rule.id) && !locked) {
       body.append(el("div", { class: "row" }, el("button", {
         type: "button", class: "btn btn-ghost",
@@ -358,6 +399,8 @@ function ruleCard(rule, number) {
         type: "button", class: "btn btn-ghost", onclick: editDocument, disabled: locked,
       }, icon("edit"), "Edit document")));
   }
+
+  if (!locked) body.append(correctionForm(rule));
 
   return el("li", { class: `card ${look.cls}`, id: `rule-${rule.id}`, "aria-labelledby": headId },
     el("div", { class: "card-head" },
@@ -426,12 +469,17 @@ function optionsPicker(rule, locked) {
 
 async function confirmAll() {
   if (!state.result || state.result.document_status !== "ready" || state.busy) return;
-  if (state.reviewToken) {
+  if (state.confirmationRequired === null || (state.confirmationRequired && !state.reviewToken)) {
+    ui.statusMessage.textContent = "No current verified review. Check the policy again.";
+    return;
+  }
+  if (state.confirmationRequired) {
     if (!window.confirm("Activate this complete policy bundle? It replaces the previously approved version and denies ungranted actions.")) return;
     setBusy(true);
     ui.confirmAll.disabled = true;
     try {
       const data = await api("/api/confirm", {review_token: state.reviewToken});
+      if (!Number.isInteger(data.policy_version) || data.policy_version < 1) throw new Error("Invalid confirmation receipt");
       state.policyVersion = data.policy_version;
       state.reviewToken = null;
     } catch (error) {

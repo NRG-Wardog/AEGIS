@@ -214,6 +214,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.reviews.pop(next(iter(self.server.reviews)))
                 self.server.reviews[token] = (now + 1800, document, result)
         self._send_json(200, {"result": result, "review_token": token,
+                              "confirmation_required": self.server.settings.compiler_mode == "real",
                               "message": self.server.llm.message(result["document_status"])})
 
     def log_message(self, format, *args) -> None:

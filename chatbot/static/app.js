@@ -18,6 +18,7 @@ const KIND_LABELS = {
   session_end: "Session end",
   human_approval: "Human approval",
   provenance: "Provenance",
+  generic: "Typed policy rule",
   tool_allow: "Tool allow",
   tool_deny: "Tool deny",
 };
@@ -247,7 +248,7 @@ async function compile({ first = false, focusRule = null } = {}) {
     state.scenarios = Array.isArray(data.scenarios) ? data.scenarios : [];
     state.reviewToken = data.review_token || null;
     state.confirmationRequired = data.confirmation_required === true ? true : data.confirmation_required === false ? false : null;
-    render(data.message, { first, focusRule });
+    render(data.message + (data.llm_status === "offline" || data.llm_status === "unavailable" ? " Offline compiler active." : ""), { first, focusRule });
   } catch (error) {
     const message = error instanceof TypeError ? OFFLINE_MESSAGE : `Something went wrong: ${error.message}`;
     if (first || ui.results.hidden) showComposeError(message);
@@ -590,6 +591,11 @@ async function init() {
 
   try {
     const data = await api("/api/greeting");
+    try {
+      const registry = await api("/api/registry");
+      const info = el("details", {}, el("summary", {text:"Available actions and trusted context"}), jsonView(registry));
+      ui.compose.prepend(info);
+    } catch (_) { /* legacy banking mode */ }
     $("greeting").textContent = data.message;
     $("modes").append(...Object.entries(data.modes).map(([name, mode]) =>
       el("span", { class: "mode" },

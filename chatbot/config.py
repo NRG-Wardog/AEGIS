@@ -11,8 +11,10 @@ from urllib.parse import urlparse
 
 ENV_PATH = Path(__file__).resolve().parent / ".env"
 MODES = ("mock", "real")
+LLM_MODES = ("mock", "real", "offline", "auto")
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
-KEYS = ("COMPILER_MODE", "LLM_MODE", "LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL")
+KEYS = ("COMPILER_MODE", "LLM_MODE", "LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL",
+        "TF_API_KEY", "TF_BASE_URL", "TF_MODEL")
 
 
 class ConfigError(ValueError):
@@ -65,13 +67,20 @@ def load_settings(env_path: Path = ENV_PATH, environ=None) -> Settings:
 
     def mode(key: str) -> str:
         value = values.get(key, "").strip().lower() or "mock"
-        if value not in MODES:
-            raise ConfigError(f"{key} must be one of: {', '.join(MODES)}")
+        modes = LLM_MODES if key == "LLM_MODE" else MODES
+        if value not in modes:
+            raise ConfigError(f"{key} must be one of: {', '.join(modes)}")
         return value
 
+    for target, alias in (("LLM_BASE_URL","TF_BASE_URL"), ("LLM_API_KEY","TF_API_KEY"), ("LLM_MODEL","TF_MODEL")):
+        if not values.get(target, "").strip():
+            values[target] = values.get(alias, "")
+    llm_mode = mode("LLM_MODE")
+    if llm_mode == "auto":
+        llm_mode = "real" if all(values.get(k,"").strip() for k in ("LLM_BASE_URL","LLM_API_KEY","LLM_MODEL")) else "offline"
     settings = Settings(
         compiler_mode=mode("COMPILER_MODE"),
-        llm_mode=mode("LLM_MODE"),
+        llm_mode=llm_mode,
         llm_base_url=values.get("LLM_BASE_URL", "").strip().rstrip("/"),
         llm_model=values.get("LLM_MODEL", "").strip(),
         llm_api_key=values.get("LLM_API_KEY", "").strip(),

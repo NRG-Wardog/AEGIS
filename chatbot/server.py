@@ -176,7 +176,12 @@ class Handler(BaseHTTPRequestHandler):
                 "modes": {"compiler": settings.compiler_mode, "llm": settings.llm_mode},
             })
             return
+        if path == "/api/registry" and self.server.registry is not None:
+            return self._send_json(200, self.server.registry)
         entry = STATIC_FILES.get(path)
+        if path == "/samples/bank-policy.txt" and self.server.registry is not None:
+            first = next(iter(self.server.registry["tools"]))
+            return self._send(200, ("Agents may call " + first + ".\n").encode(), "text/plain; charset=utf-8")
         if path == "/samples/bank-policy.txt" and self.server.settings.compiler_mode == "real":
             entry = (BASE_DIR / "samples" / "gateway-policy.txt", "text/plain; charset=utf-8")
         if not entry or not entry[0].is_file():
@@ -204,22 +209,36 @@ class Handler(BaseHTTPRequestHandler):
                 if mismatches:
                     raise BadRequest(409, "Scenario expectations disagree with the compiled policy. Revise the rules.")
                 self.server.reviews.pop(token)
-            from policy_store import publish
             with self.server.compiler_lock:
-                version = publish(self.server.policy_db, entry[1], entry[2],
-                                  scenarios=entry[3], expectations=body["expectations"])
+                if self.server.registry is not None:
+                    from generic_store import publish
+                    version = publish(self.server.policy_db, entry[1], entry[2], self.server.registry,
+                                      entry[3], body["expectations"])
+                else:
+                    from policy_store import publish
+                    version = publish(self.server.policy_db, entry[1], entry[2],
+                                      scenarios=entry[3], expectations=body["expectations"])
             self._send_json(200, {"policy_version": version,
                                   "message": "Approved policy saved. The DB-backed gateway checks the active version at each new admission."})
             return
         document = _check_document(body)
         answers, choices = _check_answers(body), _check_choices(body)
         with self.server.compiler_lock:
-            result = compile_document(document, answers, choices)
+            if self.server.registry is not None:
+                from adapter import generic, check_response
+                from adapter.types import failure
+                result = check_response(generic.compile_document(document, self.server.registry, answers, choices, self.server.llm)) or failure(document)
+            else:
+                result = compile_document(document, answers, choices)
             scenarios = []
             if self.server.settings.compiler_mode == "real" and result["document_status"] == "ready":
                 from policy_scenarios import generate_scenarios
                 try:
-                    scenarios = generate_scenarios([(r["id"], r["result"]["ir"]) for r in result["rules"]])
+                    if self.server.registry is not None:
+                        from generic_smt import scenarios as generic_scenarios
+                        scenarios = generic_scenarios(self.server.registry, [(r["id"], r["result"]["ir"]["params"]) for r in result["rules"]])
+                    else:
+                        scenarios = generate_scenarios([(r["id"], r["result"]["ir"]) for r in result["rules"]])
                     if not scenarios:
                         raise ValueError("no scenario witnesses")
                 except (ValueError, RuntimeError):
@@ -237,6 +256,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.reviews.pop(next(iter(self.server.reviews)))
                 self.server.reviews[token] = (now + 1800, document, result, scenarios)
         self._send_json(200, {"result": result, "review_token": token, "scenarios": scenarios,
+                              "llm_status": self.server.llm.availability,
                               "confirmation_required": self.server.settings.compiler_mode == "real",
                               "message": self.server.llm.message(result["document_status"])})
 
@@ -251,6 +271,14 @@ def make_server(settings: Settings, port: int = DEFAULT_PORT, quiet: bool = Fals
     server = ThreadingHTTPServer((HOST, port), Handler)
     server.settings = settings
     server.llm = LLM(settings)
+    server.registry = None
+    registry_path = os.environ.get("ACTION_REGISTRY")
+    if registry_path:
+        if settings.compiler_mode != "real":
+            server.server_close()
+            raise ValueError("ACTION_REGISTRY requires COMPILER_MODE=real")
+        from generic_policy import read_registry
+        server.registry = read_registry(registry_path)
     real.configure(server.llm)
     server.review_lock = threading.Lock()
     server.compiler_lock = threading.Lock()  # serialize shared Z3 context use

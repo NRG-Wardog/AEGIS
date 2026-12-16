@@ -1,8 +1,6 @@
 """The only module that talks to an LLM (OpenAI-compatible chat-completions API).
 
-Role today: phrase one short status line above the results. The LLM never sees
-the policy document and never produces or changes rules, IR or summaries: those
-come only from the adapter. It only gets the name of an event.
+The compiler may request untrusted structured rule candidates. Summaries and enforcement remain deterministic.
 
 LLM_MODE=mock -> fixed messages, no key, no network.
 LLM_MODE=real -> calls {LLM_BASE_URL}/chat/completions. Any failure falls back to
@@ -10,6 +8,8 @@ the fixed message, and errors never include the key or the response body.
 """
 
 import json
+import time
+import threading
 import urllib.request
 
 from config import Settings
@@ -59,10 +59,17 @@ _OPENER = urllib.request.build_opener(_NoRedirect)
 class LLM:
     def __init__(self, settings: Settings):
         self._settings = settings
+        self._lock = threading.Lock()
+        self._retry_at = 0.0
+        self._status = 'not_checked' if settings.llm_mode == 'real' else 'offline'
 
     @property
     def mode(self) -> str:
         return self._settings.llm_mode
+
+    @property
+    def availability(self):
+        return self._status
 
     def message(self, event: str) -> str:
         """Return the status line for an event. Never raises."""
@@ -85,6 +92,9 @@ class LLM:
     def chat(self, messages: list[dict], *, max_tokens: int = 200) -> str:
         """One chat-completions call. Raises LLMError without leaking details."""
         s = self._settings
+        with self._lock:
+            if s.llm_mode != 'real' or time.monotonic() < self._retry_at:
+                raise LLMError('LLM offline or in cooldown')
         body = json.dumps({"model": s.llm_model, "messages": messages,
                            "temperature": 0, "max_tokens": max_tokens}).encode("utf-8")
         request = urllib.request.Request(
@@ -99,7 +109,13 @@ class LLM:
                 data = json.loads(response.read().decode("utf-8"))
             content = data["choices"][0]["message"]["content"]
         except Exception as exc:
+            with self._lock:
+                self._status = "unavailable"
+                self._retry_at = time.monotonic() + 30
             raise LLMError(f"LLM call failed ({type(exc).__name__})") from None
         if not isinstance(content, str):
             raise LLMError("LLM reply has no text content")
+        with self._lock:
+            self._status = "available"
+            self._retry_at = 0.0
         return content

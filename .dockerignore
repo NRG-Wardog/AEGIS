@@ -1,0 +1,15 @@
+.git
+.env
+.env.*
+**/.env
+**/.env.*
+policy-state
+**/*.sqlite
+**/*.sqlite3
+**/*.sqlite-journal
+**/*.sqlite3-journal
+**/__pycache__
+.venv
+**/.venv
+evidence
+*.pdf

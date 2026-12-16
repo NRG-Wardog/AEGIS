@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from mcp.types import PaginatedRequestParams
 
 async def discover(params):
     async with stdio_client(params) as (read, write):
@@ -14,7 +15,7 @@ async def discover(params):
             catalog, seen_cursors = {}, set()
             cursor = None
             for _ in range(100):
-                result = await session.list_tools(cursor=cursor) if cursor else await session.list_tools()
+                result = await session.list_tools(params=PaginatedRequestParams(cursor=cursor)) if cursor else await session.list_tools()
                 for tool in result.tools:
                     if tool.name in catalog or len(catalog) >= 1000:
                         raise ValueError("Duplicate tool or catalog limit exceeded")

@@ -1,0 +1,128 @@
+"""Dynamic Z3 domains and witnesses for the generic policy AST."""
+import z3
+from generic_policy import decide, validate_rule, numeric, need, MAX_RULES
+from action_registry import sha
+
+def literal(v):
+    if type(v) is bool: return z3.BoolVal(v)
+    if type(v) is int: return z3.IntVal(v)
+    if type(v) is float: return z3.RealVal(str(v))
+    return z3.StringVal(v)
+
+def translate(e, symbols):
+    if type(e) is bool: return z3.BoolVal(e)
+    op=e["op"]
+    if op=="and": return z3.And(*[translate(x,symbols) for x in e["args"]])
+    if op=="or": return z3.Or(*[translate(x,symbols) for x in e["args"]])
+    if op=="not": return z3.Not(translate(e["arg"],symbols))
+    def term(x): return symbols[x["field"]] if "field" in x else literal(x["value"])
+    a=term(e["left"])
+    if op=="in": return z3.Or(*[a==literal(v) for v in e["values"]])
+    b=term(e["right"])
+    return {"eq":lambda:a==b,"ne":lambda:a!=b,"lt":lambda:a<b,"le":lambda:a<=b,
+            "gt":lambda:a>b,"ge":lambda:a>=b}[op]()
+
+def model_for(registry, action, rules):
+    specs={**{"arg."+k:v for k,v in registry["tools"][action]["args"].items()},
+           **{"ctx."+k:v for k,v in registry["context"].items()}}
+    symbols={}
+    constraints=[]
+    for i,(key,spec) in enumerate(sorted(specs.items())):
+        kind=spec["type"]
+        s={"integer":z3.Int,"number":z3.Real,"string":z3.String,"boolean":z3.Bool}[kind]("v"+str(i))
+        symbols[key]=s
+        if "enum" in spec: constraints.append(z3.Or(*[s==literal(v) for v in spec["enum"]]))
+        if kind in ("integer","number"):
+            constraints.extend([s>=-(10**18),s<=10**18])
+            for k,p in (("minimum",lambda a,b:a>=b),("maximum",lambda a,b:a<=b),
+                        ("exclusiveMinimum",lambda a,b:a>b),("exclusiveMaximum",lambda a,b:a<b)):
+                if k in spec: constraints.append(p(s,literal(spec[k])))
+        if kind=="string": constraints.extend([z3.Length(s)>=spec.get("minLength",0),z3.Length(s)<=spec.get("maxLength",4096)])
+    grants, restrictions, denials, local = [], [], [], []
+    for rid,r in rules:
+        if r["action"]!=action: continue
+        p=translate(r["condition"],symbols)
+        local.append((rid,r,p))
+        if r["effect"] in ("allow","allow_only"): grants.append((rid,p))
+        if r["effect"] in ("require","allow_only"): restrictions.append((rid,p))
+        if r["effect"]=="deny": denials.append((rid,p))
+    permit=z3.And(z3.Or(*[p for _,p in grants]),*[p for _,p in restrictions],*[z3.Not(p) for _,p in denials])
+    solver=z3.Solver()
+    solver.set(timeout=1000)
+    solver.add(*constraints)
+    return solver,symbols,permit,grants,restrictions,denials,local
+
+def solve(solver,*conditions):
+    solver.push()
+    try:
+        solver.add(*conditions)
+        status=solver.check()
+        if status==z3.unknown: raise ValueError("SMT verification unknown")
+        return solver.model() if status==z3.sat else None
+    finally:
+        solver.pop()
+
+def verify(registry,rules):
+    need(0<len(rules)<=MAX_RULES,"policy rule limit")
+    for _,r in rules: validate_rule(r,registry)
+    findings=[]
+    for action in sorted(registry["tools"]):
+        solver,symbols,permit,grants,restrictions,denials,local=model_for(registry,action,rules)
+        if not local: continue
+        ids=[rid for rid,_,_ in local]
+        def emit(severity,kind,rs,msg):
+            findings.append({"severity":severity,"kind":kind,"rules":list(dict.fromkeys(rs)),"message":msg})
+        if solve(solver) is None:
+            emit("error","invalid_domain",ids,"No feasible arguments/context for "+action)
+            continue
+        for rid,g in grants:
+            if solve(solver,g,permit) is None:
+                emit("error","deadlock",[rid,*ids],"Grant "+rid+" can never authorize "+action+" under the combined policy.")
+            for did,d in denials:
+                if solve(solver,g,d) is not None:
+                    emit("error","contradiction",[rid,did],"Explicit allow and deny overlap for "+action+". Make the grant and denial disjoint.")
+        for rid,r,p in local:
+            if solve(solver,p) is None:
+                emit("warning","unreachable_condition",[rid],"Condition cannot hold in this action schema.")
+    return findings
+
+def scenarios(registry,rules):
+    examples={}
+    # Bounded witnesses: both outcomes per action, then true/false per rule condition.
+    for action in sorted(registry["tools"]):
+        solver,symbols,permit,grants,restrictions,denials,local=model_for(registry,action,rules)
+        def add(target,label):
+            if len(examples)>=128: return
+            model=solve(solver,target)
+            if model is None: return
+            args,ctx={},{}
+            for name,symbol in symbols.items():
+                value=model.eval(symbol,model_completion=True)
+                if z3.is_bool(symbol): v=z3.is_true(value)
+                elif z3.is_int(symbol): v=value.as_long()
+                elif z3.is_real(symbol): v=value.numerator_as_long()/value.denominator_as_long()
+                else: v=value.as_string()
+                (args if name.startswith("arg.") else ctx)[name[4:]]=v
+            allowed,reason=decide(registry,rules,action,args,ctx)
+            if allowed!=z3.is_true(model.eval(permit,model_completion=True)):
+                raise ValueError("symbolic/concrete decision mismatch")
+            # A rational model must be representable by the runtime's JSON numbers.
+            bindings=[s==literal((args if k.startswith("arg.") else ctx)[k[4:]]) for k,s in symbols.items()]
+            if solve(solver,target,*bindings) is None:
+                raise ValueError("SMT witness cannot be represented exactly as runtime JSON")
+            outcome="ALLOW" if allowed else "DENY"
+            fixture={"action":action,"args":args,"context":ctx}
+            sid=sha({"fixture":fixture,"outcome":outcome})[:24]
+            if sid in examples:
+                if label not in examples[sid]["labels"]: examples[sid]["labels"].append(label)
+                return
+            examples[sid]={"id":sid,"tool":action,"outcome":outcome,"reason":reason,"reason_code":"generic",
+                "context":[{"label":k,"value":str(v)} for k,v in sorted({**{"arg."+k:v for k,v in args.items()},
+                                                                         **{"ctx."+k:v for k,v in ctx.items()}}.items())],
+                "fixture":fixture,"rules":[rid for rid,_,_ in local],"labels":[label]}
+        add(permit,"Allowed by full policy")
+        add(z3.Not(permit),"Denied by full policy")
+        for rid,r,p in local:
+            add(p,rid+" condition true")
+            add(z3.Not(p),rid+" condition false")
+    return list(examples.values())

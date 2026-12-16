@@ -3,7 +3,7 @@ import datetime as dt
 import hashlib
 import json
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from action_registry import canonical, registry_digest, sha
 from policy_contract import validate_control
@@ -61,14 +61,32 @@ def publish(path, document, result, *, scenarios=None, expectations=None):
             db.execute("INSERT INTO active_policy VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET version_id=excluded.version_id", (version,))
     return version
 
-def load_active(path):
+@contextmanager
+def active_snapshot(path):
+    """Hold the read transaction through authorization, not tool execution."""
     uri = Path(path).resolve().as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True, timeout=3)) as db:
-        row = db.execute("""SELECT v.id,v.payload,v.digest FROM active_policy a
-                            JOIN policy_versions v ON v.id=a.version_id WHERE a.slot=1""").fetchone()
-    if row is None:
-        raise ValueError("no approved policy")
+        db.execute("PRAGMA query_only=ON")
+        if db.execute("PRAGMA journal_mode").fetchone()[0].lower() != "delete":
+            raise ValueError("unsupported policy journal mode")
+        db.execute("BEGIN")
+        try:
+            row = db.execute("""SELECT v.id,v.payload,v.digest FROM active_policy a
+                                JOIN policy_versions v ON v.id=a.version_id WHERE a.slot=1""").fetchone()
+            if row is None:
+                raise ValueError("no approved policy")
+            yield row
+        finally:
+            db.rollback()
+
+def load_active(path):
+    with active_snapshot(path) as row:
+        return decode_active(row)
+
+def decode_active(row):
     version, raw, digest = row
+    if type(version) is not int or version < 1:
+        raise ValueError("invalid policy version")
     payload = json.loads(raw)
     if sha(payload) != digest or payload["schema"] != 1 or payload["default_deny"] is not True:
         raise ValueError("invalid approved policy")

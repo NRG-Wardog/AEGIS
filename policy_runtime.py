@@ -13,13 +13,14 @@ import sys
 import threading
 import urllib.request
 import urllib.error
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from policy_ir import load_artifact
 from predicate_ir import lower, decision
 
 from action_registry import TOOLS, FIELDS, ARGUMENTS
+from live_policy import LivePolicy, PolicyUnavailable
 
 
 def canonical(p):
@@ -88,7 +89,8 @@ class Engine:
     """
 
     def __init__(
-        self, ir, state, clock=lambda: dt.datetime.now(dt.timezone.utc), session="agent"
+        self, ir, state, clock=lambda: dt.datetime.now(dt.timezone.utc), session="agent",
+        live_policy=None,
     ):
         supported = {
             "tool_allow",
@@ -108,6 +110,10 @@ class Engine:
         if not safe_identifier(session):
             raise ValueError("invalid trusted session")
         self.ir = ir
+        self.live_policy = live_policy
+        self.policy_version = ir.get("policy_version")
+        if live_policy is not None and type(self.policy_version) is not int:
+            raise ValueError("live policy version required")
         self.state = state
         self.session = session
         self.clock = clock
@@ -135,18 +141,43 @@ class Engine:
                     "SELECT ended FROM session_state WHERE id=?", (session,)
                 ).fetchone()[0]
             )
-            self.provenance = {
-                k: json.loads(v)
-                for k, v in db.execute(
-                    "SELECT skill,metadata FROM provenance WHERE session=?", (session,)
-                )
-            }
+            db.execute("""CREATE TABLE IF NOT EXISTS policy_provenance
+                       (session TEXT, version INTEGER, skill TEXT, metadata TEXT,
+                        PRIMARY KEY(session,version,skill))""")
+            if live_policy is None:
+                rows = db.execute("SELECT skill,metadata FROM provenance WHERE session=?", (session,))
+            else:
+                rows = db.execute("SELECT skill,metadata FROM policy_provenance WHERE session=? AND version=?",
+                                  (session, self.policy_version))
+            self.provenance = {k: json.loads(v) for k, v in rows}
         self.required_provenance = {
             field
             for r in ir["controls"]
             if r["kind"] == "provenance"
             for field in r["params"]["required"]
         }
+
+    @contextmanager
+    def policy_view(self):
+        """Called under the per-session lock. Never use a stale policy on error."""
+        if self.live_policy is None:
+            yield
+            return
+        with self.live_policy.admission() as snapshot:
+            if snapshot.version != self.policy_version:
+                with database(self.state) as db:
+                    reviewed = {k: json.loads(v) for k, v in db.execute(
+                        "SELECT skill,metadata FROM policy_provenance WHERE session=? AND version=?",
+                        (self.session, snapshot.version))}
+                self.approvals.clear()
+                self.step = None
+                self.provenance = reviewed
+                self.ir = snapshot.ir
+                self.checks = snapshot.checks
+                self.required = snapshot.required
+                self.required_provenance = snapshot.provenance
+                self.policy_version = snapshot.version
+            yield
 
     def prune(self, now):
         self.approvals = {
@@ -156,7 +187,9 @@ class Engine:
         }
 
     def operator(self, p):
-        with self.lock:
+        # Revocation remains possible during a policy-store outage.
+        view = nullcontext() if p == {"action": "end"} else self.policy_view()
+        with self.lock, view:
             now = self.clock()
             self.prune(now)
             a = p.get("action")
@@ -198,10 +231,12 @@ class Engine:
                     raise ValueError("review metadata")
                 metadata = {k: p[k] for k in self.required_provenance}
                 with database(self.state) as db:
-                    db.execute(
-                        "INSERT OR REPLACE INTO provenance VALUES (?,?,?)",
-                        (self.session, p["skill"], canonical(metadata)),
-                    )
+                    if self.live_policy is None:
+                        db.execute("INSERT OR REPLACE INTO provenance VALUES (?,?,?)",
+                                   (self.session, p["skill"], canonical(metadata)))
+                    else:
+                        db.execute("INSERT OR REPLACE INTO policy_provenance VALUES (?,?,?,?)",
+                                   (self.session, self.policy_version, p["skill"], canonical(metadata)))
                 self.provenance[p["skill"]] = metadata
                 return
             raise ValueError("operator event")
@@ -212,7 +247,7 @@ class Engine:
         t = p["tool"]
         a = p["args"]
         key = digest(p)
-        with self.lock:
+        with self.lock, self.policy_view():
             now = self.clock()
             self.prune(now)
             utc = now.astimezone(dt.timezone.utc)
@@ -303,9 +338,10 @@ def serve(role):
     state = os.environ.get("STATE_DIR", "/state")
     if role == "gateway":
         policy_db = os.environ.get("POLICY_DB")
-        if policy_db:
-            from policy_store import load_active
-            ir = load_active(policy_db)  # no fallback to legacy when configured
+        live_policy = LivePolicy(policy_db) if policy_db else None
+        if live_policy:
+            with live_policy.admission() as snapshot:
+                ir = snapshot.ir
         else:
             ir = load_artifact("policies/sample.md", "/policy/compiled.json")
         # Explicit fixture clock is trusted configuration, never an agent-supplied field.
@@ -330,7 +366,8 @@ def serve(role):
         ):
             raise ValueError("invalid session credentials")
         engines = {
-            name: Engine(ir, Path(state) / "consumed.sqlite", clock=clock, session=name)
+            name: Engine(ir, Path(state) / "consumed.sqlite", clock=clock, session=name,
+                         live_policy=live_policy)
             for name in sessions
         }
     else:
@@ -391,9 +428,14 @@ def serve(role):
             pass
 
         def do_GET(self):
-            send(self, 200, {"healthy": True}) if self.path == "/health" else send(
-                self, 404, {}
-            )
+            if self.path != "/health":
+                return send(self, 404, {})
+            if role == "gateway" and live_policy:
+                try:
+                    return send(self, 200, {"healthy": True, "policy_version": live_policy.status()})
+                except PolicyUnavailable:
+                    return send(self, 503, {"healthy": False, "denied": "policy_unavailable"})
+            return send(self, 200, {"healthy": True})
 
         def do_POST(self):
             auth = self.headers.get("Authorization", "")
@@ -462,7 +504,7 @@ def serve(role):
                     return send(self, 403, {"denied": reason})
                 try:
                     status, result = call(
-                        "http://tools:8080/tool",
+                        os.environ.get("TOOL_BACKEND_URL", "http://tools:8080/tool"),
                         {**p, "session_id": session},
                         os.environ["TOOL_TOKEN"],
                     )
@@ -471,12 +513,15 @@ def serve(role):
                 if reserved:
                     engine.finish(p, status == 200)
                 return send(self, status, result)
+            except PolicyUnavailable:
+                return send(self, 503, {"denied": "policy_unavailable"})
             except (ValueError, TypeError, KeyError, AttributeError):
                 return send(self, 400, {"denied": "schema"})
             except sqlite3.Error:
                 return send(self, 503, {"denied": "state_unavailable"})
 
-    Server(("0.0.0.0", 8080), Handler).serve_forever()
+    Server((os.environ.get("BIND_HOST", "0.0.0.0"),
+            int(os.environ.get("PORT", "8080"))), Handler).serve_forever()
 
 
 if __name__ == "__main__":

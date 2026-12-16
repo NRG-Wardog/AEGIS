@@ -23,14 +23,21 @@ grants are mandatory; restrictions alone do not grant access.
 
 After authoring, use the existing Compose secrets/setup:
     docker compose -f compose.yaml -f compose.hybrid.yaml up -d --build
-For later policy versions:
-    docker compose -f compose.yaml -f compose.hybrid.yaml restart gateway
+For later policy versions, confirm the replacement in the authoring UI. No
+gateway restart is required.
 
-The gateway loads the active approved version read-only at startup, validates
-its digest, source and registry identity, and caches lowered predicates in
-memory. Missing/corrupt database or changed registry fails startup; no legacy
-fallback in DB mode. Until restart the running gateway uses the previously
-loaded version. Stop/restart before relying on a more restrictive version.
+The gateway checks the active SQLite snapshot read-only before every new
+tool admission or policy-dependent operator event. Validated predicates are
+cached per immutable version. In DELETE journal mode a reader holds its
+transaction through admission, so publication cannot commit ahead of an
+admission using the old version. Each new session action observes the
+committed version or fails closed with HTTP 503. The health endpoint reports
+the validated version. Previously admitted effects may finish after a change.
+Policy updates clear in-memory step-up and approvals and use version-bound
+provenance records. Session termination and dispatch history are retained.
+Missing/corrupt database, same-version edits, rollback within the running
+process, incompatible journal mode, or changed registry fail closed; no
+legacy fallback in DB mode.
 Ensure the host directory and DB are readable by container UID 65534; do not
 give the agent write access. The original compose.yaml remains the legacy
 organizer sample mode.
@@ -52,8 +59,7 @@ organizer sample mode.
   session-end revocation, no arbitrary argument predicates.
 - SQLite is a trusted local control plane, not an authentication system.
   Loopback authoring assumes a trusted local OS user. Checksums detect accidental
-  corruption, not malicious DB writers. No remote multi-user authoring or live
-  reload. In-flight admitted actions retain existing gateway semantics.
+  corruption, not malicious DB writers. No remote multi-user authoring. In-flight admitted actions retain existing gateway semantics.
 
 ## Iterative intent review
 Every compiled rule displays its deterministic IR summary, not an LLM-generated

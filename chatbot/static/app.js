@@ -547,7 +547,7 @@ async function confirmAll() {
   state.confirmedAt = new Date().toISOString();
   render(CONFIRMED_MESSAGE);
   if (state.policyVersion !== null) ui.statusMessage.textContent =
-    "Approved policy version " + state.policyVersion + " saved. Restart the DB-backed gateway to load it.";
+    "Approved policy version " + state.policyVersion + " saved. The DB-backed gateway checks the active version on the next admission.";
   ui.exportButton.focus();
 }
 

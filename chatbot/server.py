@@ -209,7 +209,7 @@ class Handler(BaseHTTPRequestHandler):
                 version = publish(self.server.policy_db, entry[1], entry[2],
                                   scenarios=entry[3], expectations=body["expectations"])
             self._send_json(200, {"policy_version": version,
-                                  "message": "Approved policy saved. Restart the DB-backed gateway to load it."})
+                                  "message": "Approved policy saved. The DB-backed gateway checks the active version at each new admission."})
             return
         document = _check_document(body)
         answers, choices = _check_answers(body), _check_choices(body)

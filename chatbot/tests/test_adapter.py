@@ -123,8 +123,8 @@ class EntryPointTest(unittest.TestCase):
         with patch.patch.dict(os.environ, env, clear=True):
             self.assertEqual(len(compile_document(SAMPLE)["rules"]), 7)
 
-    def test_real_mode_is_not_connected_yet(self):
-        self.assertTrue(is_fallback(run(SAMPLE, mode="real"), SAMPLE))
+    def test_real_mode_does_not_approve_unknown_tools(self):
+        self.assertEqual(run("Agents may call unknown_tool.", mode="real")["document_status"], "incomplete")
 
     def test_unknown_mode_fails_closed(self):
         self.assertTrue(is_fallback(run(SAMPLE, mode="banana"), SAMPLE))

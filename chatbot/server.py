@@ -13,11 +13,14 @@ import argparse
 import json
 import os
 import sys
+import secrets
+import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from adapter import compile_document
+from adapter import compile_document, real
 from config import ConfigError, Settings, load_settings
 from llm import LLM
 
@@ -174,20 +177,43 @@ class Handler(BaseHTTPRequestHandler):
             })
             return
         entry = STATIC_FILES.get(path)
+        if path == "/samples/bank-policy.txt" and self.server.settings.compiler_mode == "real":
+            entry = (BASE_DIR / "samples" / "gateway-policy.txt", "text/plain; charset=utf-8")
         if not entry or not entry[0].is_file():
             raise BadRequest(404, "not found")
         self._send(200, entry[0].read_bytes(), entry[1])
 
     def _post(self) -> None:
         path = urlsplit(self.path).path
-        if path != "/api/compile":
+        if path not in ("/api/compile", "/api/confirm"):
             raise BadRequest(404, "not found")
         body = self._read_json()
+        if path == "/api/confirm":
+            token = body.get("review_token")
+            if self.server.settings.compiler_mode != "real" or not isinstance(token, str):
+                raise BadRequest(409, "no real policy to activate")
+            with self.server.review_lock:
+                entry = self.server.reviews.pop(token, None)
+            if entry is None or entry[0] < time.monotonic():
+                raise BadRequest(409, "review expired; compile the policy again")
+            from policy_store import publish
+            version = publish(self.server.policy_db, entry[1], entry[2])
+            self._send_json(200, {"policy_version": version,
+                                  "message": "Approved policy saved. Restart the DB-backed gateway to load it."})
+            return
         document = _check_document(body)
         answers, choices = _check_answers(body), _check_choices(body)
         result = compile_document(document, answers, choices)
-        # The LLM only gets the status name, never the document.
-        self._send_json(200, {"result": result,
+        token = None
+        if self.server.settings.compiler_mode == "real" and result["document_status"] == "ready":
+            token = secrets.token_urlsafe(32)
+            now = time.monotonic()
+            with self.server.review_lock:
+                self.server.reviews = {k: v for k, v in self.server.reviews.items() if v[0] > now}
+                if len(self.server.reviews) >= 64:
+                    self.server.reviews.pop(next(iter(self.server.reviews)))
+                self.server.reviews[token] = (now + 1800, document, result)
+        self._send_json(200, {"result": result, "review_token": token,
                               "message": self.server.llm.message(result["document_status"])})
 
     def log_message(self, format, *args) -> None:
@@ -201,6 +227,10 @@ def make_server(settings: Settings, port: int = DEFAULT_PORT, quiet: bool = Fals
     server = ThreadingHTTPServer((HOST, port), Handler)
     server.settings = settings
     server.llm = LLM(settings)
+    real.configure(server.llm)
+    server.review_lock = threading.Lock()
+    server.reviews = {}
+    server.policy_db = Path(os.environ.get("POLICY_DB", str(BASE_DIR.parent / "policy-state" / "policies.sqlite3")))
     server.quiet = quiet
     return server
 

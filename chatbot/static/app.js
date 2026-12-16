@@ -57,6 +57,8 @@ const state = {
   choices: new Map(),    // rule_id -> {rule_id, option_id}
   result: null,          // last DocumentResult from the server
   confirmedAt: null,
+  reviewToken: null,
+  policyVersion: null,
   busy: false,
 };
 
@@ -210,6 +212,7 @@ async function checkPolicy() {
   }
   state.document = text;
   state.confirmedAt = null;
+  state.policyVersion = null;
   await compile({ first: true });
 }
 
@@ -225,6 +228,8 @@ function editDocument() {
 
 async function compile({ first = false, focusRule = null } = {}) {
   setBusy(true);
+  state.reviewToken = null;
+  ui.confirmAll.disabled = true;
   showComposeError("");
   try {
     const data = await api("/api/compile", {
@@ -233,6 +238,7 @@ async function compile({ first = false, focusRule = null } = {}) {
       choices: [...state.choices.values()],
     });
     state.result = data.result;
+    state.reviewToken = data.review_token || null;
     render(data.message, { first, focusRule });
   } catch (error) {
     const message = error instanceof TypeError ? OFFLINE_MESSAGE : `Something went wrong: ${error.message}`;
@@ -418,10 +424,28 @@ function optionsPicker(rule, locked) {
 
 // ---------------------------------------------------------------- confirm & export
 
-function confirmAll() {
+async function confirmAll() {
   if (!state.result || state.result.document_status !== "ready" || state.busy) return;
+  if (state.reviewToken) {
+    if (!window.confirm("Activate this complete policy bundle? It replaces the previously approved version and denies ungranted actions.")) return;
+    setBusy(true);
+    ui.confirmAll.disabled = true;
+    try {
+      const data = await api("/api/confirm", {review_token: state.reviewToken});
+      state.policyVersion = data.policy_version;
+      state.reviewToken = null;
+    } catch (error) {
+      ui.statusMessage.textContent = "Activation failed. Check the policy again: " + error.message;
+      state.reviewToken = null;
+      return;
+    } finally {
+      setBusy(false);
+    }
+  }
   state.confirmedAt = new Date().toISOString();
   render(CONFIRMED_MESSAGE);
+  if (state.policyVersion !== null) ui.statusMessage.textContent =
+    "Approved policy version " + state.policyVersion + " saved. Restart the DB-backed gateway to load it.";
   ui.exportButton.focus();
 }
 

@@ -82,11 +82,11 @@ class LLM:
         except Exception:
             return fallback
 
-    def chat(self, messages: list[dict]) -> str:
+    def chat(self, messages: list[dict], *, max_tokens: int = 200) -> str:
         """One chat-completions call. Raises LLMError without leaking details."""
         s = self._settings
         body = json.dumps({"model": s.llm_model, "messages": messages,
-                           "temperature": 0.2, "max_tokens": 200}).encode("utf-8")
+                           "temperature": 0, "max_tokens": max_tokens}).encode("utf-8")
         request = urllib.request.Request(
             s.llm_base_url + "/chat/completions",
             data=body,

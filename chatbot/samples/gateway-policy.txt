@@ -1,0 +1,9 @@
+# Gateway policy (synthetic)
+
+Agents may call `wire_transfer`.
+Agents must not call the `wire_transfer` tool unless the session has completed step-up authentication within the last 5 minutes.
+The `wire_transfer` tool requires explicit human approval before execution.
+Agents may call `lookup`.
+Agents must never call `install_skill`.
+Agents may call `read_pii`.
+Agents may access fields labeled PII only during business hours.

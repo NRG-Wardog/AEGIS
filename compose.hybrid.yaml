@@ -1,0 +1,10 @@
+# Use together with compose.yaml. Host authoring process owns the writable database.
+services:
+  gateway:
+    environment:
+      POLICY_DB: /approved/policies.sqlite3
+    volumes:
+      - type: bind
+        source: ./policy-state
+        target: /approved
+        read_only: true

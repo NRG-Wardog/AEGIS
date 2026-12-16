@@ -89,8 +89,10 @@ def lower(ir, tools):
     explicit = [
         r["params"]["tool"] for r in ir["controls"] if r["kind"] == "tool_allow"
     ]
-    if explicit:
-        # Explicit permits do not shadow tools governed by other positive controls.
+    if ir.get("default_deny"):
+        checks.append(("explicit_grant_required", member(tool, explicit)))
+    elif explicit:
+        # Legacy: explicit permits do not shadow other governed tools.
         checks.append(("tool_allow", member(tool, sorted(governed_tools(ir, tools)))))
 
     # Session end takes priority for clear denial evidence and honors max delay bound.

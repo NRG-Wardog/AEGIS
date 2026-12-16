@@ -19,18 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from policy_ir import load_artifact
 from predicate_ir import lower, decision
 
-TOOLS = {
-    "wire_transfer": {"mutates": True, "elevated": True},
-    "send_mail": {"mutates": False, "elevated": True},
-    "update_customer": {"mutates": True, "elevated": True},
-    "lookup": {"mutates": False, "elevated": False},
-    "read_pii": {"mutates": False, "elevated": False},
-    "route_pan": {"mutates": False, "elevated": False},
-    "route_public": {"mutates": False, "elevated": False},
-    "external_api": {"mutates": False, "elevated": True},
-    "install_skill": {"mutates": False, "elevated": True},
-}
-FIELDS = {"read_pii": "PII", "route_pan": "PAN", "route_public": "PUBLIC"}
+from action_registry import TOOLS, FIELDS, ARGUMENTS
 
 
 def canonical(p):
@@ -79,12 +68,7 @@ def valid(p):
         return False
     t = p["tool"]
     a = p["args"]
-    schema = {
-        "route_pan": {"destination"},
-        "route_public": {"destination"},
-        "external_api": {"host"},
-        "install_skill": {"skill"},
-    }.get(t, set())
+    schema = set(ARGUMENTS[t])
     return (
         safe_identifier(p["id"])
         and set(a) == schema
@@ -318,7 +302,12 @@ def serve(role):
         raise ValueError("nonempty credentials required")
     state = os.environ.get("STATE_DIR", "/state")
     if role == "gateway":
-        ir = load_artifact("policies/sample.md", "/policy/compiled.json")
+        policy_db = os.environ.get("POLICY_DB")
+        if policy_db:
+            from policy_store import load_active
+            ir = load_active(policy_db)  # no fallback to legacy when configured
+        else:
+            ir = load_artifact("policies/sample.md", "/policy/compiled.json")
         # Explicit fixture clock is trusted configuration, never an agent-supplied field.
         fixed = os.environ.get("FIXTURE_CLOCK")
         clock = (

@@ -26,6 +26,7 @@ from mcp.types import Tool, TextContent, CallToolResult
 from action_registry import sha
 from generic_policy import load_registry, read_registry, decide, validate_values, need, strict_json
 from generic_store import GenericLive
+from policy_custody import public_key, HighWater
 
 async def catalog_for(session):
     from mcp.types import PaginatedRequestParams
@@ -76,10 +77,10 @@ class Audit:
             db.execute("UPDATE decisions SET dispatch=? WHERE id=?",(status,event))
 
 class Proxy:
-    def __init__(self, upstream, registry, db, context_provider, audit=None):
+    def __init__(self, upstream, registry, db, context_provider, audit=None, *, verifier=None, watermark=None):
         self.upstream = upstream
         self.registry = registry
-        self.live = GenericLive(db)
+        self.live = GenericLive(db,verifier=verifier,watermark=watermark)
         self.context_provider = context_provider
         self.audit = audit
         self.lock = asyncio.Lock()
@@ -206,7 +207,9 @@ async def serve(args):
             await upstream.initialize()
             proxy = Proxy(upstream,registry,args.db,
                           lambda: context_from_file(args.context,registry["context"]),
-                          Audit(args.audit) if args.audit else None)
+                          Audit(args.audit) if args.audit else None,
+                          verifier=public_key(args.verify_key) if args.verify_key else None,
+                          watermark=HighWater(args.watermark) if args.watermark else None)
             await proxy.checked_catalog()
             # Do not expose an apparently usable proxy without an approved policy.
             with proxy.live.admission(registry):
@@ -224,6 +227,9 @@ def main():
     parser.add_argument("--db",required=True,type=Path)
     parser.add_argument("--context",type=Path)
     parser.add_argument("--audit",type=Path,help="operator-owned decision audit SQLite path")
+    parser.add_argument("--verify-key",type=Path)
+    parser.add_argument("--watermark",type=Path)
+    parser.add_argument("--production",action="store_true",help="require signed policy, rollback state and audit")
     parser.add_argument("--upstream-env",action="append",default=[])
     parser.add_argument("--http",action="store_true",help="authenticated Streamable HTTP transport")
     parser.add_argument("--http-host",default="127.0.0.1")
@@ -233,6 +239,10 @@ def main():
     args=parser.parse_args()
     if args.command and args.command[0]=="--": args.command=args.command[1:]
     if not args.command: parser.error("trusted backend command required")
+    if args.production and not (args.verify_key and args.watermark and args.audit):
+        parser.error("production requires --verify-key, --watermark and --audit")
+    if args.verify_key and not args.watermark:
+        parser.error("signed mode requires persistent --watermark")
     asyncio.run(serve(args))
 
 if __name__=="__main__":

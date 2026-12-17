@@ -9,8 +9,9 @@ from pathlib import Path
 from action_registry import canonical, sha
 from generic_policy import validate_rule, need, decide
 from policy_store import active_snapshot
+from policy_custody import active_revision, assert_revision, create_signature_table, sign_revision, verify_revision
 
-def publish(path,document,result,registry,examples,expectations):
+def publish(path,document,result,registry,examples,expectations,*,expected_version=None,signer=None):
     from generic_smt import verify
     from policy_scenarios import check_expectations
     need(result["document_status"]=="ready" and result["rules"],"incomplete policy")
@@ -43,27 +44,34 @@ def publish(path,document,result,registry,examples,expectations):
           (slot INTEGER PRIMARY KEY CHECK(slot=1),version_id INTEGER NOT NULL REFERENCES policy_versions(id));""")
         with db:
             db.execute("BEGIN IMMEDIATE")
+            assert_revision(db,expected_version)
+            parent=active_revision(db)
+            create_signature_table(db)
             version=db.execute("INSERT INTO policy_versions(payload,digest,confirmed_at) VALUES(?,?,?)",
                 (canonical(payload),sha(payload),dt.datetime.now(dt.timezone.utc).isoformat())).lastrowid
+            sign_revision(db,version,sha(payload),parent,signer)
             db.execute("INSERT INTO active_policy VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET version_id=excluded.version_id",(version,))
     return version
 
 class GenericLive:
-    def __init__(self,path):
+    def __init__(self,path,*,verifier=None,watermark=None):
         self.path=path
+        self.verifier=verifier
+        self.watermark=watermark
         self._lock=threading.Lock()
         self._row=None
         self._rules=None
     @contextmanager
     def admission(self,registry):
-        with active_snapshot(self.path) as row:
+        with active_snapshot(self.path,signed=self.verifier is not None) as row:
             with self._lock:
-                version,raw,digest=row
+                version,raw,digest=row[:3]
                 need(type(version) is int and version>0,"invalid version")
                 if self._row is not None:
                     need(version>=self._row[0] and (version!=self._row[0] or row==self._row),
                          "policy rollback or in-place modification")
                 if row!=self._row:
+                    verify_revision(row,self.verifier)
                     payload=json.loads(raw)
                     need(payload["schema"]==2 and sha(payload)==digest,"invalid bundle")
                     need(payload["registry_sha256"]==sha(registry),"registry mismatch")
@@ -72,6 +80,8 @@ class GenericLive:
                     need(bool(rules) and len({rid for rid,_ in rules})==len(rules),"invalid rules")
                     need(not any(f["severity"]=="error" for f in payload["findings"]),"unverified bundle")
                     for _,r in rules: validate_rule(r,registry)
+                    if self.watermark is not None:
+                        self.watermark.observe(version,digest)
                     self._rules=rules
                     self._row=row
                     self._registry_digest=payload["registry_sha256"]

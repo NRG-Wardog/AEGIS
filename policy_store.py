@@ -7,8 +7,9 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from action_registry import canonical, registry_digest, sha
 from policy_contract import validate_control
+from policy_custody import assert_revision
 
-def publish(path, document, result, *, scenarios=None, expectations=None):
+def publish(path, document, result, *, scenarios=None, expectations=None, expected_version=None):
     # Only call from the trusted authoring server after explicit human confirmation.
     from hybrid_verify import verify_controls
     if result["document_status"] != "ready" or not result["rules"]:
@@ -55,6 +56,7 @@ def publish(path, document, result, *, scenarios=None, expectations=None):
         """)
         with db:
             db.execute("BEGIN IMMEDIATE")
+            assert_revision(db,expected_version)
             cur = db.execute("INSERT INTO policy_versions(payload,digest,confirmed_at) VALUES(?,?,?)",
                              (canonical(payload), sha(payload), dt.datetime.now(dt.timezone.utc).isoformat()))
             version = cur.lastrowid
@@ -62,7 +64,7 @@ def publish(path, document, result, *, scenarios=None, expectations=None):
     return version
 
 @contextmanager
-def active_snapshot(path):
+def active_snapshot(path, *, signed=False):
     """Hold the read transaction through authorization, not tool execution."""
     uri = Path(path).resolve().as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True, timeout=3)) as db:
@@ -71,8 +73,13 @@ def active_snapshot(path):
             raise ValueError("unsupported policy journal mode")
         db.execute("BEGIN")
         try:
-            row = db.execute("""SELECT v.id,v.payload,v.digest FROM active_policy a
-                                JOIN policy_versions v ON v.id=a.version_id WHERE a.slot=1""").fetchone()
+            if signed:
+                row = db.execute("""SELECT v.id,v.payload,v.digest,s.parent_id,s.signature FROM active_policy a
+                    JOIN policy_versions v ON v.id=a.version_id
+                    JOIN policy_signatures s ON s.version_id=v.id WHERE a.slot=1""").fetchone()
+            else:
+                row = db.execute("""SELECT v.id,v.payload,v.digest FROM active_policy a
+                                    JOIN policy_versions v ON v.id=a.version_id WHERE a.slot=1""").fetchone()
             if row is None:
                 raise ValueError("no approved policy")
             yield row

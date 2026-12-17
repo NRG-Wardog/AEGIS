@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 from adapter import compile_document, real
 from config import ConfigError, Settings, load_settings
 from llm import LLM
+from policy_custody import read_revision, StaleReview, private_key
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -153,6 +154,8 @@ class Handler(BaseHTTPRequestHandler):
             route()
         except BadRequest as exc:
             self._send_json(exc.status, {"error": str(exc)})
+        except StaleReview as exc:
+            self._send_json(409, {"error": str(exc)})
         except Exception:
             self._send_json(500, {"error": "internal error"})
 
@@ -213,17 +216,19 @@ class Handler(BaseHTTPRequestHandler):
                 if self.server.registry is not None:
                     from generic_store import publish
                     version = publish(self.server.policy_db, entry[1], entry[2], self.server.registry,
-                                      entry[3], body["expectations"])
+                                      entry[3], body["expectations"], expected_version=entry[4],
+                                      signer=self.server.policy_signer)
                 else:
                     from policy_store import publish
                     version = publish(self.server.policy_db, entry[1], entry[2],
-                                      scenarios=entry[3], expectations=body["expectations"])
+                                      scenarios=entry[3], expectations=body["expectations"], expected_version=entry[4])
             self._send_json(200, {"policy_version": version,
                                   "message": "Approved policy saved. The DB-backed gateway checks the active version at each new admission."})
             return
         document = _check_document(body)
         answers, choices = _check_answers(body), _check_choices(body)
         with self.server.compiler_lock:
+            baseline = read_revision(self.server.policy_db) if self.server.settings.compiler_mode == "real" else 0
             if self.server.registry is not None:
                 from adapter import generic, check_response
                 from adapter.types import failure
@@ -254,10 +259,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.reviews = {k: v for k, v in self.server.reviews.items() if v[0] > now}
                 if len(self.server.reviews) >= 64:
                     self.server.reviews.pop(next(iter(self.server.reviews)))
-                self.server.reviews[token] = (now + 1800, document, result, scenarios)
+                self.server.reviews[token] = (now + 1800, document, result, scenarios, baseline)
         message = self.server.llm.message(result["document_status"])
         self._send_json(200, {"result": result, "review_token": token, "scenarios": scenarios,
                               "llm_status": self.server.llm.availability,
+                              "baseline_version": baseline,
                               "confirmation_required": self.server.settings.compiler_mode == "real",
                               "message": message})
 
@@ -285,6 +291,11 @@ def make_server(settings: Settings, port: int = DEFAULT_PORT, quiet: bool = Fals
     server.compiler_lock = threading.Lock()  # serialize shared Z3 context use
     server.reviews = {}
     server.policy_db = Path(os.environ.get("POLICY_DB", str(BASE_DIR.parent / "policy-state" / "policies.sqlite3")))
+    signing_path = os.environ.get("AEGIS_SIGNING_KEY")
+    if signing_path and server.registry is None:
+        server.server_close()
+        raise ValueError("signed policy mode requires a generic registry")
+    server.policy_signer = private_key(signing_path) if signing_path else None
     server.quiet = quiet
     return server
 

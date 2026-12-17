@@ -222,7 +222,7 @@ def build_server(proxy):
         return await proxy.call(name,arguments)
     return app
 
-async def serve_http(app, args, proxy):
+async def serve_http(app, args, proxy, *, rest_adapter=None):
     """Trusted HTTP boundary, with agent-only bearer credential."""
     from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
     from mcp.server.transport_security import TransportSecuritySettings
@@ -264,6 +264,12 @@ async def serve_http(app, args, proxy):
                     status_code=503 if paused else 200)(scope,receive,send)
             except Exception:
                 return await JSONResponse({"ready":False},status_code=503)(scope,receive,send)
+        if rest_adapter is not None and scope.get("path","").startswith("/api/"):
+            host=headers.get(b"host",[])
+            value=host[0].decode("ascii",errors="replace") if len(host)==1 else ""
+            if not any(value==h or (h.endswith(":*") and value.startswith(h[:-1])) for h in hosts):
+                return await Response("invalid host",status_code=421)(scope,receive,send)
+            return await rest_adapter.handle(scope,receive,send,headers,proxy)
         if scope.get("path")!="/mcp":
             return await Response("not found",status_code=404)(scope,receive,send)
         if scope.get("method")=="POST":

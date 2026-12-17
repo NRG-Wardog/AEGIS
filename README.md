@@ -6,6 +6,10 @@
 **Challenge:** Challenge #4 — Policy Compiler ([GUIDE.md](GUIDE.md))  
 **Historical presentation:** [demo.pdf](demo.pdf) ([slides.html](slides.html)) · **Research Paper (4 pages):** [research-paper.pdf](research-paper.pdf) ([research-paper.html](research-paper.html)) · **Evidence:** [evidence/README.md](evidence/README.md)
 
+## Protocol adapters: MCP and JSON HTTP
+
+See [REST_GUIDE.md](REST_GUIDE.md) for the bounded OpenAPI adapter and shared enforcement path. Full transport qualification remains pending.
+
 ## Compiler output: portable control catalog
 
 See [CONTROL_CATALOG.md](CONTROL_CATALOG.md) for signed export, independent verification and deployment of the exact approved runtime IR. Banking is an example; the compiler is registry-driven.

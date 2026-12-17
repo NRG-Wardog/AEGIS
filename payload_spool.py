@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import tempfile
+import os
 import threading
 from aegis_limits import SPOOL_MEMORY_BYTES,SPOOL_QUOTA_BYTES,MAX_REQUEST_BYTES,UPLOAD_IDLE_SECONDS,UPLOAD_TOTAL_SECONDS,MAX_JSON_BYTES
 
@@ -20,7 +21,7 @@ QUOTA=Quota(SPOOL_QUOTA_BYTES)
 class Spool:
     def __init__(self,quota=QUOTA):
         self.quota=quota
-        self.file=tempfile.SpooledTemporaryFile(max_size=SPOOL_MEMORY_BYTES,mode="w+b")
+        self.file=tempfile.SpooledTemporaryFile(max_size=SPOOL_MEMORY_BYTES,mode="w+b",dir=os.environ.get("AEGIS_SPOOL_DIR") or None)
         self.size=0;self.hash=hashlib.sha256();self.sealed=False;self.closed=False
         self.children=[]
     def write(self,data):

@@ -92,7 +92,7 @@ class HTTPContracts(unittest.TestCase):
             doc=document()
             p=doc["paths"]["/v1/items/{item}"]["get"]["parameters"][0]
             if change=="invalid_path": p["required"]=False
-            elif change=="nested": p["schema"]={"type":"array","items":{"type":"integer"}}
+            elif change=="nested": p["schema"]={"type":"object","properties":{"v":{"type":"integer"}},"required":["v"],"additionalProperties":False}
             elif change=="header": p.update(name="X-HTTP-Method-Override",**{"in":"header","schema":{"type":"string"}})
             else: p["schema"]={"$ref":"https://example.invalid/schema"}
             with self.assertRaises(ValueError): compile_contracts(doc,"https://example.invalid:443")

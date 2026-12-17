@@ -69,7 +69,8 @@ class DynamicProxy:
     async def process(self,request,respond=None):
         http=isinstance(request,HTTPRequest)
         identity=CURRENT.get()
-        if self.require_identity and identity is None: return error(401,"authenticated identity unavailable")
+        if self.require_identity and identity is None:
+            return SimpleNamespace(status=401,payload={"status":401,"denied":"authenticated identity unavailable"},decision="deny") if http else error(401,"authenticated identity unavailable")
         subject=identity.subject if identity else self.subject
         event=uuid.uuid4().hex
         version=None

@@ -31,15 +31,16 @@ from request_authority import Authority
 from operations import Operations
 from deployment_state import require_runtime
 import audit_chain
+from aegis_limits import MAX_ACTIONS,MAX_DISCOVERY_PAGES,MAX_CONNECTIONS
 
 async def catalog_for(session):
     from mcp.types import PaginatedRequestParams
     catalog, cursors = {}, set()
     cursor = None
-    for _ in range(100):
+    for _ in range(MAX_DISCOVERY_PAGES):
         result = await asyncio.wait_for(session.list_tools(params=PaginatedRequestParams(cursor=cursor)) if cursor else session.list_tools(), timeout=5)
         for tool in result.tools:
-            need(tool.name not in catalog and len(catalog) < 48, "duplicate or oversized tool catalog")
+            need(tool.name not in catalog and len(catalog) < MAX_ACTIONS, "duplicate or oversized tool catalog")
             catalog[tool.name] = {"description": tool.description or "", "inputSchema": tool.inputSchema}
         cursor = result.nextCursor
         if not cursor:
@@ -216,13 +217,25 @@ async def serve_http(app, args, proxy, *, rest_adapter=None):
     manager = StreamableHTTPSessionManager(app=app,stateless=True,json_response=True,
         security_settings=TransportSecuritySettings(enable_dns_rebinding_protection=True,
             allowed_hosts=hosts,allowed_origins=[]))
+    slots=asyncio.Semaphore(MAX_CONNECTIONS)
     async def boundary(scope,receive,send):
+        if scope["type"]=="lifespan":
+            while True:
+                e=await receive()
+                if e["type"]=="lifespan.startup":await send({"type":"lifespan.startup.complete"})
+                elif e["type"]=="lifespan.shutdown":
+                    await send({"type":"lifespan.shutdown.complete"});return
+        if scope["type"]=="websocket":
+            await send({"type":"websocket.close","code":1008});return
         if scope["type"]!="http": return
+        if slots.locked():return await Response("gateway busy",status_code=503)(scope,receive,send)
+        async with slots:await authenticated_boundary(scope,receive,send)
+    async def authenticated_boundary(scope,receive,send):
         headers={}
         for k,v in scope.get("headers",[]):headers.setdefault(k,[]).append(v)
         try:
             identity=authenticate(headers,scope,config=auth_config,legacy_token=token,legacy_subject=getattr(proxy,"subject","agent"))
-        except (ValueError,TypeError,OSError):
+        except (ValueError,TypeError,OSError,KeyError,AttributeError):
             return await Response("unauthorized",status_code=401)(scope,receive,send)
         handle=CURRENT.set(identity)
         try: await authenticated(scope,receive,send)
@@ -293,7 +306,7 @@ async def serve_http(app, args, proxy, *, rest_adapter=None):
             receive=replay
         await manager.handle_request(scope,receive,send)
     config=uvicorn.Config(boundary,host=args.http_host,port=args.http_port,
-        lifespan="off",access_log=False,limit_concurrency=32,
+        lifespan="off",access_log=False,limit_concurrency=MAX_CONNECTIONS,
         timeout_keep_alive=5,log_level="warning",proxy_headers=False,
         ssl_certfile=str(args.tls_cert) if args.tls_cert else None,
         ssl_keyfile=str(args.tls_key) if args.tls_key else None)
@@ -304,7 +317,7 @@ async def serve_http(app, args, proxy, *, rest_adapter=None):
             import ssl
             h=Config();h.bind=[f"{args.http_host}:{args.http_port}"]
             h.certfile=str(args.tls_cert);h.keyfile=str(args.tls_key)
-            h.alpn_protocols=["h2","http/1.1"];h.h2_max_concurrent_streams=32
+            h.alpn_protocols=["h2","http/1.1"];h.h2_max_concurrent_streams=MAX_CONNECTIONS
             if getattr(args,"client_ca",None):
                 h.ca_certs=str(args.client_ca);h.verify_mode=ssl.CERT_REQUIRED
             await serve(boundary,h)

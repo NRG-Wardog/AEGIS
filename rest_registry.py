@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 from generic_policy import need, strict_json, load_registry
+from aegis_limits import MAX_ACTIONS,MAX_SPEC_BYTES
 
 ROUTE = re.compile(r"/api(?:/[A-Za-z0-9_-]{1,64}){1,8}")
 ACTION = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
@@ -32,7 +33,7 @@ def compile_openapi(doc, backend, context=None):
     if "servers" in doc:
         need(doc["servers"]==[{"url":backend}],"OpenAPI server must match trusted origin")
     paths=doc.get("paths")
-    need(isinstance(paths,dict) and 0<len(paths)<=48,"invalid OpenAPI paths")
+    need(isinstance(paths,dict) and 0<len(paths)<=MAX_ACTIONS,"invalid OpenAPI paths")
     tools,routes={},{}
     for path,item in sorted(paths.items()):
         need(isinstance(path,str) and ROUTE.fullmatch(path) and isinstance(item,dict) and set(item)=={"post"},"only fixed /api/... POST paths supported")
@@ -58,8 +59,8 @@ def compile_openapi(doc, backend, context=None):
     return raw,routes
 
 def read_spec(path,backend,context=None):
-    with Path(path).open(encoding="utf-8") as f: raw=f.read(1024*1024+1)
-    need(len(raw)<=1024*1024,"OpenAPI size limit")
+    with Path(path).open(encoding="utf-8") as f: raw=f.read(MAX_SPEC_BYTES+1)
+    need(len(raw)<=MAX_SPEC_BYTES,"OpenAPI size limit")
     return compile_openapi(strict_json(raw),backend,context)
 
 def main():

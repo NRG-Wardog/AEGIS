@@ -8,6 +8,7 @@ import sqlite3
 import uuid
 from contextlib import closing, contextmanager
 from action_registry import canonical
+from aegis_limits import MAX_PENDING_REQUESTS,MAX_REVIEW_BYTES
 from generic_policy import need, strict_json
 from request_authority import Authority, fingerprint
 
@@ -86,12 +87,12 @@ class Operations(Authority):
                 if existing:
                     return existing[0]
                 count=db.execute("SELECT COUNT(*) FROM pending_requests WHERE state='pending'").fetchone()[0]
-                need(count<256,"pending queue full")
+                need(count<MAX_PENDING_REQUESTS,"pending queue full")
                 raw=canonical(args)
-                need(len(raw.encode())<=128*1024,"request exceeds review limit")
+                need(len(raw.encode())<=MAX_REVIEW_BYTES,"request exceeds review limit")
                 rid=uuid.uuid4().hex
                 ctx=canonical(context or {})
-                need(len(ctx.encode())<=128*1024,"review context too large")
+                need(len(ctx.encode())<=MAX_REVIEW_BYTES,"review context too large")
                 db.execute("""INSERT INTO pending_requests(id,fingerprint,subject,version,action,args,created,expires,state,reviewer,ticket,review_context)
                     VALUES(?,?,?,?,?,?,?,?, 'pending',NULL,NULL,?)""",(rid,key,subject,version,action,raw,now,now+300,ctx))
                 return rid
@@ -99,8 +100,8 @@ class Operations(Authority):
     def pending(self,version):
         with closing(sqlite3.connect(self.path,timeout=3)) as db:
             rows=db.execute("""SELECT id,subject,version,action,args,created,expires,review_context FROM pending_requests
-                WHERE state='pending' AND version=? AND expires>? ORDER BY created,id LIMIT 256""",
-                (version,self.clock())).fetchall()
+                WHERE state='pending' AND version=? AND expires>? ORDER BY created,id LIMIT ?""",
+                (version,self.clock(),MAX_PENDING_REQUESTS)).fetchall()
             return [{"id":r[0],"subject":r[1],"version":r[2],"action":r[3],"args":strict_json(r[4]),
                      "created":r[5],"expires":r[6],"context":strict_json(r[7])} for r in rows]
     def review(self,rid,version,actor,approve,check,ttl=60,*,with_context=False):

@@ -15,7 +15,7 @@ from schema_tree import OPTIONAL,strip_optional,to_object,SCALARS
 METHODS={"GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS"}
 SEGMENT=re.compile(r"[A-Za-z0-9._~-]{1,128}")
 PARAM=re.compile(r"\{([A-Za-z_][A-Za-z0-9_]{0,63})\}")
-from aegis_limits import MAX_JSON_BYTES,MAX_SCHEMA_FIELDS,MAX_SPEC_BYTES
+from aegis_limits import MAX_JSON_BYTES,MAX_SCHEMA_FIELDS,MAX_SPEC_BYTES,MAX_QUERY_BYTES
 MAX_BODY=MAX_JSON_BYTES
 RESERVED={"/mcp","/healthz","/readyz"}
 # Never allow a business header to influence routing, authentication, framing,
@@ -204,6 +204,10 @@ def compile_contracts(doc,backend,context=None):
                             need(field["type"] in SCALARS or kind=="form" and field["type"]=="array" and field["items"]["type"] in SCALARS,"unsupported form field")
                             need(not field.get("nullable"),"nullable form field unsupported")
                         add("body",wire,field)
+            if media_type and media_kind(media_type)=="xml":
+                from payload_codecs import validate_xml_schema
+                for f in fields.values():
+                    if f["in"]=="body":validate_xml_schema(f["schema"])
             c=contract(method,path,fields,body,media=media_type,files=files,root=root)
             desc=op.get("description",op.get("summary",""))
             need(isinstance(desc,str) and len(desc)<=3000,"invalid description")
@@ -268,6 +272,7 @@ def parameter_values(values,s):
 
 def decode_arguments(c,path_values,query,headers,body):
     validate_contract(c)
+    need(len(query)<=MAX_QUERY_BYTES,"query exceeds resource budget")
     query=decode_pairs(query)
     known_query={f["name"] for f in c["fields"].values() if f["in"]=="query"}
     need(set(query)<=known_query,"unknown query fields")

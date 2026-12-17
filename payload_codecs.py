@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 from aegis_limits import MAX_JSON_BYTES,MAX_SCHEMA_FIELDS
 from schema_tree import OPTIONAL,fields,strip_nullable
 from generic_policy import need,strict_json
+from action_registry import canonical
 from payload_spool import Spool
 
 def media_kind(media):
@@ -64,6 +65,12 @@ def body_bytes(payload):
     return payload if isinstance(payload,bytes) else payload.read(MAX_JSON_BYTES)
 
 def body_size(payload):return len(payload) if isinstance(payload,bytes) else payload.size
+
+def validate_xml_schema(s):
+    need(not s.get("nullable") and s["type"]!="null","XML null unsupported")
+    if s["type"]=="object":
+        for child in fields(strip_nullable(s)).values():validate_xml_schema(child)
+    elif s["type"]=="array":validate_xml_schema(s["items"])
 
 def xml_value(node,s):
     from http_contract import scalar
@@ -178,7 +185,7 @@ def decode(c,request):
 def encode(c,body,parts):
     from http_contract import wire_scalar
     media=c.get("media","application/json");kind=media_kind(media)
-    if kind=="json":return {"json":body["body"] if c.get("root") else body,"headers":{"Content-Type":media}}
+    if kind=="json":return {"content":canonical(body["body"] if c.get("root") else body).encode("utf-8"),"headers":{"Content-Type":media}}
     if kind=="binary":
         p=parts["file"];need(p.facts()==body["file"],"file payload identity mismatch")
         return {"content":p.spool.aiter(),"headers":{"Content-Type":media,"Content-Length":str(p.spool.size)}}

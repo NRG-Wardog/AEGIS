@@ -105,3 +105,39 @@ class GenericLive:
                     self.watermark.observe(version,digest)
                 rules=self._rules
             yield version,rules
+
+
+def history(path,verifier=None,limit=50):
+    """Return verified revision metadata, never a mutable activation pointer."""
+    path=Path(path).resolve()
+    if not path.exists(): return []
+    need(type(limit) is int and 1<=limit<=100,"invalid history limit")
+    with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=3)) as db:
+        active=active_revision(db)
+        if verifier is not None:
+            rows=db.execute("""SELECT v.id,v.payload,v.digest,s.parent_id,s.signature,v.confirmed_at
+                FROM policy_versions v LEFT JOIN policy_signatures s ON v.id=s.version_id ORDER BY v.id DESC LIMIT ?""",(limit,)).fetchall()
+        else:
+            rows=db.execute("SELECT id,payload,digest,NULL,NULL,confirmed_at FROM policy_versions ORDER BY id DESC LIMIT ?",(limit,)).fetchall()
+        out=[]
+        for row in rows:
+            verify_revision(row[:5],verifier)
+            payload=json.loads(row[1])
+            need(sha(payload)==row[2],"history digest mismatch")
+            out.append({"version":row[0],"active":row[0]==active,"author":payload.get("author","legacy"),
+                        "confirmed_at":row[5],"rules":len(payload["rules"]),"signed":verifier is not None,
+                        "digest":row[2]})
+        return out
+
+def revision_document(path,version,verifier=None):
+    need(type(version) is int and version>0,"invalid revision")
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=3)) as db:
+        sql=("SELECT v.id,v.payload,v.digest,s.parent_id,s.signature FROM policy_versions v "
+             "JOIN policy_signatures s ON s.version_id=v.id WHERE v.id=?") if verifier else \
+             "SELECT id,payload,digest,NULL,NULL FROM policy_versions WHERE id=?"
+        row=db.execute(sql,(version,)).fetchone()
+        need(row is not None,"unknown revision")
+        verify_revision(row,verifier)
+        p=json.loads(row[1])
+        need(sha(p)==row[2],"history digest mismatch")
+        return p["document"]

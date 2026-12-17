@@ -27,6 +27,7 @@ from adapter import compile_document, real
 from config import ConfigError, Settings, load_settings
 from llm import LLM
 from policy_custody import read_revision, StaleReview, private_key
+from generic_policy import strict_json
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -190,8 +191,8 @@ class Handler(BaseHTTPRequestHandler):
         if length < 0 or length > MAX_BODY_BYTES:
             raise BadRequest(413, "request body too large")
         try:
-            body = json.loads(self.rfile.read(length).decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+            body = strict_json(self.rfile.read(length).decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
             raise BadRequest(400, "body must be valid JSON") from None
         if not isinstance(body, dict):
             raise BadRequest(400, "body must be a JSON object")
@@ -238,6 +239,14 @@ class Handler(BaseHTTPRequestHandler):
                 "signed_authoring":self.server.policy_signer is not None,
                 "llm_status":self.server.llm.availability,
                 "catalog_size":len(self.server.registry["tools"]) if self.server.registry else None})
+        if path == "/api/history" and self.server.registry is not None:
+            from generic_store import history
+            verifier=self.server.policy_signer.public_key() if self.server.policy_signer else None
+            return self._send_json(200,{"revisions":history(self.server.policy_db,verifier)})
+        if path == "/api/operations" and self.server.operations is not None:
+            version=read_revision(self.server.policy_db)
+            return self._send_json(200,{"control":self.server.operations.status(),
+                "pending":self.server.operations.pending(version),"policy_version":version})
         if path == "/api/registry" and self.server.registry is not None:
             return self._send_json(200, self.server.registry)
         entry = STATIC_FILES.get(path)
@@ -252,9 +261,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def _post(self) -> None:
         path = urlsplit(self.path).path
-        if path not in ("/api/compile", "/api/confirm"):
+        if path not in ("/api/compile", "/api/confirm","/api/history/load","/api/simulate",
+                        "/api/operations/pause","/api/operations/review"):
             raise BadRequest(404, "not found")
         body = self._read_json()
+        if path not in ("/api/compile","/api/confirm"):
+            return self._operator_action(path,body)
         if path == "/api/confirm":
             token = body.get("review_token")
             if self.server.settings.compiler_mode != "real" or not isinstance(token, str):
@@ -338,6 +350,44 @@ class Handler(BaseHTTPRequestHandler):
                               "confirmation_required": self.server.settings.compiler_mode == "real",
                               "message": message})
 
+    def _operator_action(self,path,body):
+        if self.server.registry is None:
+            raise BadRequest(404,"generic mode required")
+        from generic_store import GenericLive, revision_document
+        from generic_policy import decide, need
+        verifier=self.server.policy_signer.public_key() if self.server.policy_signer else None
+        try:
+            if path=="/api/history/load":
+                need(set(body)=={"version"},"invalid request")
+                doc=revision_document(self.server.policy_db,body["version"],verifier)
+                return self._send_json(200,{"document":doc,"version":body["version"]})
+            if path=="/api/simulate":
+                need(set(body)=={"action","args","context"},"invalid simulation")
+                with GenericLive(self.server.policy_db,verifier=verifier).admission(self.server.registry) as (v,rules):
+                    allowed,reason=decide(self.server.registry,rules,body["action"],body["args"],body["context"])
+                return self._send_json(200,{"outcome":"ALLOW" if allowed else "DENY","reason":reason,
+                    "policy_version":v,"simulation_only":True})
+            ops=self.server.operations
+            if ops is None:
+                raise BadRequest(404,"operator control not configured")
+            if path=="/api/operations/pause":
+                need(set(body)=={"paused","revision","reason"},"invalid control request")
+                return self._send_json(200,ops.set_pause(body["paused"],body["revision"],
+                                                       self.server.author_name,body["reason"]))
+            need(set(body)=={"id","version","approve"},"invalid review")
+            with GenericLive(self.server.policy_db,verifier=verifier).admission(self.server.registry) as (v,rules):
+                need(v==body["version"],"policy changed")
+                def check(subject,action,args):
+                    fields=self.server.registry["context"]
+                    ctx={}
+                    if "subject" in fields: ctx["subject"]=subject
+                    if "request_approved" in fields: ctx["request_approved"]=True
+                    return decide(self.server.registry,rules,action,args,ctx)[0]
+                result=ops.review(body["id"],v,self.server.author_name,body["approve"],check)
+            return self._send_json(200,result)
+        except (ValueError,TypeError,KeyError) as exc:
+            raise BadRequest(409,"Operation rejected: "+str(exc)) from None
+
     def log_message(self, format, *args) -> None:
         # Request line and status only; bodies (policy text, answers) are never logged.
         if not getattr(self.server, "quiet", False):
@@ -375,6 +425,14 @@ def make_server(settings: Settings, port: int = DEFAULT_PORT, quiet: bool = Fals
         server.server_close()
         raise ValueError("invalid author identity")
     server.policy_signer = private_key(signing_path) if signing_path else None
+    authority_path=os.environ.get("AEGIS_AUTHORITY_DB")
+    server.operations=None
+    if authority_path:
+        if server.policy_signer is None or Path(authority_path).resolve()==server.policy_db.resolve():
+            server.server_close()
+            raise ValueError("operator control requires signed authoring and distinct authority DB")
+        from operations import Operations
+        server.operations=Operations(authority_path)
     server.quiet = quiet
     return server
 

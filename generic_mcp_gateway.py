@@ -28,6 +28,7 @@ from generic_policy import load_registry, read_registry, decide, validate_values
 from generic_store import GenericLive
 from policy_custody import public_key, HighWater
 from request_authority import Authority
+from operations import Operations
 import audit_chain
 
 async def catalog_for(session):
@@ -56,9 +57,9 @@ def context_from_file(path, schema):
         values = strict_json(raw)
     return validate_values(schema, values)
 
-def error(code, reason):
+def error(code, reason, **details):
     return CallToolResult(isError=True, content=[TextContent(type="text",
-        text=json.dumps({"status":code, "denied":reason}, sort_keys=True))])
+        text=json.dumps({"status":code, "denied":reason, **details}, sort_keys=True))])
 
 class Audit:
     """Operator-owned local evidence. Arguments are identified by digest, not copied."""
@@ -153,23 +154,31 @@ class Proxy:
             try:
                 with self.live.admission(self.registry) as (version,rules):
                     fields=self.registry["context"]
-                    reservation=(self.authority.reservation(self.subject,version,name,arguments)
-                                 if self.authority is not None and "request_approved" in fields
-                                 else nullcontext((None,None)))
-                    with reservation as (ticket,consume):
+                    reservation=(self.authority.admission(self.subject,version,name,arguments)
+                                 if isinstance(self.authority,Operations)
+                                 else nullcontext(({"paused":False},None,None,None)))
+                    with reservation as (control,ticket,consume,enqueue):
                         context={} if self.production else dict(self.context_provider())
                         if "subject" in fields:
                             context["subject"]=self.subject
                         if "request_approved" in fields:
                             context["request_approved"]=ticket is not None
                         allowed,reason = decide(self.registry,rules,name,arguments,context)
-                        if allowed and ticket is not None:
+                        pending=None
+                        if control["paused"]:
+                            allowed,reason=False,"gateway_paused"
+                        elif not allowed and enqueue is not None and "request_approved" in fields and not ticket:
+                            alternative={**context,"request_approved":True}
+                            if decide(self.registry,rules,name,arguments,alternative)[0]:
+                                pending=enqueue()
+                                reason="human_approval_required"
+                        if allowed and ticket is not None and "request_approved" in fields:
                             consume()
                         if self.audit is not None:
                             self.audit.record(event,version,name,arguments,"ALLOW" if allowed else "DENY",reason,
                                               subject=self.subject,approval=ticket if allowed else None)
                         if not allowed:
-                            return error(403,reason)
+                            return error(403,reason,**({"request_id":pending} if pending else {}))
                     # Authorization linearization point. SQLite read transaction
                     # prevents a replacement commit before this decision. Once
                     # admitted, an effect may finish after a policy update.
@@ -280,7 +289,7 @@ async def serve(args):
                           Audit(args.audit,audit_chain.read_key(args.audit_key) if args.audit_key else None) if args.audit else None,
                           verifier=public_key(args.verify_key) if args.verify_key else None,
                           watermark=HighWater(args.watermark) if args.watermark else None,
-                          subject=args.subject,authority=Authority(args.authority_db) if args.authority_db else None,
+                          subject=args.subject,authority=Operations(args.authority_db) if args.authority_db else None,
                           production=args.production)
             await proxy.checked_catalog()
             # Do not expose an apparently usable proxy without an approved policy.
@@ -321,8 +330,8 @@ def main():
     state_paths=[p.resolve() for p in (args.db,args.watermark,args.audit,args.authority_db) if p is not None]
     if len(state_paths)!=len(set(state_paths)):
         parser.error("policy, audit, watermark and approval databases must be distinct")
-    if args.production and not (args.verify_key and args.watermark and args.audit and args.audit_key):
-        parser.error("production requires --verify-key, --watermark, --audit and --audit-key")
+    if args.production and not (args.verify_key and args.watermark and args.audit and args.audit_key and args.authority_db):
+        parser.error("production requires --verify-key, --watermark, --audit, --audit-key and --authority-db")
     if args.production and not args.subject:
         parser.error("production requires explicit --subject")
     args.subject=args.subject or "local-agent"

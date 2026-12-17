@@ -13,7 +13,7 @@ import os
 import sqlite3
 import time
 import uuid
-from contextlib import closing
+from contextlib import closing, nullcontext
 import sys
 from pathlib import Path
 
@@ -27,13 +27,14 @@ from action_registry import sha
 from generic_policy import load_registry, read_registry, decide, validate_values, need, strict_json
 from generic_store import GenericLive
 from policy_custody import public_key, HighWater
+from request_authority import Authority
 
 async def catalog_for(session):
     from mcp.types import PaginatedRequestParams
     catalog, cursors = {}, set()
     cursor = None
     for _ in range(100):
-        result = await session.list_tools(params=PaginatedRequestParams(cursor=cursor)) if cursor else await session.list_tools()
+        result = await asyncio.wait_for(session.list_tools(params=PaginatedRequestParams(cursor=cursor)) if cursor else session.list_tools(), timeout=5)
         for tool in result.tools:
             need(tool.name not in catalog and len(catalog) < 48, "duplicate or oversized tool catalog")
             catalog[tool.name] = {"description": tool.description or "", "inputSchema": tool.inputSchema}
@@ -67,22 +68,32 @@ class Audit:
                 id TEXT PRIMARY KEY, time_ns INTEGER NOT NULL, policy_version INTEGER,
                 action TEXT NOT NULL, request_digest TEXT NOT NULL, outcome TEXT NOT NULL,
                 reason TEXT NOT NULL, dispatch TEXT NOT NULL)""")
-    def record(self,event,version,name,args,outcome,reason):
+            columns={row[1] for row in db.execute("PRAGMA table_info(decisions)")}
+            if "subject" not in columns:
+                db.execute("ALTER TABLE decisions ADD COLUMN subject TEXT")
+            if "approval" not in columns:
+                db.execute("ALTER TABLE decisions ADD COLUMN approval TEXT")
+    def record(self,event,version,name,args,outcome,reason,*,subject=None,approval=None):
         with closing(sqlite3.connect(self.path,timeout=3)) as db,db:
-            db.execute("INSERT INTO decisions VALUES(?,?,?,?,?,?,?,?)",
-                       (event,time.time_ns(),version,name,sha(args),outcome,reason,
-                        "admitted" if outcome=="ALLOW" else "not_dispatched"))
+            db.execute("""INSERT INTO decisions(id,time_ns,policy_version,action,request_digest,outcome,reason,dispatch,subject,approval)
+                       VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                       (event,time.time_ns(),version,name,sha({"subject":subject,"action":name,"args":args}),outcome,reason,
+                        "admitted" if outcome=="ALLOW" else "not_dispatched",subject,approval))
     def finish(self,event,status):
         with closing(sqlite3.connect(self.path,timeout=3)) as db,db:
             db.execute("UPDATE decisions SET dispatch=? WHERE id=?",(status,event))
 
 class Proxy:
-    def __init__(self, upstream, registry, db, context_provider, audit=None, *, verifier=None, watermark=None):
+    def __init__(self, upstream, registry, db, context_provider, audit=None, *, verifier=None, watermark=None,
+                 subject='local-agent', authority=None, production=False):
         self.upstream = upstream
         self.registry = registry
         self.live = GenericLive(db,verifier=verifier,watermark=watermark)
         self.context_provider = context_provider
         self.audit = audit
+        self.subject = subject
+        self.authority = authority
+        self.production = production
         self.lock = asyncio.Lock()
 
     async def checked_catalog(self):
@@ -118,23 +129,40 @@ class Proxy:
             event = uuid.uuid4().hex
             try:
                 with self.live.admission(self.registry) as (version,rules):
-                    context = self.context_provider()
-                    allowed,reason = decide(self.registry,rules,name,arguments,context)
-                    if self.audit is not None:
-                        self.audit.record(event,version,name,arguments,"ALLOW" if allowed else "DENY",reason)
-                    if not allowed:
-                        return error(403,reason)
+                    fields=self.registry["context"]
+                    reservation=(self.authority.reservation(self.subject,version,name,arguments)
+                                 if self.authority is not None and "request_approved" in fields
+                                 else nullcontext((None,None)))
+                    with reservation as (ticket,consume):
+                        context={} if self.production else dict(self.context_provider())
+                        if "subject" in fields:
+                            context["subject"]=self.subject
+                        if "request_approved" in fields:
+                            context["request_approved"]=ticket is not None
+                        allowed,reason = decide(self.registry,rules,name,arguments,context)
+                        if allowed and ticket is not None:
+                            consume()
+                        if self.audit is not None:
+                            self.audit.record(event,version,name,arguments,"ALLOW" if allowed else "DENY",reason,
+                                              subject=self.subject,approval=ticket if allowed else None)
+                        if not allowed:
+                            return error(403,reason)
                     # Authorization linearization point. SQLite read transaction
                     # prevents a replacement commit before this decision. Once
                     # admitted, an effect may finish after a policy update.
             except (OSError,sqlite3.Error,ValueError,TypeError,KeyError,AttributeError):
+                if self.audit is not None:
+                    try: self.audit.finish(event,"admission_failed")
+                    except sqlite3.Error: pass
                 return error(503,"policy_or_context_unavailable")
             try:
-                result = await self.upstream.call_tool(name,arguments)
-            except Exception:
+                result = await asyncio.wait_for(self.upstream.call_tool(name,arguments),timeout=15)
+            except (Exception,asyncio.CancelledError) as exc:
                 if self.audit is not None:
                     try: self.audit.finish(event,"unknown")
                     except sqlite3.Error: pass
+                if isinstance(exc,asyncio.CancelledError):
+                    raise
                 return error(503,"upstream_outcome_unknown")
             if self.audit is not None:
                 try: self.audit.finish(event,"backend_error" if result.isError else "backend_returned")
@@ -197,6 +225,15 @@ async def serve_http(app, args):
 
 async def serve(args):
     registry = read_registry(args.registry)
+    if args.production:
+        need(set(registry["context"]) <= {"subject","request_approved"},
+             "production context requires an implemented trusted provider")
+        need(args.context is None,"static context file is disabled in production")
+        if "subject" in registry["context"]:
+            need(registry["context"]["subject"]["type"]=="string","subject must be a string")
+        if "request_approved" in registry["context"]:
+            need(registry["context"]["request_approved"]["type"]=="boolean" and args.authority_db,
+                 "request_approved requires trusted authority database")
     # Explicit environment allowlist. Do not propagate all host credentials.
     keys = {"PATH","SYSTEMROOT","WINDIR","HOME","USERPROFILE","TMP","TEMP"}
     keys.update(args.upstream_env)
@@ -209,7 +246,9 @@ async def serve(args):
                           lambda: context_from_file(args.context,registry["context"]),
                           Audit(args.audit) if args.audit else None,
                           verifier=public_key(args.verify_key) if args.verify_key else None,
-                          watermark=HighWater(args.watermark) if args.watermark else None)
+                          watermark=HighWater(args.watermark) if args.watermark else None,
+                          subject=args.subject,authority=Authority(args.authority_db) if args.authority_db else None,
+                          production=args.production)
             await proxy.checked_catalog()
             # Do not expose an apparently usable proxy without an approved policy.
             with proxy.live.admission(registry):
@@ -229,6 +268,8 @@ def main():
     parser.add_argument("--audit",type=Path,help="operator-owned decision audit SQLite path")
     parser.add_argument("--verify-key",type=Path)
     parser.add_argument("--watermark",type=Path)
+    parser.add_argument("--subject",default="local-agent")
+    parser.add_argument("--authority-db",type=Path)
     parser.add_argument("--production",action="store_true",help="require signed policy, rollback state and audit")
     parser.add_argument("--upstream-env",action="append",default=[])
     parser.add_argument("--http",action="store_true",help="authenticated Streamable HTTP transport")
@@ -241,6 +282,8 @@ def main():
     if not args.command: parser.error("trusted backend command required")
     if args.production and not (args.verify_key and args.watermark and args.audit):
         parser.error("production requires --verify-key, --watermark and --audit")
+    if not 0<len(args.subject)<=128:
+        parser.error("invalid trusted subject")
     if args.verify_key and not args.watermark:
         parser.error("signed mode requires persistent --watermark")
     asyncio.run(serve(args))

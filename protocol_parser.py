@@ -15,13 +15,14 @@ class HTTPRequest:
     path: str
     query: bytes
     headers: dict
-    body: bytes
+    body: Any
 
 @dataclass(frozen=True)
 class NormalizedRequest:
     action: str
     arguments: dict
     binding: dict
+    payload: Any = None
 
 def classify(scope,*,rest=False,all_paths=False):
     path=scope.get("path","")
@@ -43,10 +44,12 @@ def legacy_body(raw):
     return result
 
 def normalized(request,registry,manifest):
+    parts=None
     if isinstance(request,MCPRequest):
         action,args=request.action,request.arguments
         need(action in registry["tools"],"unknown action")
         binding=manifest["bindings"][action]
+        need(not binding.get("http_contract",{}).get("files"),"file-bearing HTTP actions require actual HTTP payload")
     else:
         need(isinstance(request,HTTPRequest) and request.method in METHODS,"unsupported HTTP method")
         segments(request.path)
@@ -59,14 +62,20 @@ def normalized(request,registry,manifest):
         need(len(candidates)==1,"unknown or ambiguous route")
         action,binding,c,values=candidates[0]
         if c:
+            from payload_codecs import decode,body_size,body_bytes
             if c["body"]:
-                body=legacy_body(request.body)
+                # Existing direct unit fixtures use bytes and omit Content-Type.
+                # Actual network ingress always supplies a staged payload.
+                if isinstance(request.body,bytes) and not request.headers.get(b"content-type") and not c.get("media") and not c.get("root"):
+                    body=legacy_body(request.body)
+                else:body,parts=decode(c,request)
             else:
-                need(not request.body,"unexpected body")
+                need(body_size(request.body)==0,"unexpected body")
                 body={}
             args=decode_arguments(c,values,request.query,request.headers,body)
         else:
             need(not request.query,"unexpected query")
-            args=legacy_body(request.body)
+            from payload_codecs import body_bytes
+            args=legacy_body(body_bytes(request.body))
     validate_values(registry["tools"][action]["args"],args)
-    return NormalizedRequest(action,args,binding)
+    return NormalizedRequest(action,args,binding,parts or None)

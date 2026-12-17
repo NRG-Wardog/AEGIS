@@ -10,6 +10,7 @@ from urllib.parse import quote, unquote_to_bytes, urlencode
 from generic_policy import need, strict_json, load_registry, schema_field, FIELD, NAME, validate_values
 from rest_registry import origin
 from action_registry import sha
+from schema_tree import OPTIONAL,strip_optional,to_object,SCALARS
 
 METHODS={"GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS"}
 SEGMENT=re.compile(r"[A-Za-z0-9._~-]{1,128}")
@@ -63,18 +64,32 @@ def checked_header(name):
          "unsupported or privileged header")
     return name
 
-def contract(method,path,fields,body):
+def contract(method,path,fields,body,*,media=None,files=(),root=False):
     c={"method":method,"path":path,"fields":fields,"body":body}
+    if media is not None and (media!="application/json" or root or files):
+        c.update(media=media,files=sorted(files),root=root)
     validate_contract(c)
     return c
 
 def validate_contract(c):
-    need(isinstance(c,dict) and set(c)=={"method","path","fields","body"} and c["method"] in METHODS,
+    need(isinstance(c,dict) and {"method","path","fields","body"}<=set(c)<={"method","path","fields","body","media","files","root"} and c["method"] in METHODS,
          "invalid HTTP contract")
     parts=segments(c["path"],True)
     names=[PARAM.fullmatch(x).group(1) for x in parts if PARAM.fullmatch(x)]
     need(len(names)==len(set(names)),"duplicate template parameter")
     fields=c["fields"]
+    media=c.get("media","application/json")
+    files=c.get("files",[])
+    root=c.get("root",False)
+    from payload_codecs import media_kind,file_schema
+    kind=media_kind(media)
+    need(type(root) is bool and isinstance(files,list) and len(set(files))==len(files) and set(files)<=set(fields),"invalid payload contract")
+    need(not files or kind in ("multipart","binary"),"invalid file codec")
+    need(not root or kind in ("json","binary","xml"),"invalid root codec")
+    need(not root or len([f for f in fields.values() if f["in"]=="body"])==1,"root body field required")
+    need(kind!="binary" or root and files==["file"],"invalid binary contract")
+    for name in files:
+        need(strip_optional(fields[name]["schema"])==schema_field(file_schema()) and fields[name]["in"]=="body","invalid file metadata schema")
     need(isinstance(fields,dict) and len(fields)<=MAX_SCHEMA_FIELDS and type(c["body"]) is bool,"invalid HTTP fields")
     seen=set()
     for alias,f in fields.items():
@@ -86,7 +101,11 @@ def validate_contract(c):
         need(schema_field(f["schema"])==f["schema"],"noncanonical field schema")
         if loc=="header":
             checked_header(name)
-            need(f["schema"]["type"]=="string","header must be string")
+            need(f["schema"]["type"]=="string" and not f["schema"].get("nullable"),"header must be string")
+        if loc=="path": need(f["schema"]["type"] in SCALARS and not f["schema"].get("nullable") and not f["schema"].get(OPTIONAL),"required scalar path parameter")
+        if loc=="query":
+            s=f["schema"]
+            need(not s.get("nullable") and (s["type"] in SCALARS or s["type"]=="array" and s["items"]["type"] in SCALARS and not s["items"].get("nullable")),"unsupported query schema")
         else: need(FIELD.fullmatch(name),"unsupported parameter name")
         if loc=="body": need(c["body"],"undeclared request body")
     need({n for l,n in seen if l=="path"}==set(names),"path parameter mismatch")
@@ -139,7 +158,7 @@ def compile_contracts(doc,backend,context=None):
                 for p in group:
                     need(isinstance(p,dict) and set(p)<={"name","in","required","schema","description","style","explode","deprecated","example","examples"},"unsupported parameter")
                     loc,wire=p["in"],p["name"]
-                    need(loc in ("path","query","header") and p.get("required") is True,"only required path/query/header parameters")
+                    need(loc in ("path","query","header") and type(p.get("required",False)) is bool and (loc!="path" or p.get("required") is True),"invalid path/query/header parameter")
                     need(isinstance(wire,str),"invalid parameter name")
                     if loc=="header": wire=wire.lower()
                     k=(loc,wire)
@@ -147,25 +166,49 @@ def compile_contracts(doc,backend,context=None):
                     local.add(k)
                     need(p.get("style", "form" if loc=="query" else "simple")==("form" if loc=="query" else "simple"),"unsupported serialization style")
                     need("explode" not in p or type(p["explode"]) is bool,"invalid explode")
-                    params[k]=p["schema"]
+                    raw_schema=p["schema"]
+                    need(not (loc=="query" and raw_schema.get("type")=="array" and p.get("explode",True) is not True),"query arrays require form explode=true")
+                    params[k]={**raw_schema,**({OPTIONAL:True} if not p.get("required",False) else {})}
             for (loc,wire),schema in sorted(params.items()): add(loc,wire,schema)
             body="requestBody" in op
+            media_type=None
+            files=[]
+            root=False
             if body:
+                from payload_codecs import media_kind,file_schema
                 r=resolve(op["requestBody"])
                 need(isinstance(r,dict) and set(r)<={"required","content","description"} and r.get("required") is True,"optional request body unsupported")
-                need(set(r["content"])=={"application/json"},"only JSON bodies supported")
-                media=r["content"]["application/json"]
+                need(isinstance(r["content"],dict) and len(r["content"])==1,"declare one canonical request media type")
+                media_type,media=next(iter(r["content"].items()))
+                kind=media_kind(media_type)
                 need(set(media)<={"schema","example","examples"},"unsupported request encoding")
                 schema=media["schema"]
-                need(schema.get("additionalProperties") is False,"closed JSON body required")
-                from generic_policy import object_schema
-                for wire,field in object_schema(schema).items(): add("body",wire,field)
-            c=contract(method,path,fields,body)
+                if kind=="binary":
+                    need(schema=={"type":"string","format":"binary"},"explicit binary schema required")
+                    add("body","file",file_schema());files=["file"];root=True
+                elif kind=="json" and schema.get("type")!="object":
+                    add("body","body",schema);root=True
+                elif kind=="xml" and schema.get("type")!="object":
+                    add("body","body",schema);root=True
+                else:
+                    need(schema.get("type")=="object" and schema.get("additionalProperties") is False,"closed body object required")
+                    from generic_policy import object_schema
+                    if kind=="multipart":
+                        schema=dict(schema);props=dict(schema.get("properties",{}))
+                        for field,fs in props.items():
+                            if fs=={"type":"string","format":"binary"}:
+                                props[field]=file_schema();files.append(field)
+                        schema["properties"]=props
+                    for wire,field in object_schema(schema).items():
+                        if kind in ("form","multipart") and wire not in files:
+                            need(field["type"] in SCALARS or kind=="form" and field["type"]=="array" and field["items"]["type"] in SCALARS,"unsupported form field")
+                            need(not field.get("nullable"),"nullable form field unsupported")
+                        add("body",wire,field)
+            c=contract(method,path,fields,body,media=media_type,files=files,root=root)
             desc=op.get("description",op.get("summary",""))
             need(isinstance(desc,str) and len(desc)<=3000,"invalid description")
             tools[name]={"description":f"HTTP {method} {backend}{path}\n"+desc,
-                "inputSchema":{"type":"object","properties":{k:f["schema"] for k,f in fields.items()},
-                "required":sorted(fields),"additionalProperties":False}}
+                "inputSchema":to_object({k:f["schema"] for k,f in fields.items()})}
             contracts[name]=c
     raw={"tools":tools,"contextSchema":context or {"type":"object","properties":{},"required":[],"additionalProperties":False}}
     load_registry(raw)
@@ -198,44 +241,63 @@ def scalar(raw,schema):
         value=float(raw)
     return value
 
-def decode_query(raw):
-    need(len(raw)<=8192,"query too large")
+def decode_pairs(raw):
+    from aegis_limits import MAX_JSON_BYTES
+    need(len(raw)<=MAX_JSON_BYTES,"encoded parameters too large")
     if not raw: return {}
     result={}
     for pair in raw.split(b"&"):
-        need(b"=" in pair,"invalid query")
+        need(b"=" in pair,"invalid parameter encoding")
         k,v=pair.split(b"=",1)
         def decode(s):
             need(not re.search(br"%(?![0-9A-Fa-f]{2})",s),"invalid percent escape")
             return unquote_to_bytes(s.replace(b"+",b" ")).decode("utf-8","strict")
         key,value=decode(k),decode(v)
-        need(key not in result,"duplicate query parameter")
-        result[key]=value
+        result.setdefault(key,[]).append(value)
     return result
+
+def decode_query(raw):
+    result=decode_pairs(raw)
+    need(all(len(v)==1 for v in result.values()),"duplicate query parameter")
+    return {k:v[0] for k,v in result.items()}
+
+def parameter_values(values,s):
+    if s["type"]=="array": return [scalar(v,s["items"]) for v in values]
+    need(len(values)==1,"duplicate scalar parameter")
+    return scalar(values[0],s)
 
 def decode_arguments(c,path_values,query,headers,body):
     validate_contract(c)
-    query=decode_query(query)
-    need(set(query)=={f["name"] for f in c["fields"].values() if f["in"]=="query"},"unknown or missing query fields")
-    expected={f["name"] for f in c["fields"].values() if f["in"]=="body"}
-    need(isinstance(body,dict) and set(body)==expected,"unknown or missing body fields")
+    query=decode_pairs(query)
+    known_query={f["name"] for f in c["fields"].values() if f["in"]=="query"}
+    need(set(query)<=known_query,"unknown query fields")
+    known_body={f["name"] for f in c["fields"].values() if f["in"]=="body"}
+    need(isinstance(body,dict) and set(body)<=known_body,"unknown body fields")
     args={}
     for alias,f in c["fields"].items():
-        loc,name=f["in"],f["name"]
-        if loc=="body": value=body[name]
+        loc,name,s=f["in"],f["name"],f["schema"]
+        if loc=="body":
+            if name not in body and s.get(OPTIONAL):continue
+            need(name in body,"missing body field")
+            value=body[name]
         elif loc=="header":
             items=headers.get(name.encode("ascii"),[])
+            if not items and s.get(OPTIONAL):continue
             need(len(items)==1,"missing or duplicate header")
             value=items[0].decode("ascii","strict")
             need(all(32<=ord(ch)<127 for ch in value),"invalid header value")
+        elif loc=="query":
+            if name not in query and s.get(OPTIONAL):continue
+            need(name in query,"missing query parameter")
+            value=parameter_values(query[name],s)
         else:
-            value=scalar((path_values if loc=="path" else query)[name],f["schema"])
+            value=scalar(path_values[name],s)
         args[alias]=value
     validate_values({k:f["schema"] for k,f in c["fields"].items()},args)
     return args
 
 def wire_scalar(value):
-    if type(value) is bool: return "true" if value else "false"
+    if type(value) is bool:return "true" if value else "false"
     return str(value)
 
 def encode_arguments(c,args):
@@ -243,16 +305,21 @@ def encode_arguments(c,args):
     path=c["path"]
     query,headers,body={}, {}, {}
     for alias,f in c["fields"].items():
+        if alias not in args:continue
         loc,name=f["in"],f["name"]
         value=args[alias]
         if loc=="path":
             raw=wire_scalar(value)
             need(SEGMENT.fullmatch(raw) and raw not in (".",".."),"unsafe path argument")
             path=path.replace("{"+name+"}",raw)
-        elif loc=="query": query[name]=wire_scalar(value)
+        elif loc=="query":
+            if isinstance(value,list):
+                need(bool(value),"empty query array cannot be serialized")
+                query[name]=[wire_scalar(x) for x in value]
+            else: query[name]=wire_scalar(value)
         elif loc=="header":
             need(isinstance(value,str) and all(32<=ord(ch)<127 for ch in value),"unsafe header")
             headers[name]=value
-        else: body[name]=value
+        else:body[name]=value
     segments(path)
     return path,query,headers,body if c["body"] else None

@@ -1,2 +1,5 @@
 mcp==1.26.0
 cryptography>=44,<47
+
+python-multipart>=0.0.20,<0.1
+defusedxml>=0.7,<0.8

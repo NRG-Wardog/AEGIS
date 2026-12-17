@@ -49,7 +49,8 @@ def normalized(request,registry,manifest):
         action,args=request.action,request.arguments
         need(action in registry["tools"],"unknown action")
         binding=manifest["bindings"][action]
-        need(not binding.get("http_contract",{}).get("files"),"file-bearing HTTP actions require actual HTTP payload")
+        contract=binding.get("http_contract",{})
+        need(not contract.get("files") and "xml_mapping" not in contract,"HTTP action requires actual staged payload")
     else:
         need(isinstance(request,HTTPRequest) and request.method in METHODS,"unsupported HTTP method")
         segments(request.path)

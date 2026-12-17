@@ -11,7 +11,8 @@ from pathlib import Path
 from generic_policy import need
 
 def file_parts(parts):
-    for value in (parts or {}).values():
+    for name,value in (parts or {}).items():
+        if name=="__xml":continue
         if isinstance(value,list):yield from value
         else:yield value
 

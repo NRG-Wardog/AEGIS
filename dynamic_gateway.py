@@ -52,7 +52,8 @@ class DynamicProxy:
             with self.live.admission() as (_,registry,_,manifest):
                 return [Tool(name=n,description=s["description"],
                     inputSchema=s["inputSchema"]) for n,s in sorted(manifest["registry"]["tools"].items())
-                    if not manifest["bindings"][n].get("http_contract",{}).get("files")]
+                    if not manifest["bindings"][n].get("http_contract",{}).get("files")
+                    and "xml_mapping" not in manifest["bindings"][n].get("http_contract",{})]
 
     async def call_http(self,request,respond=None):
         return await self.process(request,respond=respond)

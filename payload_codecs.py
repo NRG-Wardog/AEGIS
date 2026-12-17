@@ -171,6 +171,9 @@ def decode(c,request):
     media=c.get("media","application/json");kind=media_kind(media)
     options=content_header(request.headers,media)
     payload=request.body
+    if "xml_mapping" in c:
+        from xml_mapping import decode as xml_decode
+        return xml_decode(c["xml_mapping"],payload)
     if kind=="binary":
         need(isinstance(payload,Spool),"binary request requires staging")
         part=FilePart(payload,"",media)
@@ -193,6 +196,9 @@ def decode(c,request):
 def encode(c,body,parts):
     from http_contract import wire_scalar
     media=c.get("media","application/json");kind=media_kind(media)
+    if "xml_mapping" in c:
+        from xml_mapping import encode as xml_encode
+        return xml_encode(c["xml_mapping"],body,parts,media)
     if kind=="json":return {"content":canonical(body["body"] if c.get("root") else body).encode("utf-8"),"headers":{"Content-Type":media}}
     if kind=="binary":
         p=parts["file"];need(p.facts()==body["file"],"file payload identity mismatch")

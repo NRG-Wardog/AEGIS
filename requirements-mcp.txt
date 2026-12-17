@@ -12,3 +12,5 @@ regex>=2024.11.6
 jsonschema>=4.23,<5
 
 websockets>=14,<17
+
+lxml>=5.3,<7

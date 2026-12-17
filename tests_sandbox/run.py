@@ -14,7 +14,7 @@ CORE=["-m","unittest","tests_sandbox.test_custody","tests_sandbox.test_authority
       "tests_sandbox.test_audit_chain","tests_sandbox.test_operations","tests_sandbox.test_deployment_state",
       "tests_sandbox.test_source_coverage","tests_sandbox.test_audit_view","tests_sandbox.test_generic_runtime_core",
       "tests_sandbox.test_dynamic_adapters","tests_sandbox.test_rest_registry","tests_sandbox.test_http_contract",
-      "tests_sandbox.test_structured_policy","tests_sandbox.test_payload_codecs","tests_sandbox.test_auth_providers","tests_sandbox.test_formal_regex","tests_sandbox.test_schema_composition","tests_sandbox.test_provider_extensions","tests_sandbox.test_bounded_maps","tests_sandbox.test_websocket_transport","tests_sandbox.test_structured_composition","-v"]
+      "tests_sandbox.test_structured_policy","tests_sandbox.test_payload_codecs","tests_sandbox.test_auth_providers","tests_sandbox.test_formal_regex","tests_sandbox.test_schema_composition","tests_sandbox.test_provider_extensions","tests_sandbox.test_bounded_maps","tests_sandbox.test_websocket_transport","tests_sandbox.test_structured_composition","tests_sandbox.test_xml_mapping","-v"]
 LANES=[
     ("security_core",CORE,120),
     ("chatbot_compiler",["-m","unittest","discover","-s","chatbot/tests","-v"],240),

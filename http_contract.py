@@ -64,15 +64,16 @@ def checked_header(name):
          "unsupported or privileged header")
     return name
 
-def contract(method,path,fields,body,*,media=None,files=(),root=False):
+def contract(method,path,fields,body,*,media=None,files=(),root=False,xml_mapping=None):
     c={"method":method,"path":path,"fields":fields,"body":body}
     if media is not None and (media!="application/json" or root or files):
         c.update(media=media,files=sorted(files),root=root)
+    if xml_mapping is not None:c["xml_mapping"]=xml_mapping
     validate_contract(c)
     return c
 
 def validate_contract(c):
-    need(isinstance(c,dict) and {"method","path","fields","body"}<=set(c)<={"method","path","fields","body","media","files","root"} and c["method"] in METHODS,
+    need(isinstance(c,dict) and {"method","path","fields","body"}<=set(c)<={"method","path","fields","body","media","files","root","xml_mapping"} and c["method"] in METHODS,
          "invalid HTTP contract")
     parts=segments(c["path"],True)
     names=[PARAM.fullmatch(x).group(1) for x in parts if PARAM.fullmatch(x)]
@@ -85,6 +86,12 @@ def validate_contract(c):
     kind=media_kind(media)
     need(type(root) is bool and isinstance(files,list) and len(set(files))==len(files) and set(files)<=set(fields),"invalid payload contract")
     need(not files or kind in ("multipart","binary"),"invalid file codec")
+    if "xml_mapping" in c:
+        from xml_mapping import normalize,META
+        need(kind=="xml" and c["body"] and not root and not files,"invalid mapped XML contract")
+        mapping=normalize(c["xml_mapping"])
+        need(mapping==c["xml_mapping"],"noncanonical XML mapping")
+        need({k:f["schema"] for k,f in fields.items() if f["in"]=="body"}=={**{k:f["schema"] for k,f in mapping["fields"].items()},**META},"XML mapping/schema mismatch")
     need(not root or kind in ("json","binary","xml"),"invalid root codec")
     need(not root or len([f for f in fields.values() if f["in"]=="body"])==1,"root body field required")
     need(kind!="binary" or root and files==["file"],"invalid binary contract")
@@ -223,6 +230,7 @@ def compile_contracts(doc,backend,context=None):
             media_type=None
             files=[]
             root=False
+            xml_mapping=None
             if body:
                 from payload_codecs import media_kind,file_schema
                 r=resolve(op["requestBody"])
@@ -231,9 +239,18 @@ def compile_contracts(doc,backend,context=None):
                 need(isinstance(r["content"],dict) and len(r["content"])==1,"declare one canonical request media type")
                 media_type,media=next(iter(r["content"].items()))
                 kind=media_kind(media_type)
-                need(set(media)<={"schema","example","examples"},"unsupported request encoding")
+                need(set(media)<={"schema","example","examples","x-aegis-xml"},"unsupported request encoding")
                 schema=media["schema"]
-                if kind=="binary":
+                if "x-aegis-xml" in media:
+                    from xml_mapping import normalize,META
+                    need(kind=="xml","XML mapping requires XML media type")
+                    xml_mapping=normalize(media["x-aegis-xml"])
+                    # The OpenAPI media schema describes the projected typed arguments.
+                    from schema_tree import to_object
+                    projected={**{k:f["schema"] for k,f in xml_mapping["fields"].items()},**META}
+                    need(schema_field(schema)==schema_field(to_object(projected)),"XML media schema must declare exact projected fields")
+                    for k,s in projected.items():add("body",k,s)
+                elif kind=="binary":
                     need(schema=={"type":"string","format":"binary"},"explicit binary schema required")
                     add("body","file",file_schema());files=["file"];root=True
                 elif kind=="json" and (schema.get("type")!="object" or isinstance(schema.get("additionalProperties"),dict)):
@@ -259,11 +276,11 @@ def compile_contracts(doc,backend,context=None):
                             need(field["type"] in SCALARS or kind=="form" and field["type"]=="array" and field["items"]["type"] in SCALARS,"unsupported form field")
                             need(not field.get("nullable"),"nullable form field unsupported")
                         add("body",wire,field)
-            if media_type and media_kind(media_type)=="xml":
+            if media_type and media_kind(media_type)=="xml" and xml_mapping is None:
                 from payload_codecs import validate_xml_schema
                 for f in fields.values():
                     if f["in"]=="body":validate_xml_schema(f["schema"])
-            c=contract(method,path,fields,body,media=media_type,files=files,root=root)
+            c=contract(method,path,fields,body,media=media_type,files=files,root=root,xml_mapping=xml_mapping)
             desc=op.get("description",op.get("summary",""))
             need(isinstance(desc,str) and len(desc)<=3000,"invalid description")
             tools[name]={"description":f"HTTP {method} {backend}{path}\n"+desc,

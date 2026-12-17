@@ -1,0 +1,24 @@
+# Multi-edge transport tier. Every replica MUST point to the same private
+# admission/dispatch authority. No retries or alternate ungated origins.
+{
+    servers {
+        protocols h1 h2 h3
+    }
+}
+{$AEGIS_PUBLIC_HOST} {
+    tls {$AEGIS_TLS_CERT} {$AEGIS_TLS_KEY}
+    reverse_proxy https://{$AEGIS_AUTHORITY_ADDRESS} {
+        header_up Host {$AEGIS_AUTHORITY_HOST}
+        header_up -X-Forwarded-For
+        header_up -X-Forwarded-Host
+        header_up -X-Forwarded-Proto
+        header_up -Forwarded
+        transport http {
+            tls_server_name {$AEGIS_AUTHORITY_HOST}
+            tls_trust_pool file {$AEGIS_AUTHORITY_CA}
+            tls_client_auth {$AEGIS_EDGE_CERT} {$AEGIS_EDGE_KEY}
+        }
+        lb_retries 0
+        flush_interval -1
+    }
+}

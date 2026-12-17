@@ -11,8 +11,9 @@ from pathlib import Path
 from generic_policy import need
 
 def file_parts(parts):
-    for name,value in (parts or {}).items():
-        if name=="__xml":continue
+    from xml_mapping import XMLPayload
+    for value in (parts or {}).values():
+        if isinstance(value,XMLPayload):continue
         if isinstance(value,list):yield from value
         else:yield value
 

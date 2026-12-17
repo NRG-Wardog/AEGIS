@@ -95,6 +95,8 @@ class DynamicProxy:
                 expected=manifest["registry"]["tools"][action]
             from content_inspection import facts
             measured=await facts(req.payload,reg["context"])
+            from external_context import lookup
+            measured.update(await lookup(subject,action,args,reg["context"]))
             async with asyncio.timeout(None if http else 35):
                 async with self.connector(target) as (upstream,catalog,paths):
                     need(catalog.get(binding["operation"])==expected,"upstream action schema changed")

@@ -20,7 +20,7 @@ TYPES={"subject":"string","request_approved":"boolean","role":"string","auth_met
        "source_ip":"string","transport":"string","utc_hour":"integer","utc_weekday":"integer",
        "epoch_seconds":"integer","argument_bytes":"integer","calls_last_60s":"integer",
        "subject_calls_last_60s":"integer","session_age_seconds":"integer",
-       "utc_minute_of_day":"integer","files_clean":"boolean","file_count":"integer","file_bytes":"integer","external":"object"}
+       "utc_minute_of_day":"integer","files_clean":"boolean","file_count":"integer","file_bytes":"integer","external":"object","external_live":"object"}
 WINDOW=re.compile(r"(subject_)?calls_last_([1-9][0-9]{0,5})s")
 
 def kind(name):
@@ -55,11 +55,17 @@ def resolve(fields,subject,action,args,audit,transport,*,measured=None):
     now=dt.datetime.now(dt.timezone.utc)
     out={}
     measured=measured or {}
+    def live_facts():
+        data=measured.get("external_live")
+        if data is None:return None
+        from action_registry import sha
+        need(data["subject"]==subject and data["action"]==action and data["request_sha256"]==sha({"subject":subject,"action":action,"args":args}) and data["expires_at"]>time.time(),"stale or mismatched live context")
+        return data["facts"]
     providers={
         "subject":lambda:subject,"role":lambda:ident.role if ident else None,
         "auth_method":lambda:ident.method if ident else None,"source_ip":lambda:ident.source_ip if ident else None,
         "transport":lambda:transport,"utc_hour":lambda:now.hour,"utc_weekday":lambda:now.weekday(),
-        "utc_minute_of_day":lambda:now.hour*60+now.minute,"external":lambda:external(subject),
+        "utc_minute_of_day":lambda:now.hour*60+now.minute,"external":lambda:external(subject),"external_live":live_facts,
         "files_clean":lambda:measured.get("files_clean"),"file_count":lambda:measured.get("file_count"),"file_bytes":lambda:measured.get("file_bytes"),
         "epoch_seconds":lambda:int(now.timestamp()),"argument_bytes":lambda:len(canonical(args).encode("utf-8")),
         "session_age_seconds":lambda:int(now.timestamp())-ident.issued_at if ident and ident.issued_at is not None else None}

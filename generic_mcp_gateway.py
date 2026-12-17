@@ -313,30 +313,36 @@ async def serve_http(app, args, proxy, *, rest_adapter=None):
             receive=replay
         await manager.handle_request(scope,receive,send)
     from aegis_limits import INGRESS_BYTES_PER_SECOND,EGRESS_BYTES_PER_SECOND
-    from bandwidth import Pacer,middleware
-    boundary=middleware(boundary,Pacer(INGRESS_BYTES_PER_SECOND),Pacer(EGRESS_BYTES_PER_SECOND))
+    from bandwidth import middleware
+    from distributed_bandwidth import configured
+    redis_client,ingress,egress=await configured(INGRESS_BYTES_PER_SECOND,EGRESS_BYTES_PER_SECOND)
+    boundary=middleware(boundary,ingress,egress)
     config=uvicorn.Config(boundary,host=args.http_host,port=args.http_port,
         lifespan="off",access_log=False,limit_concurrency=MAX_CONNECTIONS,ws_max_size=MAX_WS_MESSAGE_BYTES,
         timeout_keep_alive=5,log_level="warning",proxy_headers=False,
         ssl_certfile=str(args.tls_cert) if args.tls_cert else None,
         ssl_keyfile=str(args.tls_key) if args.tls_key else None)
-    async with manager.run():
-        if getattr(args,"http2",False):
-            from hypercorn.asyncio import serve
-            from hypercorn.config import Config
-            import ssl
-            h=Config();h.bind=[f"{args.http_host}:{args.http_port}"]
-            h.certfile=str(args.tls_cert);h.keyfile=str(args.tls_key)
-            h.alpn_protocols=["h2","http/1.1"];h.h2_max_concurrent_streams=MAX_CONNECTIONS
-            h.websocket_max_message_size=MAX_WS_MESSAGE_BYTES
-            if getattr(args,"client_ca",None):
-                h.ca_certs=str(args.client_ca);h.verify_mode=ssl.CERT_REQUIRED
-            await serve(boundary,h)
-        else:
-            if getattr(args,"client_ca",None):
+    try:
+        async with manager.run():
+            if getattr(args,"http2",False):
+                from hypercorn.asyncio import serve
+                from hypercorn.config import Config
                 import ssl
-                config.ssl_cert_reqs=ssl.CERT_REQUIRED;config.ssl_ca_certs=str(args.client_ca)
-            await uvicorn.Server(config).serve()
+                h=Config();h.bind=[f"{args.http_host}:{args.http_port}"]
+                h.certfile=str(args.tls_cert);h.keyfile=str(args.tls_key)
+                h.alpn_protocols=["h2","http/1.1"];h.h2_max_concurrent_streams=MAX_CONNECTIONS
+                h.websocket_max_message_size=MAX_WS_MESSAGE_BYTES
+                if getattr(args,"client_ca",None):
+                    h.ca_certs=str(args.client_ca);h.verify_mode=ssl.CERT_REQUIRED
+                await serve(boundary,h)
+            else:
+                if getattr(args,"client_ca",None):
+                    import ssl
+                    config.ssl_cert_reqs=ssl.CERT_REQUIRED;config.ssl_ca_certs=str(args.client_ca)
+                await uvicorn.Server(config).serve()
+
+    finally:
+        if redis_client is not None:await redis_client.aclose()
 
 async def serve(args):
     registry = read_registry(args.registry)

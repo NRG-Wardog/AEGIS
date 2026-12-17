@@ -1,3 +1,6 @@
 spacy>=3.8,<3.9
 -r requirements-formal.txt
 cryptography>=44,<47
+
+regex>=2024.11.6
+jsonschema>=4.23,<5

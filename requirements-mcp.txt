@@ -7,3 +7,6 @@ defusedxml>=0.7,<0.8
 PyJWT[crypto]>=2.10,<3
 httpx[http2]>=0.28,<0.29
 hypercorn>=0.17,<0.19
+
+regex>=2024.11.6
+jsonschema>=4.23,<5

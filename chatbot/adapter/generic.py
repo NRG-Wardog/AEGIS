@@ -72,18 +72,18 @@ class ConditionParser:
             out=self.disjunction(depth+1)
             self.expect(")")
             return out
-        if self.peek() in ("all","any","exists"):
+        if self.peek() in ("all","any","exists","is_null"):
             _,op=self.take();op=op.lower()
             self.expect("(");kind,path=self.take()
             if kind!="word":raise ValueError("expected path")
             path=path if path.startswith(("arg.","ctx.","item.")) else "arg."+path
-            if op=="exists":
+            if op in ("exists","is_null"):
                 self.expect(")");return {"op":op,"field":path}
             self.expect(",");condition=self.disjunction(depth+1);self.expect(")")
             return {"op":op,"field":path,"condition":condition}
         left=self.term()
         op=self.peek()
-        if op in ("contains","starts_with","ends_with"):
+        if op in ("contains","starts_with","ends_with","matches"):
             self.take();return {"op":op,"left":left,"right":self.term()}
         if op=="in":
             self.take()
@@ -158,7 +158,7 @@ def model_parse(source,registry,client,answers,timeout=20):
         "condition=boolean or {op:and|or,args:[conditions]} or {op:not,arg:condition} or "
         "{op:eq|ne|lt|le|gt|ge,left:term,right:term} or {op:in,left:term,values:[literals]}. "
         "term={field:\'arg.NAME\' or \'ctx.NAME\'} or {value:primitive}; nested paths allowed; {count:arrayPath}, {sum:numericArrayPath}, {length:term}. "
-        "Additional predicates: {op:exists,field:path}; {op:all|any,field:arrayPath,condition:predicate using item or item.field}; contains|starts_with|ends_with with left/right terms. "
+        "Additional predicates: {op:exists,field:path}; {op:all|any,field:arrayPath,condition:predicate using item or item.field}; contains|starts_with|ends_with|matches with left/right terms; matches requires a constant regular-language pattern; {op:is_null,field:path}. "
         "Never invent actions, fields, values, permissions or omit conditions. A rule must cover the entire clause. "
         "If one clause requires multiple rules, ask the author to split it by returning no candidates.")
     data=strict_json(client.chat([{"role":"system","content":instruction},

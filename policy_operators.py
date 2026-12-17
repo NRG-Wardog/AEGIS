@@ -101,6 +101,13 @@ def validate(e,plan):
             require(set(p)=={"op","left","values"} and isinstance(p["values"],list) and 0<len(p["values"])<=MAX_SYMBOLS,"invalid membership")
             a=term_type(p["left"],plan)
             require(all(compatible(a,term_type({"value":v},plan)) for v in p["values"]),"membership type mismatch")
+        elif op=="matches":
+            require(set(p)=={"op","left","right"} and term_type(p["left"],plan)=="string"
+                    and isinstance(p["right"],dict) and set(p["right"])=={"value"},"regex requires a string and constant pattern")
+            from formal_regex import parsed
+            parsed(p["right"]["value"])
+        elif op=="is_null":
+            require(set(p)=={"op","field"} and p["field"] in plan.nodes,"invalid null predicate")
         elif op in COMPARISONS|STRING_OPS:
             require(set(p)=={"op","left","right"},"invalid comparison")
             a,b=term_type(p["left"],plan),term_type(p["right"],plan)
@@ -133,6 +140,10 @@ def concrete(e,plan,values):
         if type(p) is bool:return p
         op=p["op"]
         if op=="present":return guards(plan.nodes[p["field"]][1])
+        if op=="is_null":
+            path=p["field"];s,exists,_=plan.nodes[path]
+            if not guards(exists):return None
+            return s["type"]=="null" or bool(s.get("nullable") and values[path+".__null"])
         if op=="not":
             x=visit(p["arg"]);return None if x is None else not x
         if op in ("and","or"):
@@ -142,6 +153,9 @@ def concrete(e,plan,values):
         a=term(p["left"])
         if a is None:return None
         if op=="in":return any(a==term({"value":v}) for v in p["values"])
+        if op=="matches":
+            from formal_regex import matches
+            return matches(a,p["right"]["value"])
         b=term(p["right"])
         if b is None:return None
         return {"eq":lambda:a==b,"ne":lambda:a!=b,"lt":lambda:a<b,"le":lambda:a<=b,
@@ -168,6 +182,11 @@ def symbolic(e,plan,symbols,literal):
         op=p["op"]
         if op=="present":
             g=guards(plan.nodes[p["field"]][1]);return g,z3.Not(g)
+        if op=="is_null":
+            path=p["field"];s,exists,_=plan.nodes[path]
+            g=guards(exists)
+            n=z3.BoolVal(True) if s["type"]=="null" else symbols[path+".__null"] if s.get("nullable") else z3.BoolVal(False)
+            return z3.And(g,n),z3.And(g,z3.Not(n))
         if op=="not":
             t,f=visit(p["arg"]);return f,t
         if op in ("and","or"):
@@ -175,7 +194,10 @@ def symbolic(e,plan,symbols,literal):
             ts,fs=zip(*pairs)
             return (z3.And(*ts),z3.Or(*fs)) if op=="and" else (z3.Or(*ts),z3.And(*fs))
         a,known=term(p["left"])
-        if op=="in":result=z3.Or(*[a==literal(v) for v in p["values"]])
+        if op=="matches":
+            from formal_regex import symbolic as regex_symbolic
+            result=z3.InRe(a,regex_symbolic(p["right"]["value"]))
+        elif op=="in":result=z3.Or(*[a==literal(v) for v in p["values"]])
         else:
             b,g=term(p["right"]);known=z3.And(known,g)
             result={"eq":lambda:a==b,"ne":lambda:a!=b,"lt":lambda:a<b,"le":lambda:a<=b,
@@ -191,6 +213,7 @@ def render(e):
     if op in ("and","or"):return "("+(" "+op.upper()+" ").join(render(x) for x in e["args"])+")"
     if op=="not":return "NOT ("+render(e["arg"])+")"
     if op in ("exists","present"):return "EXISTS("+e["field"]+")"
+    if op=="is_null":return "IS_NULL("+e["field"]+")"
     if op in ("all","any"):return op.upper()+"("+e["field"]+", "+render(e["condition"])+")"
     def t(x):
         if "field" in x:return x["field"]

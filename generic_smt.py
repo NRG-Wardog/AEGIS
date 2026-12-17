@@ -3,6 +3,7 @@ import z3
 import time
 from generic_policy import decide, validate_rule, numeric, need, MAX_RULES
 from action_registry import sha
+from aegis_limits import MAX_SCENARIOS,SMT_QUERY_MS,SMT_DOCUMENT_SECONDS
 
 def literal(v):
     if type(v) is bool: return z3.BoolVal(v)
@@ -49,7 +50,7 @@ def model_for(registry, action, rules):
         if r["effect"]=="deny": denials.append((rid,p))
     permit=z3.And(z3.Or(*[p for _,p in grants]),*[p for _,p in restrictions],*[z3.Not(p) for _,p in denials])
     solver=z3.Solver()
-    solver.set(timeout=1000)
+    solver.set(timeout=SMT_QUERY_MS)
     solver.add(*constraints)
     return solver,symbols,permit,grants,restrictions,denials,local
 
@@ -58,7 +59,7 @@ def solve(solver,*conditions,deadline=None):
         remaining=int((deadline-time.monotonic())*1000)
         if remaining<=0:
             raise ValueError('SMT verification budget exhausted')
-        solver.set(timeout=min(1000,remaining))
+        solver.set(timeout=min(SMT_QUERY_MS,remaining))
     solver.push()
     try:
         solver.add(*conditions)
@@ -72,7 +73,7 @@ def verify(registry,rules):
     need(0<len(rules)<=MAX_RULES,"policy rule limit")
     for _,r in rules: validate_rule(r,registry)
     findings=[]
-    deadline=time.monotonic()+20
+    deadline=time.monotonic()+SMT_DOCUMENT_SECONDS
     for action in sorted(registry["tools"]):
         solver,symbols,permit,grants,restrictions,denials,local=model_for(registry,action,rules)
         if not local: continue
@@ -95,7 +96,7 @@ def verify(registry,rules):
 
 def scenarios(registry,rules,previous=None):
     examples={}
-    deadline=time.monotonic()+20
+    deadline=time.monotonic()+SMT_DOCUMENT_SECONDS
     # First guarantee every feasible action outcome and every privilege delta,
     # then spend the remaining review budget on per-rule conditions.
     for phase in ('coverage','conditions'):
@@ -125,7 +126,7 @@ def scenarios(registry,rules,previous=None):
             if sid in examples:
                 if label not in examples[sid]["labels"]: examples[sid]["labels"].append(label)
                 return
-            if len(examples)>=256:
+            if len(examples)>=MAX_SCENARIOS:
                 if mandatory: raise ValueError("mandatory scenario coverage exceeds limit")
                 return
             prior=None
@@ -142,9 +143,9 @@ def scenarios(registry,rules,previous=None):
                 _,_,old,_,_,_,_=model_for(registry,action,previous)
                 add(z3.And(permit,z3.Not(old)),"Privilege expansion: previously denied",mandatory=True)
                 add(z3.And(old,z3.Not(permit)),"Privilege reduction: previously allowed",mandatory=True)
-        elif len(examples)<256:
+        elif len(examples)<MAX_SCENARIOS:
             for rid,r,p in local:
-                if len(examples)>=256: break
+                if len(examples)>=MAX_SCENARIOS: break
                 add(p,rid+" condition true")
                 add(z3.Not(p),rid+" condition false")
     return list(examples.values())

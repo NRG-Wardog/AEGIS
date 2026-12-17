@@ -1,0 +1,39 @@
+"""Operator deployment budgets, never controlled by a request or policy text."""
+import os
+
+def setting(name,default,minimum=1,maximum=None):
+    raw=os.environ.get("AEGIS_"+name,str(default))
+    if not raw.isascii() or not raw.isdecimal() or len(raw)>15:
+        raise ValueError("Invalid AEGIS_"+name)
+    n=int(raw)
+    if n<minimum or (maximum is not None and n>maximum):
+        raise ValueError("Invalid AEGIS_"+name)
+    return n
+
+MAX_ACTIONS=setting("MAX_ACTIONS",512)
+MAX_RULES=setting("MAX_RULES",1024)
+MAX_SCENARIOS=setting("MAX_SCENARIOS",4096)
+MAX_SCHEMA_FIELDS=setting("MAX_SCHEMA_FIELDS",128)
+MAX_SCHEMA_DEPTH=setting("MAX_SCHEMA_DEPTH",16)
+DEFAULT_ARRAY_ITEMS=setting("DEFAULT_ARRAY_ITEMS",16)
+MAX_SYMBOLS=setting("MAX_SYMBOLS",4096)
+MAX_REGISTRY_BYTES=setting("MAX_REGISTRY_BYTES",16*1024*1024)
+MAX_MANIFEST_BYTES=setting("MAX_MANIFEST_BYTES",32*1024*1024)
+MAX_CATALOG_BYTES=setting("MAX_CATALOG_BYTES",64*1024*1024)
+MAX_SPEC_BYTES=setting("MAX_SPEC_BYTES",16*1024*1024)
+MAX_TARGETS=setting("MAX_TARGETS",128)
+MAX_DOCUMENT_CHARS=setting("MAX_DOCUMENT_CHARS",500_000)
+MAX_STUDIO_BODY=setting("MAX_STUDIO_BODY",16*1024*1024)
+MAX_JSON_BYTES=setting("MAX_JSON_BYTES",8*1024*1024)
+MAX_MCP_BYTES=setting("MAX_MCP_BYTES",8*1024*1024)
+MAX_REQUEST_BYTES=setting("MAX_REQUEST_BYTES",256*1024*1024,minimum=0)
+MAX_RESPONSE_BYTES=setting("MAX_RESPONSE_BYTES",0,minimum=0)
+MAX_BUFFERED_RESPONSE_BYTES=setting("MAX_BUFFERED_RESPONSE_BYTES",16*1024*1024)
+SPOOL_MEMORY_BYTES=setting("SPOOL_MEMORY_BYTES",1024*1024)
+SPOOL_QUOTA_BYTES=setting("SPOOL_QUOTA_BYTES",2*1024*1024*1024)
+UPLOAD_IDLE_SECONDS=setting("UPLOAD_IDLE_SECONDS",30)
+UPLOAD_TOTAL_SECONDS=setting("UPLOAD_TOTAL_SECONDS",600,minimum=0)
+BACKEND_IDLE_SECONDS=setting("BACKEND_IDLE_SECONDS",30)
+SMT_QUERY_MS=setting("SMT_QUERY_MS",2000)
+SMT_DOCUMENT_SECONDS=setting("SMT_DOCUMENT_SECONDS",120)
+COMPILER_SECONDS=setting("COMPILER_SECONDS",120)

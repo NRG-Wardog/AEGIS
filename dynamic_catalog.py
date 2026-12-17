@@ -3,6 +3,7 @@ import json
 import re
 from pathlib import Path
 from action_registry import sha
+from aegis_limits import MAX_MANIFEST_BYTES,MAX_TARGETS
 from generic_policy import need,load_registry,strict_json,NAME
 from rest_registry import origin,ROUTE
 from http_contract import validate_contract,segments,ingress_path,validate_routes
@@ -11,7 +12,7 @@ ID=re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,31}")
 HEX=re.compile(r"[0-9a-f]{64}")
 ENV=re.compile(r"[A-Z_][A-Z0-9_]{0,127}")
 
-def read_json(path,limit=2*1024*1024):
+def read_json(path,limit=MAX_MANIFEST_BYTES):
     with Path(path).open(encoding="utf-8") as f: raw=f.read(limit+1)
     need(len(raw)<=limit,"configuration too large")
     return strict_json(raw)
@@ -22,7 +23,7 @@ def targets(path):
     if isinstance(raw,dict) and "format" in raw:
         need(set(raw)=={"format","targets"} and raw["format"]=="aegis-adapters-v1","invalid adapter descriptor")
         raw=raw["targets"]
-    need(isinstance(raw,dict) and 0<len(raw)<=32,"invalid target inventory")
+    need(isinstance(raw,dict) and 0<len(raw)<=MAX_TARGETS,"invalid target inventory")
     for ident,t in raw.items():
         need(ID.fullmatch(ident) and isinstance(t,dict),"invalid target ID")
         kind=t.get("kind")

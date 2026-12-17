@@ -42,10 +42,10 @@ STATIC_FILES = {  # fixed allowlist: URL path -> (file, content type)
     "/samples/bank-policy.txt": (BASE_DIR / "samples" / "bank-policy.txt",
                                  "text/plain; charset=utf-8"),
 }
-MAX_DOCUMENT_CHARS = 50_000
-MAX_BODY_BYTES = 512 * 1024  # room for a full document after JSON escaping
-MAX_ANSWERS = 200
-MAX_CHOICES = 100
+from aegis_limits import MAX_DOCUMENT_CHARS,MAX_STUDIO_BODY,MAX_RULES
+MAX_BODY_BYTES = MAX_STUDIO_BODY
+MAX_ANSWERS = MAX_RULES*4
+MAX_CHOICES = MAX_RULES
 MAX_VALUE_CHARS = 500
 MAX_ID_CHARS = 64
 

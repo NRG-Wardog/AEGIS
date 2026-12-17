@@ -9,7 +9,7 @@ NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,127}")
 FIELD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 KINDS = {"boolean", "integer", "number", "string"}
 COMPARE = {"eq", "ne", "lt", "le", "gt", "ge"}
-MAX_RULES = 128
+from aegis_limits import MAX_RULES,MAX_ACTIONS,MAX_SCHEMA_FIELDS,MAX_REGISTRY_BYTES
 MAX_DEPTH = 16
 MAX_NODES = 256
 
@@ -68,7 +68,7 @@ def object_schema(raw):
          "unsupported object schema")
     props = raw.get("properties", {})
     required = raw.get("required", [])
-    need(isinstance(props, dict) and len(props) <= 32 and isinstance(required, list)
+    need(isinstance(props, dict) and len(props) <= MAX_SCHEMA_FIELDS and isinstance(required, list)
          and all(isinstance(k, str) for k in required) and set(required) == set(props)
          and len(required) == len(props), "only flat required primitive fields are supported")
     # Explicitly close the accepted request shape even if upstream accepts extra properties.
@@ -83,7 +83,7 @@ def load_registry(raw):
         tools, context = raw["tools"], object_schema(raw["contextSchema"])
     else:
         tools, context = raw, {}
-    need(isinstance(tools, dict) and 0 < len(tools) <= 48, "registry tool limit")
+    need(isinstance(tools, dict) and 0 < len(tools) <= MAX_ACTIONS, "registry tool limit")
     result = {}
     for name, spec in sorted(tools.items()):
         need(NAME.fullmatch(name) and isinstance(spec, dict) and set(spec) <= {"description", "inputSchema"},
@@ -96,8 +96,8 @@ def load_registry(raw):
 
 def read_registry(path):
     with open(path, encoding="utf-8") as file:
-        raw=file.read(1024*1024+1)
-        need(len(raw)<=1024*1024,"registry size limit")
+        raw=file.read(MAX_REGISTRY_BYTES+1)
+        need(len(raw)<=MAX_REGISTRY_BYTES,"registry size limit")
         return load_registry(strict_json(raw))
 
 def validate_values(spec, values):

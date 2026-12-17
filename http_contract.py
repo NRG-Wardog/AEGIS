@@ -14,7 +14,8 @@ from action_registry import sha
 METHODS={"GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS"}
 SEGMENT=re.compile(r"[A-Za-z0-9._~-]{1,128}")
 PARAM=re.compile(r"\{([A-Za-z_][A-Za-z0-9_]{0,63})\}")
-MAX_BODY=128*1024
+from aegis_limits import MAX_JSON_BYTES,MAX_SCHEMA_FIELDS,MAX_SPEC_BYTES
+MAX_BODY=MAX_JSON_BYTES
 RESERVED={"/mcp","/healthz","/readyz"}
 # Never allow a business header to influence routing, authentication, framing,
 # proxies, representation, or the trusted context.
@@ -74,7 +75,7 @@ def validate_contract(c):
     names=[PARAM.fullmatch(x).group(1) for x in parts if PARAM.fullmatch(x)]
     need(len(names)==len(set(names)),"duplicate template parameter")
     fields=c["fields"]
-    need(isinstance(fields,dict) and len(fields)<=32 and type(c["body"]) is bool,"invalid HTTP fields")
+    need(isinstance(fields,dict) and len(fields)<=MAX_SCHEMA_FIELDS and type(c["body"]) is bool,"invalid HTTP fields")
     seen=set()
     for alias,f in fields.items():
         need(FIELD.fullmatch(alias) and isinstance(f,dict) and set(f)=={"in","name","schema"},"invalid field binding")
@@ -172,8 +173,8 @@ def compile_contracts(doc,backend,context=None):
     return raw,contracts
 
 def read_contracts(path,backend,context=None):
-    with Path(path).open(encoding="utf-8") as f: raw=f.read(1024*1024+1)
-    need(len(raw)<=1024*1024,"OpenAPI size limit")
+    with Path(path).open(encoding="utf-8") as f: raw=f.read(MAX_SPEC_BYTES+1)
+    need(len(raw)<=MAX_SPEC_BYTES,"OpenAPI size limit")
     return compile_contracts(strict_json(raw),backend,context)
 
 def validate_routes(routes):

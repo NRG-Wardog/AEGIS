@@ -4,6 +4,7 @@ import re
 import time
 from functools import lru_cache
 from action_registry import canonical,sha
+from aegis_limits import COMPILER_SECONDS
 from generic_policy import validate_rule, field_types, summary, MAX_RULES, strict_json
 from .types import ambiguous, document_result, needs_info, ok, rephrase
 
@@ -151,7 +152,7 @@ def compile_document(document,registry,answers=None,choices=None,client=None):
     lines,ignored=partition(document)
     if len(lines)>MAX_RULES: raise ValueError("too many policy clauses")
     remote=client is not None and client.mode=="real"
-    deadline=time.monotonic()+25
+    deadline=time.monotonic()+COMPILER_SECONDS
     for i,source in enumerate(lines,1):
         rid="r"+str(i)
         scoped={a["id"]:a["value"] for a in answers or [] if a["rule_id"]==rid}

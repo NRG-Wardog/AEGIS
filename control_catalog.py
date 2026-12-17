@@ -10,6 +10,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 from action_registry import canonical, sha
+from aegis_limits import MAX_CATALOG_BYTES
 from generic_policy import need, strict_json, read_registry, validate_rule, decide, render_condition
 from policy_source import partition
 from policy_custody import verify_revision, public_key, active_revision, create_signature_table
@@ -120,8 +121,8 @@ def main():
         with a.artifact.open("x",encoding="utf-8") as f: json.dump(bundle,f,indent=2,ensure_ascii=False)
         version=bundle["revision"]
     else:
-        with a.artifact.open(encoding="utf-8") as f: raw=f.read(16*1024*1024+1)
-        need(len(raw)<=16*1024*1024,"artifact too large")
+        with a.artifact.open(encoding="utf-8") as f: raw=f.read(MAX_CATALOG_BYTES+1)
+        need(len(raw)<=MAX_CATALOG_BYTES,"artifact too large")
         bundle=strict_json(raw)
         if a.operation=="install":
             need(a.db is not None,"--db required")

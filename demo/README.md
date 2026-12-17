@@ -52,3 +52,7 @@ uses its offline path for reproducibility, independently of the agent mode.
    export; two receipts. Report PASS only if all assertions succeed.
 
 No whole-demo pass is claimed until a rehearsal actually runs.
+
+## Protocol-neutral extension
+
+Run `python demo/protocol_showcase.py --workspace ./policy-state/protocol-rehearsal` (or `--guided`) for the OpenAPI-backed HTTP bank, the signed portable control catalog and shared HTTP/MCP approval and enforcement. See ../REST_GUIDE.md. This extension is not a replacement for the prompt-driven demo.

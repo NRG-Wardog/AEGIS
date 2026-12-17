@@ -36,3 +36,9 @@ The backend must not be directly reachable by the agent. This local
 configuration is not a production isolation guarantee. Real provider
 identity, arbitrary OpenAPI operations, broader dataflow and transport
 qualification remain outside this candidate.
+
+## End-to-end demonstration
+
+    python demo/protocol_showcase.py --workspace ./policy-state/protocol-rehearsal
+
+Add --guided for real Studio review. The demo starts a private HTTP bank, compiles OpenAPI operations, publishes and exports the signed catalog, installs it into a separate deployment DB, and uses the same gateway over HTTP and MCP. It asserts that a pending MCP transfer can be approved and executed once through HTTP; modified amounts and cross-protocol replay are blocked. It verifies state and receipts and installs a second signed revision without restarting. The automated rehearsal uses a synthetic review oracle. This new transport test must be run before claiming E2E qualification.

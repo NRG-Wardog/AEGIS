@@ -84,8 +84,11 @@ class Harness:
     @property
     def gateway_url(self): return "http://127.0.0.1:"+str(self.gateway_port)
 
+    async def discover_actions(self):
+        return await discover(StdioServerParameters(command=self.backend[0],args=self.backend[1:]))
+
     async def setup(self):
-        raw=await discover(StdioServerParameters(command=self.backend[0],args=self.backend[1:]))
+        raw=await self.discover_actions()
         require(set(raw)==self.expected_tools,"unexpected MCP catalog")
         self.registry={"tools":raw,"contextSchema":{"type":"object","properties":{
             "subject":{"type":"string","enum":["demo-agent"]},"request_approved":{"type":"boolean"}},

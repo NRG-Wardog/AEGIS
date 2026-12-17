@@ -20,13 +20,18 @@ class Pacer:
 
 def middleware(app,ingress,egress):
     async def paced(scope,receive,send):
-        if scope["type"]!="http":return await app(scope,receive,send)
+        if scope["type"] not in ("http","websocket"):return await app(scope,receive,send)
+        def frame_bytes(event):
+            data=event.get("bytes")
+            return len(data) if data is not None else len((event.get("text") or "").encode("utf-8"))
         async def read():
             event=await receive()
             if event["type"]=="http.request":await ingress.charge(len(event.get("body",b"")))
+            elif event["type"]=="websocket.receive":await ingress.charge(frame_bytes(event))
             return event
         async def write(event):
             if event["type"]=="http.response.body":await egress.charge(len(event.get("body",b"")))
+            elif event["type"]=="websocket.send":await egress.charge(frame_bytes(event))
             await send(event)
         return await app(scope,read,write)
     return paced

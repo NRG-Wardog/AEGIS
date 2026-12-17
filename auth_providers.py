@@ -54,10 +54,18 @@ def auth_entries(path):
             need(set(item)==required and _text(item["subject"]) and _text(item["role"]),"invalid principal")
             secret_ref(item["secret"])
             if k=="basic":need(_text(item["username"]) and ":" not in item["username"],"invalid basic username")
-        elif k=="jwt_rs256":
-            need(set(item)=={"kind","issuer","audience","public_key","principals"},"invalid JWT provider")
-            need(_text(item["issuer"]) and _text(item["audience"]) and isinstance(item["public_key"],str) and Path(item["public_key"]).is_absolute(),"invalid JWT verifier")
+        elif k in ("jwt_rs256","jwt_jwks"):
+            key_name="public_key" if k=="jwt_rs256" else "jwks_file"
+            need(set(item)=={"kind","issuer","audience",key_name,"principals"},"invalid JWT provider")
+            need(_text(item["issuer"]) and _text(item["audience"]) and isinstance(item[key_name],str) and Path(item[key_name]).is_absolute(),"invalid JWT verifier")
             need(isinstance(item["principals"],dict) and item["principals"] and all(_text(k) and isinstance(v,dict) and set(v)=={"subject","role"} and _text(v["subject"]) and _text(v["role"]) for k,v in item["principals"].items()),"invalid JWT principal mapping")
+        elif k=="oauth2_introspection":
+            need(set(item)=={"kind","issuer","audience","introspection_url","client_id","secret","principals"},"invalid introspection provider")
+            need(all(_text(item[x]) for x in ("issuer","audience","client_id")),"invalid introspection identity")
+            u=urlsplit(item["introspection_url"])
+            need(u.scheme=="https" and bool(u.hostname) and not u.username and not u.password and not u.query and not u.fragment and bool(u.path),"HTTPS introspection endpoint required")
+            secret_ref(item["secret"])
+            need(isinstance(item["principals"],dict) and item["principals"] and all(_text(k) and isinstance(v,dict) and set(v)=={"subject","role"} and _text(v["subject"]) and _text(v["role"]) for k,v in item["principals"].items()),"invalid principal mapping")
         else:raise ValueError("unsupported authentication provider")
     return entries
 
@@ -71,13 +79,45 @@ def _jwt(token,item):
         return strict_json(base64.urlsafe_b64decode(s+"="*((-len(s))%4)).decode("utf-8"))
     header=decode(parts[0]);decode(parts[1])
     need(isinstance(header,dict) and header.get("alg")=="RS256" and set(header)<={"alg","typ","kid"},"unsupported JWT header")
-    with Path(item["public_key"]).open("rb") as f:key=f.read(65537)
-    need(len(key)<=65536,"JWT verifier key too large")
+    if item["kind"]=="jwt_jwks":
+        need(isinstance(header.get("kid"),str) and 0<len(header["kid"])<=128,"JWT key identifier required")
+        with Path(item["jwks_file"]).open("rb") as f:raw=f.read(1024*1024+1)
+        need(len(raw)<=1024*1024,"JWKS size budget")
+        jwks=strict_json(raw.decode("utf-8"))
+        need(isinstance(jwks,dict) and isinstance(jwks.get("keys"),list) and len(jwks["keys"])<=128,"invalid JWKS")
+        candidates=[j for j in jwks["keys"] if isinstance(j,dict) and j.get("kid")==header["kid"]]
+        need(len(candidates)==1,"missing or ambiguous JWKS key")
+        j=candidates[0]
+        need(j.get("kty")=="RSA" and j.get("alg","RS256")=="RS256" and j.get("use","sig")=="sig" and "d" not in j,"invalid signing key")
+        key=jwt.PyJWK.from_dict(j,algorithm="RS256").key
+    else:
+        with Path(item["public_key"]).open("rb") as f:key=f.read(65537)
+        need(len(key)<=65536,"JWT verifier key too large")
     claims=jwt.decode(token,key,algorithms=["RS256"],issuer=item["issuer"],audience=item["audience"],
                       options={"require":["exp","iat","iss","aud","sub"]})
     need(type(claims["iat"]) is int and 0<=claims["iat"]<=int(time.time()),"invalid issue time")
     p=item["principals"].get(claims["sub"])
     need(p is not None,"unmapped JWT principal")
+    return p,claims["iat"]
+
+def introspect(token,item):
+    """RFC7662, fail closed; no redirects, no token in URLs or logs."""
+    import httpx
+    need(isinstance(token,str) and 0<len(token)<=16384 and token.isascii() and all(32<ord(c)<127 for c in token),"invalid access token")
+    with httpx.Client(timeout=5,trust_env=False,follow_redirects=False,auth=httpx.BasicAuth(item["client_id"],read_secret(item["secret"]))) as client:
+        with client.stream("POST",item["introspection_url"],data={"token":token,"token_type_hint":"access_token"},headers={"Accept":"application/json","Accept-Encoding":"identity"}) as r:
+            need(r.status_code==200 and r.headers.get("content-encoding","identity")=="identity","introspection failed")
+            raw=bytearray()
+            for chunk in r.iter_bytes():
+                raw.extend(chunk);need(len(raw)<=65536,"introspection response too large")
+    claims=strict_json(raw.decode("utf-8"))
+    need(isinstance(claims,dict) and claims.get("active") is True and claims.get("iss")==item["issuer"],"inactive or wrong issuer")
+    aud=claims.get("aud")
+    need(aud==item["audience"] or isinstance(aud,list) and all(isinstance(x,str) for x in aud) and item["audience"] in aud,"wrong audience")
+    now=int(time.time())
+    need(type(claims.get("exp")) is int and claims["exp"]>now and type(claims.get("iat")) is int and 0<=claims["iat"]<=now,"invalid token lifetime")
+    p=item["principals"].get(claims.get("sub"))
+    need(p is not None,"unmapped introspected principal")
     return p,claims["iat"]
 
 def authenticate(headers,scope,*,config=None,legacy_token="",legacy_subject="agent"):
@@ -94,9 +134,10 @@ def authenticate(headers,scope,*,config=None,legacy_token="",legacy_subject="age
         kind=item["kind"]
         try:
             issued=None
-            if kind=="jwt_rs256":
+            if kind in ("jwt_rs256","jwt_jwks","oauth2_introspection"):
                 if not auth or not auth[0].startswith(b"Bearer "):continue
-                principal,issued=_jwt(auth[0][7:].decode("ascii"),item)
+                verifier=introspect if kind=="oauth2_introspection" else _jwt
+                principal,issued=verifier(auth[0][7:].decode("ascii"),item)
             else:
                 if kind=="api_key":
                     if not keys:continue

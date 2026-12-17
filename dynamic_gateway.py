@@ -60,13 +60,16 @@ class DynamicProxy:
     async def call(self,name,arguments):
         return await self.process(parse_mcp(name,arguments))
 
+    async def call_websocket(self,name,arguments):
+        return await self.process(parse_mcp(name,arguments),transport="websocket")
+
     def denied_event(self,event,action,version,reason,subject):
         try:
             self.audit.record(event,version,action,{},"DENY",reason,subject=subject)
         except (ValueError,TypeError,sqlite3.Error,OSError):
             pass
 
-    async def process(self,request,respond=None):
+    async def process(self,request,respond=None,transport=None):
         http=isinstance(request,HTTPRequest)
         identity=CURRENT.get()
         if self.require_identity and identity is None:
@@ -101,7 +104,7 @@ class DynamicProxy:
                         need(current==version and active["bindings"].get(action)==binding,"deployment changed; retry request")
                         need(self.target(binding)==target,"target changed during admission")
                         allowed,reason,pending=authorize(registry,rules,current,subject,action,args,
-                            self.authority,self.audit,event,context=lambda:resolve(registry["context"],subject,action,args,self.audit,"http" if http else "mcp",measured=measured))
+                            self.authority,self.audit,event,context=lambda:resolve(registry["context"],subject,action,args,self.audit,transport or ("http" if http else "mcp"),measured=measured))
                         recorded=True
                         if not allowed: return reject(403,reason,**({"request_id":pending} if pending else {}))
                         admitted=True
@@ -156,6 +159,7 @@ def main():
     p.add_argument("--auth-config",type=Path)
     p.add_argument("--client-ca",type=Path)
     p.add_argument("--http2",action="store_true")
+    p.add_argument("--websocket",action="store_true")
     a=p.parse_args()
     need(bool(a.tls_cert)==bool(a.tls_key),"TLS cert/key must be paired")
     need(not (a.http2 or a.client_ca) or bool(a.tls_cert),"HTTP/2 and mutual TLS require TLS")

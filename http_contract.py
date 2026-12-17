@@ -17,7 +17,7 @@ SEGMENT=re.compile(r"[A-Za-z0-9._~-]{1,128}")
 PARAM=re.compile(r"\{([A-Za-z_][A-Za-z0-9_]{0,63})\}")
 from aegis_limits import MAX_JSON_BYTES,MAX_SCHEMA_FIELDS,MAX_SPEC_BYTES,MAX_QUERY_BYTES
 MAX_BODY=MAX_JSON_BYTES
-RESERVED={"/mcp","/healthz","/readyz"}
+RESERVED={"/mcp","/healthz","/readyz","/ws"}
 # Never allow a business header to influence routing, authentication, framing,
 # proxies, representation, or the trusted context.
 FORBIDDEN_HEADERS={"host","authorization","proxy-authorization","cookie","content-length",

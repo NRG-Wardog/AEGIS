@@ -217,7 +217,10 @@ async def serve_http(app, args, proxy, *, rest_adapter=None):
     manager = StreamableHTTPSessionManager(app=app,stateless=True,json_response=True,
         security_settings=TransportSecuritySettings(enable_dns_rebinding_protection=True,
             allowed_hosts=hosts,allowed_origins=[]))
+    from aegis_limits import MAX_WS_MESSAGE_BYTES
     slots=asyncio.Semaphore(MAX_CONNECTIONS)
+    async def identify(headers,scope):
+        return await asyncio.to_thread(authenticate,headers,scope,config=auth_config,legacy_token=token,legacy_subject=getattr(proxy,"subject","agent"))
     async def boundary(scope,receive,send):
         if scope["type"]=="lifespan":
             while True:
@@ -226,7 +229,11 @@ async def serve_http(app, args, proxy, *, rest_adapter=None):
                 elif e["type"]=="lifespan.shutdown":
                     await send({"type":"lifespan.shutdown.complete"});return
         if scope["type"]=="websocket":
-            await send({"type":"websocket.close","code":1008});return
+            if not getattr(args,"websocket",False) or not hasattr(proxy,"call_websocket") or slots.locked():
+                await send({"type":"websocket.close","code":1008});return
+            from websocket_transport import handle
+            async with slots:await handle(scope,receive,send,proxy,identify,hosts)
+            return
         if scope["type"]!="http": return
         if slots.locked():return await Response("gateway busy",status_code=503)(scope,receive,send)
         async with slots:await authenticated_boundary(scope,receive,send)
@@ -234,7 +241,7 @@ async def serve_http(app, args, proxy, *, rest_adapter=None):
         headers={}
         for k,v in scope.get("headers",[]):headers.setdefault(k,[]).append(v)
         try:
-            identity=authenticate(headers,scope,config=auth_config,legacy_token=token,legacy_subject=getattr(proxy,"subject","agent"))
+            identity=await identify(headers,scope)
         except (ValueError,TypeError,OSError,KeyError,AttributeError):
             return await Response("unauthorized",status_code=401)(scope,receive,send)
         handle=CURRENT.set(identity)
@@ -309,7 +316,7 @@ async def serve_http(app, args, proxy, *, rest_adapter=None):
     from bandwidth import Pacer,middleware
     boundary=middleware(boundary,Pacer(INGRESS_BYTES_PER_SECOND),Pacer(EGRESS_BYTES_PER_SECOND))
     config=uvicorn.Config(boundary,host=args.http_host,port=args.http_port,
-        lifespan="off",access_log=False,limit_concurrency=MAX_CONNECTIONS,
+        lifespan="off",access_log=False,limit_concurrency=MAX_CONNECTIONS,ws_max_size=MAX_WS_MESSAGE_BYTES,
         timeout_keep_alive=5,log_level="warning",proxy_headers=False,
         ssl_certfile=str(args.tls_cert) if args.tls_cert else None,
         ssl_keyfile=str(args.tls_key) if args.tls_key else None)
@@ -321,6 +328,7 @@ async def serve_http(app, args, proxy, *, rest_adapter=None):
             h=Config();h.bind=[f"{args.http_host}:{args.http_port}"]
             h.certfile=str(args.tls_cert);h.keyfile=str(args.tls_key)
             h.alpn_protocols=["h2","http/1.1"];h.h2_max_concurrent_streams=MAX_CONNECTIONS
+            h.websocket_max_message_size=MAX_WS_MESSAGE_BYTES
             if getattr(args,"client_ca",None):
                 h.ca_certs=str(args.client_ca);h.verify_mode=ssl.CERT_REQUIRED
             await serve(boundary,h)

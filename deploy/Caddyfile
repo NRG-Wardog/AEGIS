@@ -1,0 +1,19 @@
+# Operator-supplied public hostname and certificate. Run only after configuring
+# AEGIS on private loopback port 8766. UDP/443 enables HTTP/3.
+{
+    servers {
+        protocols h1 h2 h3
+    }
+}
+{$AEGIS_PUBLIC_HOST} {
+    tls {$AEGIS_TLS_CERT} {$AEGIS_TLS_KEY}
+    reverse_proxy 127.0.0.1:8766 {
+        # AEGIS authenticates every call; proxy is transport termination only.
+        # AEGIS must allow the exact public Host, not wildcard arbitrary hosts.
+        header_up -X-Forwarded-For
+        header_up -X-Forwarded-Host
+        header_up -X-Forwarded-Proto
+        header_up -Forwarded
+        flush_interval -1
+    }
+}

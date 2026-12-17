@@ -10,3 +10,5 @@ hypercorn>=0.17,<0.19
 
 regex>=2024.11.6
 jsonschema>=4.23,<5
+
+websockets>=14,<17

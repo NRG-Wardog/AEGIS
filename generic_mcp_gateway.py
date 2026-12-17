@@ -232,7 +232,12 @@ async def serve_http(app, args, proxy, *, rest_adapter=None):
             if not getattr(args,"websocket",False) or not hasattr(proxy,"call_websocket") or slots.locked():
                 await send({"type":"websocket.close","code":1008});return
             from websocket_transport import handle
-            async with slots:await handle(scope,receive,send,proxy,identify,hosts)
+            contract=None
+            contract_path=getattr(args,"websocket_contract",None)
+            if contract_path is not None:
+                from websocket_contract import read_contract
+                contract=read_contract(contract_path)
+            async with slots:await handle(scope,receive,send,proxy,identify,hosts,contract=contract)
             return
         if scope["type"]!="http": return
         if slots.locked():return await Response("gateway busy",status_code=503)(scope,receive,send)

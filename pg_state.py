@@ -215,8 +215,29 @@ class PGState:
         need(type(limit) is int and 1<=limit<=100,"invalid history limit")
         with self.transaction() as db:
             st=self._status(db)
-            rows=db.execute("SELECT version,parent,digest,installed_ns FROM aegis.revisions ORDER BY version DESC LIMIT %s",(limit,)).fetchall()
-            return [{"version":r[0],"parent":r[1],"digest":r[2],"installed_ns":r[3],"active":r[0]==st["version"]} for r in rows]
+            rows=db.execute("SELECT version,parent,digest,installed_ns,bundle FROM aegis.revisions ORDER BY version DESC LIMIT %s",(limit,)).fetchall()
+            out=[]
+            for r in rows:
+                payload=strict_json(r[4])["payload"]
+                out.append({"version":r[0],"parent":r[1],"digest":r[2],"installed_ns":r[3],
+                            "active":r[0]==st["version"],"author":payload.get("author","unknown"),
+                            "rules":len(payload.get("rules",[])),"signed":True})
+            return out
+
+    def active_bundle(self):
+        with self.transaction() as db:
+            st=self._status(db)
+            need(st["version"]>0,"no approved shared policy")
+            row=db.execute("SELECT bundle FROM aegis.revisions WHERE version=%s",(st["version"],)).fetchone()
+            need(row is not None,"active shared revision missing")
+            return strict_json(row[0])
+
+    def revision_document(self,version):
+        need(type(version) is int and version>0,"invalid revision")
+        with self.transaction() as db:
+            row=db.execute("SELECT bundle FROM aegis.revisions WHERE version=%s",(version,)).fetchone()
+            need(row is not None,"unknown shared revision")
+            return strict_json(row[0])["payload"]["document"]
 
     def recent_decisions(self,limit=50):
         need(type(limit) is int and 1<=limit<=100,"invalid decision limit")
@@ -282,6 +303,46 @@ class PGState:
         db=self._db.get();need(db is not None,"shared clock requires admission")
         return now_ns(db)/1_000_000_000
 
+    CHECKPOINT_FORMAT="aegis-audit-checkpoint-v1"
+    def _checkpoint_tag(self,doc):
+        return hmac.new(self.key,b"AEGIS_CHECKPOINT_V1"+canonical(doc).encode(),hashlib.sha256).hexdigest()
+    def checkpoint_document(self):
+        with self.transaction() as db:
+            st=self._status(db)
+            seq,head=db.execute("SELECT audit_seq,audit_head FROM aegis.runtime WHERE slot=1").fetchone()
+            return {"format":self.CHECKPOINT_FORMAT,"version":st["version"],"digest":st["digest"],
+                    "audit_seq":seq,"audit_head":head}
+    def write_checkpoint(self,path):
+        # The checkpoint lives outside the database and is bound to the
+        # host-held audit key, so a restored database alone cannot bless a
+        # rollback or a truncated audit tail.
+        path=Path(path)
+        need(path.is_absolute() and path.parent.is_dir(),"absolute checkpoint path in an existing directory required")
+        doc=self.checkpoint_document()
+        body=canonical({**doc,"tag":self._checkpoint_tag(doc)})+"\n"
+        temp=path.with_suffix(path.suffix+".tmp")
+        fd=os.open(temp,os.O_CREAT|os.O_TRUNC|os.O_WRONLY,0o600)
+        with os.fdopen(fd,"w",encoding="utf-8") as f:f.write(body)
+        os.replace(temp,path)
+        return doc
+    def verify_checkpoint(self,path):
+        path=Path(path)
+        need(path.is_absolute() and path.is_file(),"provisioned absolute checkpoint required")
+        with path.open(encoding="utf-8") as f:raw=f.read(4097)
+        need(len(raw)<=4096,"checkpoint exceeds budget")
+        saved=strict_json(raw)
+        need(isinstance(saved,dict) and set(saved)=={"format","version","digest","audit_seq","audit_head","tag"}
+             and saved["format"]==self.CHECKPOINT_FORMAT,"invalid checkpoint")
+        doc={k:saved[k] for k in ("format","version","digest","audit_seq","audit_head")}
+        need(hmac.compare_digest(saved["tag"],self._checkpoint_tag(doc)),"checkpoint authentication failed")
+        current=self.checkpoint_document()
+        need(saved["version"]<=current["version"],"shared policy rolled back below checkpoint")
+        need(saved["audit_seq"]<=current["audit_seq"],"shared audit rolled back below checkpoint")
+        need(saved["audit_seq"]!=current["audit_seq"] or saved["audit_head"]==current["audit_head"],
+             "shared audit head replaced below checkpoint")
+        if saved["version"]==current["version"]:
+            need(saved["digest"]==current["digest"],"shared policy digest replaced at checkpoint version")
+        return current
     def verify_audit(self):
         with self.transaction() as db:
             seq=0;head=audit_chain.ZERO
@@ -305,6 +366,8 @@ def main():
     sub=p.add_subparsers(dest="command",required=True)
     for k in ("init","status","pending","verify-audit","history","decisions"):sub.add_parser(k)
     revoke=sub.add_parser("revoke");revoke.add_argument("ticket")
+    checkpoint=sub.add_parser("checkpoint");checkpoint.add_argument("--out",required=True,type=Path)
+    verifycp=sub.add_parser("verify-checkpoint");verifycp.add_argument("path",type=Path)
     install=sub.add_parser("install");install.add_argument("bundle",type=Path)
     review=sub.add_parser("review");review.add_argument("id");review.add_argument("--version",required=True,type=int)
     review.add_argument("--actor",required=True);review.add_argument("--decision",required=True,choices=("approve","reject"));review.add_argument("--ttl",type=int,default=60)
@@ -322,6 +385,8 @@ def main():
     elif a.command=="history":out=state.history()
     elif a.command=="decisions":out=state.recent_decisions()
     elif a.command=="revoke":out={"revoked":state.revoke(a.ticket)}
+    elif a.command=="checkpoint":out=state.write_checkpoint(a.out)
+    elif a.command=="verify-checkpoint":out=state.verify_checkpoint(a.path)
     elif a.command=="review":out=state.review(a.id,a.version,a.actor,a.decision=="approve",a.ttl)
     else:out=state.set_pause(a.command=="pause",a.expected,a.actor,a.reason)
     print(json.dumps(out,ensure_ascii=False))

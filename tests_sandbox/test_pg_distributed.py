@@ -207,6 +207,98 @@ class SharedAuthorityTests(unittest.TestCase):
         # Only the publication event survives; the lost admission left no trace.
         self.assertGreaterEqual(self.a.verify_audit()["events"], 1)
 
+    def test_independent_checkpoint_detects_rollback_and_tamper(self):
+        import json
+        self.activate()
+        self.a.record("checkpointed", 1, "target__read", {"amount": 1}, "DENY", "fixture", subject="alice")
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp).resolve() / "audit.checkpoint"
+            saved = self.a.write_checkpoint(path)
+            self.assertEqual(self.a.verify_checkpoint(path)["audit_seq"], saved["audit_seq"])
+            forged = json.loads(path.read_text()); forged["audit_seq"] += 1
+            path.write_text(json.dumps(forged))
+            with self.assertRaises(ValueError):
+                self.a.verify_checkpoint(path)
+            self.a.write_checkpoint(path)
+            with self.a.transaction() as db:
+                db.execute("UPDATE aegis.runtime SET audit_seq=0, audit_head=%s WHERE slot=1", ("0" * 64,))
+            with self.assertRaises(ValueError):
+                self.a.verify_checkpoint(path)
+
+    def test_studio_manages_the_shared_authority(self):
+        import base64
+        import json
+        import threading
+        from urllib.request import Request, urlopen
+        from cryptography.hazmat.primitives import serialization
+        import sys
+        studio_dir = str(Path(__file__).resolve().parents[1] / "chatbot")
+        sys.path.insert(0, studio_dir)  # Studio uses flat top-level imports
+        try:
+            import chatbot.server as studio
+            from config import Settings
+        finally:
+            sys.path.remove(studio_dir)
+        self.activate()
+        with tempfile.TemporaryDirectory(prefix="aegis-studio-pg-") as temp:
+            base = Path(temp)
+            signing = base / "signing.pem"
+            signing.write_bytes(self.key.private_bytes(serialization.Encoding.PEM,
+                serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+            audit = base / "audit.key"; audit.write_bytes(self.audit_key)
+            manifest = base / "candidate.json"
+            manifest.write_text(json.dumps(self.manifest), encoding="utf-8")
+            token = "studio-test-token-" + "x" * 16
+            env = {"AEGIS_STATE_DSN": DSN, "AEGIS_AUDIT_KEY": str(audit),
+                   "AEGIS_SIGNING_KEY": str(signing), "AEGIS_DEPLOYMENT_MANIFEST": str(manifest),
+                   "COMPILER_MODE": "real", "LLM_MODE": "offline",
+                   "AEGIS_AUTHOR_TOKEN": token, "AEGIS_AUTHOR_NAME": "operator",
+                   "POLICY_DB": str(base / "staging.sqlite")}
+            saved = {k: os.environ.get(k) for k in env}
+            os.environ.update(env)
+            server = None
+            try:
+                server = studio.make_server(Settings(compiler_mode="real", llm_mode="offline"), 0)
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                port = server.server_address[1]
+                auth = "Basic " + base64.b64encode(("operator:" + token).encode()).decode()
+
+                def call(path, body=None):
+                    request = Request("http://127.0.0.1:%d%s" % (port, path),
+                                      data=None if body is None else json.dumps(body).encode(),
+                                      headers={"Authorization": auth, "Host": "127.0.0.1:%d" % port,
+                                               **({} if body is None else {"Content-Type": "application/json"})})
+                    with urlopen(request, timeout=20) as response:
+                        return json.load(response)
+
+                status = call("/api/status")
+                self.assertEqual((status["authority"], status["active_version"]), ("postgresql", 1))
+                self.assertEqual(call("/api/operations")["authority"], "postgresql")
+                self.assertEqual([(h["version"], h["active"]) for h in call("/api/history")["revisions"]],
+                                 [(1, True)])
+                self.assertEqual(call("/api/control-catalog")["revision"], 1)
+                self.assertTrue(call("/api/audit")["verified"])
+                paused = call("/api/operations/pause", {"paused": True, "revision": 0, "reason": "studio test"})
+                self.assertTrue(paused["paused"])
+                self.assertTrue(self.b.status()["paused"])
+                self.assertTrue(call("/api/status")["paused"])
+                call("/api/operations/pause", {"paused": False, "revision": 1, "reason": "resume"})
+                compiled = call("/api/compile", {"document": "ALLOW target__read only if amount < 5"})
+                self.assertEqual(compiled["result"]["document_status"], "ready", compiled)
+                self.assertEqual(compiled["baseline_version"], 1)
+                receipt = call("/api/confirm", {"review_token": compiled["review_token"],
+                    "expectations": [{"id": e["id"], "outcome": e["outcome"]} for e in compiled["scenarios"]],
+                    "acknowledged_catalog": True, "acknowledged_ignored": True})
+                self.assertEqual((receipt["policy_version"], receipt["authority"]), (2, "postgresql"))
+                self.assertEqual(self.b.status()["version"], 2)
+            finally:
+                if server is not None:
+                    server.shutdown(); server.server_close()
+                for key, value in saved.items():
+                    if value is None: os.environ.pop(key, None)
+                    else: os.environ[key] = value
+
     def test_revocation_is_explicit_and_audited(self):
         self.activate()
         action, args = "target__write", {"note": "x"}

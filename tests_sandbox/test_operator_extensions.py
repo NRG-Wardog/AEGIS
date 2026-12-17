@@ -117,5 +117,64 @@ class ExtendedOperatorTests(unittest.TestCase):
             self.assertEqual(plan.rebuild(plan.project(args, {})), (args, {}))
 
 
+def string_registry():
+    return load_registry({"text": {"inputSchema": {"type": "object", "properties": {
+        "name": {"type": "string", "maxLength": 12},
+        "words": {"type": "array", "items": {"type": "string", "maxLength": 8}, "maxItems": 3}},
+        "required": ["name", "words"], "additionalProperties": False}}})
+
+
+class StringAndCollectionOperators(unittest.TestCase):
+    def setUp(self):
+        self.registry = string_registry()
+        self.rule = lambda condition: validate_rule(
+            {"action": "text", "effect": "allow_only", "condition": condition}, self.registry)
+    def decide(self, condition, **args):
+        args = {"name": "alpha", "words": [], **args}
+        return decide(self.registry, [("r1", self.rule(condition))], "text", args, {})[0]
+    def test_string_operators(self):
+        cases = [
+            (cmp("contains", field("arg.name"), value("lph")), {"name": "alpha"}, True),
+            (cmp("contains", field("arg.name"), value("zzz")), {"name": "alpha"}, False),
+            (cmp("starts_with", field("arg.name"), value("al")), {"name": "alpha"}, True),
+            (cmp("starts_with", field("arg.name"), value("ph")), {"name": "alpha"}, False),
+            (cmp("ends_with", field("arg.name"), value("ha")), {"name": "alpha"}, True),
+            (cmp("ends_with", field("arg.name"), value("al")), {"name": "alpha"}, False),
+            (cmp("ne", field("arg.name"), value("beta")), {"name": "alpha"}, True),
+            (cmp("ne", field("arg.name"), value("alpha")), {"name": "alpha"}, False),
+            (cmp("eq", {"length": field("arg.name")}, value(5)), {"name": "alpha"}, True),
+            (cmp("eq", {"length": field("arg.name")}, value(4)), {"name": "alpha"}, False),
+            (cmp("eq", {"count": "arg.words"}, value(2)), {"words": ["a", "b"]}, True),
+            (cmp("eq", {"count": "arg.words"}, value(0)), {"words": []}, True),
+            ({"op": "matches", "left": field("arg.name"), "right": value("a(l|m)[a-z]+")},
+             {"name": "alpha"}, True),
+            ({"op": "matches", "left": field("arg.name"), "right": value("a(l|m)[a-z]+")},
+             {"name": "beta"}, False),
+            ({"op": "in", "left": field("arg.name"), "values": ["alpha", "gamma"]},
+             {"name": "alpha"}, True),
+            ({"op": "in", "left": field("arg.name"), "values": ["beta", "gamma"]},
+             {"name": "alpha"}, False),
+        ]
+        for condition, args, expected in cases:
+            self.assertEqual(self.decide(condition, **args), expected, (condition, args))
+    def test_symbolic_agreement(self):
+        from generic_smt import verify, scenarios
+        for condition in [cmp("contains", field("arg.name"), value("a")),
+                          cmp("starts_with", field("arg.name"), value("a")),
+                          cmp("ends_with", field("arg.name"), value("a")),
+                          cmp("ne", field("arg.name"), value("alpha")),
+                          cmp("le", {"length": field("arg.name")}, value(6)),
+                          cmp("eq", {"count": "arg.words"}, value(1)),
+                          {"op": "matches", "left": field("arg.name"), "right": value("[a-z]+")}]:
+            rule = self.rule(condition)
+            self.assertFalse([f for f in verify(self.registry, [("r1", rule)]) if f["severity"] == "error"], condition)
+            examples = scenarios(self.registry, [("r1", rule)])
+            self.assertTrue(examples, condition)
+            for example in examples:
+                fixture = example["fixture"]
+                allowed = decide(self.registry, [("r1", rule)], "text", fixture["args"], fixture["context"])[0]
+                self.assertEqual(allowed, example["outcome"] == "ALLOW", (condition, fixture))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

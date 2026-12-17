@@ -121,10 +121,16 @@ def load_manifest(path):
     return m
 
 def changes(old,new):
-    a=old["bindings"] if old else {}
-    b=new["bindings"]
-    old_tools=old["registry"]["tools"] if old else {}
-    new_tools=new["registry"]["tools"]
-    return {"context_changed":bool(old and old["registry"]["contextSchema"]!=new["registry"]["contextSchema"]),
-            "added":sorted(set(b)-set(a)),"removed":sorted(set(a)-set(b)),
-            "changed":sorted(k for k in set(a)&set(b) if a[k]!=b[k] or old_tools[k]!=new_tools[k])}
+    from policy_evolution import classify,diff_manifests
+    diff=diff_manifests(old,new)
+    verdict=classify(diff)
+    renamed=diff["renamed"]
+    # Legacy keys keep their meaning: a rename still appears in both added and
+    # removed, and changed only lists actions that kept their name.
+    return {"context_changed":diff["context_changed"],
+            "added":sorted(set(diff["added"])|{item["to"] for item in renamed}),
+            "removed":sorted(set(diff["removed"])|{item["from"] for item in renamed}),
+            "changed":diff["changed"],
+            "renamed":renamed,
+            "classification":verdict["level"],
+            "reasons":verdict["reasons"]}

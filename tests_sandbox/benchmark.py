@@ -135,6 +135,40 @@ def catalog_section(rounds):
     return report
 
 
+def pg_section(iterations):
+    """Contention on the single shared-authority writer (real PostgreSQL)."""
+    import hashlib
+    import os
+    import threading
+    dsn = os.environ.get("AEGIS_TEST_DISPOSABLE_PG_DSN")
+    if not dsn:
+        return {"status": "SKIPPED", "reason": "AEGIS_TEST_DISPOSABLE_PG_DSN not set"}
+    import psycopg
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from pg_state import PGState
+    with psycopg.connect(dsn, autocommit=True) as db:
+        db.execute("DROP SCHEMA IF EXISTS aegis CASCADE")
+    state = PGState(dsn, Ed25519PrivateKey.generate().public_key(), hashlib.sha256(b"bench").digest())
+    state.provision()
+    report = {}
+    for workers in (1, 4, 8):
+        samples = []
+        lock = threading.Lock()
+        def work(index):
+            start = time.perf_counter()
+            state.record("bench-%d-%d" % (workers, index), None, "bench", {},
+                         "DENY", "benchmark", subject="bench")
+            elapsed = (time.perf_counter() - start) * 1000
+            with lock: samples.append(elapsed)
+        threads = [threading.Thread(target=work, args=(i,)) for i in range(iterations)]
+        for thread in threads: thread.start()
+        for thread in threads: thread.join()
+        report[str(workers)] = summarize(samples)
+    with psycopg.connect(dsn, autocommit=True) as db:
+        db.execute("DROP SCHEMA IF EXISTS aegis CASCADE")
+    return report
+
+
 async def live_section(calls, concurrency):
     from tests_sandbox.product_harness import Harness
     with tempfile.TemporaryDirectory(prefix="aegis-bench-live-") as temp:
@@ -171,6 +205,9 @@ def main():
     parser.add_argument("--calls", type=int, default=200)
     parser.add_argument("--concurrency", type=int, default=10)
     parser.add_argument("--live", action="store_true")
+    parser.add_argument("--pg", action="store_true")
+    parser.add_argument("--sections", default="admission,compile,smt,catalog",
+                        help="comma-separated subset of admission,compile,smt,catalog")
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
     report = {"schema": 1, "revision": None, "platform": platform.platform(),
@@ -183,16 +220,20 @@ def main():
                                                        text=True, timeout=5).strip())
     except (OSError, subprocess.SubprocessError):
         pass
-    report["admission"] = admission_section(args.iterations)
-    report["compile"] = compile_section(args.rounds)
-    report["smt"] = smt_section(args.rounds)
-    report["catalog"] = catalog_section(args.rounds)
+    selected = {x.strip() for x in args.sections.split(",") if x.strip()}
+    if "admission" in selected: report["admission"] = admission_section(args.iterations)
+    if "compile" in selected: report["compile"] = compile_section(args.rounds)
+    if "smt" in selected: report["smt"] = smt_section(args.rounds)
+    if "catalog" in selected: report["catalog"] = catalog_section(args.rounds)
+    if args.pg:
+        report["shared_postgres"] = pg_section(args.rounds * 4)
     if args.live:
         report["live"] = asyncio.run(live_section(args.calls, args.concurrency))
     report["finished"] = dt.datetime.now(dt.timezone.utc).isoformat()
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({k: v for k, v in report.items() if k in ("admission", "compile", "smt", "catalog", "live")}, indent=2))
+    print(json.dumps({k: v for k, v in report.items()
+                      if k in ("admission", "compile", "smt", "catalog", "shared_postgres", "live")}, indent=2))
     return 0
 
 

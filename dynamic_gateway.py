@@ -154,6 +154,9 @@ async def run(a):
         state=from_env(a.verify_key,a.audit_key,HighWater(a.watermark))
         state.status()
         state.verify_audit()
+        if a.audit_checkpoint is not None:
+            if a.audit_checkpoint.exists():state.verify_checkpoint(a.audit_checkpoint)
+            state.write_checkpoint(a.audit_checkpoint)
         proxy=DynamicProxy(state,a.targets,a.subject,state,state)
     else:
         require_runtime(a.authority_db,a.watermark,a.audit)
@@ -170,6 +173,8 @@ def main():
         p.add_argument("--"+name,required=True,type=Path)
     for name in ("db","audit","authority-db"):p.add_argument("--"+name,type=Path)
     p.add_argument("--pg-state",action="store_true",help="use AEGIS_STATE_DSN shared PostgreSQL authority")
+    p.add_argument("--audit-checkpoint",type=Path,
+                   help="independent keyed checkpoint outside the shared database")
     p.add_argument("--subject",required=True)
     p.add_argument("--http-port",type=int,default=8766)
     p.add_argument("--allowed-host",action="append",default=[])
@@ -180,8 +185,14 @@ def main():
     p.add_argument("--client-ca",type=Path)
     p.add_argument("--http2",action="store_true")
     p.add_argument("--websocket",action="store_true")
+    p.add_argument("--websocket-contract",type=Path,
+                   help="operator-owned declarative WS protocol contract")
     a=p.parse_args()
     need(bool(a.tls_cert)==bool(a.tls_key),"TLS cert/key must be paired")
+    need(a.websocket_contract is None or a.websocket,"WebSocket contract requires --websocket")
+    if a.websocket_contract is not None:
+        from websocket_contract import read_contract
+        read_contract(a.websocket_contract)
     need(not (a.http2 or a.client_ca) or bool(a.tls_cert),"HTTP/2 and mutual TLS require TLS")
     need(a.http_host in ("127.0.0.1","::1","localhost") or bool(a.tls_cert) and bool(a.allowed_host),"nonloopback listener requires TLS and explicit allowed hosts")
     need(0<len(a.subject)<=128,"invalid subject")

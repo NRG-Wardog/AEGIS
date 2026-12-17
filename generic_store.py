@@ -11,7 +11,8 @@ from generic_policy import validate_rule, need, decide
 from policy_store import active_snapshot
 from policy_custody import active_revision, assert_revision, create_signature_table, sign_revision, verify_revision, StaleReview
 
-def publish(path,document,result,registry,examples,expectations,*,expected_version=None,signer=None,author="local-operator",deployment=None):
+def build_payload(document,result,registry,examples,expectations,*,author="local-operator",deployment=None,signer=None):
+    """Validate a reviewed document and return the exact signed-payload body."""
     from generic_smt import verify
     from policy_scenarios import check_expectations
     from policy_source import check_coverage
@@ -41,6 +42,24 @@ def publish(path,document,result,registry,examples,expectations,*,expected_versi
         need(signer is not None,"dynamic publication requires signing")
         need(validate_manifest(deployment)==registry,"manifest does not match compiled registry")
         payload["deployment"]=deployment
+    return payload
+
+def signed_bundle(payload,version,parent,registry,signer):
+    """Detached signed envelope for the shared PostgreSQL authority."""
+    import base64
+    from policy_custody import message
+    from control_catalog import view
+    need(signer is not None and type(version) is int and type(parent) is int and version>parent>=0,
+         "invalid bundle lineage")
+    digest=sha(payload)
+    signature=signer.sign(message(version,digest,parent))
+    return {"format":"aegis-control-catalog-v1","revision":version,"parent":parent,
+            "digest":digest,"signature":base64.b64encode(signature).decode("ascii"),
+            "payload":payload,"catalog":view(payload,registry)}
+
+def publish(path,document,result,registry,examples,expectations,*,expected_version=None,signer=None,author="local-operator",deployment=None):
+    payload=build_payload(document,result,registry,examples,expectations,
+                          author=author,deployment=deployment,signer=signer)
     path=Path(path).resolve()
     path.parent.mkdir(parents=True,exist_ok=True)
     with closing(sqlite3.connect(path,timeout=5)) as db:
@@ -70,12 +89,39 @@ def previous_rules(path, registry, expected_version, verifier=None):
         verify_revision(row,verifier)
         payload=json.loads(row[1])
         need(sha(payload)==row[2],"invalid previous policy")
-        if payload.get("schema")!=2 or payload.get("registry_sha256")!=sha(registry):
+        if payload.get("schema")!=2:
             # Different schemas cannot be compared soundly in the current language.
             return None
         rules=payload["rules"]
-        for _,r in rules: validate_rule(r,registry)
-        return rules
+        if payload.get("registry_sha256")==sha(registry):
+            for _,r in rules: validate_rule(r,registry)
+            return rules
+        # The catalog changed. Reuse only rules whose action change is
+        # compatible; everything else is dropped so it cannot execute against
+        # a widened schema.
+        deployment=payload.get("deployment")
+        if not isinstance(deployment,dict) or not isinstance(deployment.get("registry"),dict):
+            return None
+        from generic_policy import load_registry
+        from policy_evolution import diff_registries,reuse_decision
+        try:
+            old_registry=load_registry(deployment["registry"])
+        except (ValueError,KeyError,TypeError):
+            return None
+        if sha(old_registry)!=payload["registry_sha256"]:
+            return None
+        decisions=reuse_decision(diff_registries(old_registry,registry),rules)["actions"]
+        reusable=[]
+        for rid,rule in rules:
+            decision=decisions.get(rule["action"])
+            if decision is None or decision["decision"]!="reusable":
+                continue
+            try:
+                validate_rule(rule,registry)
+            except ValueError:
+                continue
+            reusable.append([rid,rule])
+        return reusable or None
 
 class GenericLive:
     def __init__(self,path,*,verifier=None,watermark=None):

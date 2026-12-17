@@ -133,28 +133,112 @@ class ConditionParser:
         if self.peek() is not None: raise ValueError("unparsed condition")
         return out
 
+def stem(word):
+    word=word.lower()
+    for suffix in ("ing","ed","es","s"):
+        if len(word)>len(suffix)+2 and word.endswith(suffix): return word[:-len(suffix)]
+    return word
+
+def operation_tokens(name):
+    operation=name.split("__",1)[1] if "__" in name else name
+    return [x for x in re.split(r"[_.]",operation.lower()) if x]
+
+def matching_actions(text,tools):
+    words={stem(x) for x in re.findall(r"[A-Za-z0-9]+",text.lower())}
+    return sorted(name for name in tools if all(stem(t) in words for t in operation_tokens(name)))
+
+def hint(source,registry):
+    """Focused, bounded question for a clause the offline grammar cannot map."""
+    tools=registry["tools"];matches=matching_actions(source,tools)
+    if re.search(r"\bexcept\b",source,re.I):
+        return ("Exceptions cannot be represented inside one rule. Split the exception into its own "
+                "clause (for example a separate ALLOW with an explicit condition) and name the field it changes.")
+    if len(matches)==1:
+        action=matches[0]
+        fields=", ".join(sorted(field_types(registry,action))[:8])
+        return ("Matched operation '"+action+"' but could not map the whole clause to an explicit "
+                "condition. Registered fields: "+fields+". Rewrite as, for example, ALLOW "+action+
+                " only if arg.field >= 0, and split exceptions into their own clause.")
+    if matches:
+        return ("This clause could refer to several operations ("+", ".join(matches[:8])+"). "
+                "Name exactly one operation and its explicit fields.")
+    return ("No registered operation was recognized. Available operations include: "+
+            ", ".join(sorted(tools)[:8])+". Name one operation and an explicit condition over its fields.")
+
+def prose_condition(text,action,registry):
+    """Conservative controlled-prose extraction: only explicit, registered facts.
+
+    Returns a typed predicate or None. Never guesses a field: an ambiguous
+    noun or enum literal returns None and the clause asks for clarification.
+    """
+    from schema_tree import layout
+    plan=layout(registry,action);types=field_types(registry,action)
+    parts=[]
+    numeric=re.compile(r"\b(amounts?|values?|totals?|salaries|salary|limits?)\s+(below|under|less than|at most|no more than|up to|above|over|greater than|more than|at least|no less than)\s+\$?([0-9][0-9,]*(?:\.[0-9]+)?)",re.I)
+    for m in numeric.finditer(text):
+        noun,word,raw=m.group(1),m.group(2).lower(),m.group(3).replace(",","")
+        wanted=stem(noun)
+        fields=[k for k,t in types.items() if t in ("integer","number") and stem(k.rsplit(".",1)[-1])==wanted]
+        if len(fields)!=1: return None
+        value=float(raw) if "." in raw else int(raw)
+        op=("lt" if word in ("below","under","less than") else "le" if word in ("at most","no more than","up to")
+            else "gt" if word in ("above","over","greater than","more than") else "ge")
+        parts.append({"op":op,"left":{"field":fields[0]},"right":{"value":value}})
+    if re.search(r"\b(?:after|once|when|if|provided)\b[^.]*\b(?:human|operator|manager|reviewer)\b[^.]*\b(?:approv|authoriz|review)",text,re.I) \
+            or re.search(r"\bhuman approval\b|\bapproved by a human\b",text,re.I):
+        if "ctx.request_approved" not in types: return None
+        parts.append({"op":"eq","left":{"field":"ctx.request_approved"},"right":{"value":True}})
+    for literal in {x.lower() for x in re.findall(r"[A-Za-z][A-Za-z0-9_-]{1,31}",text)}:
+        fields=[k for k,(spec,_) in plan.slots.items()
+                if isinstance(spec.get("enum"),list) and literal in [str(v).lower() for v in spec["enum"]]]
+        if len(fields)==1 and not any(p.get("left",{}).get("field")==fields[0] for p in parts):
+            parts.append({"op":"eq","left":{"field":fields[0]},"right":{"value":plan.slots[fields[0]][0]["enum"][[str(v).lower() for v in plan.slots[fields[0]][0]["enum"]].index(literal)]}})
+        elif len(fields)>1: return None
+    if not parts: return None
+    return parts[0] if len(parts)==1 else {"op":"and","args":parts}
+
 def local_parse(source,registry):
     s=source.strip().removesuffix(".")
     m=re.fullmatch(r"(?:Agents? (?:may|can) (?:call|use)|ALLOW|DENY|REQUIRE|ALLOW_ONLY|Agents? (?:must not|must never|cannot) (?:call|use))\s+(.+?)(?:\s+(only if|unless|if)\s+(.+))?",s,re.I)
-    if not m: return None
+    prose=False
+    if not m:
+        m=re.fullmatch(r"(.+?)(?:\s+(only if|unless|if)\s+(.+))?",s,re.I)
+        if not m: return None
+        prose=True
     target,qualifier,condition=m.groups()
+    q=(qualifier or "").lower()
     target=target.strip().strip(chr(96))
     nlp,matcher=language(tuple(registry["tools"]))
     doc=nlp(target)
     names={nlp.vocab.strings[mid] for mid,start,end in matcher(doc) if start==0 and end==len(doc)}
-    if len(names)!=1: return None
-    action=next(iter(names))
-    prefix=s[:m.start(1)].strip().lower()
-    effect=("deny" if prefix=="deny" or any(x in prefix for x in ("must not","must never","cannot"))
-            else "require" if prefix=="require" else "allow_only" if prefix=="allow_only" else "allow")
-    q=(qualifier or "").lower()
-    if q=="only if":
-        if effect!="allow": return None
-        effect="allow_only"
-    if q=="unless" and effect!="deny": return None
+    if len(names)==1: action=next(iter(names))
+    else:
+        matches=matching_actions(target,registry["tools"])
+        if len(matches)!=1: return None
+        action=matches[0]
+    if prose and condition is None:
+        condition=prose_condition(s,action,registry)
+    # A restrictive modal without a mapped condition would silently become an
+    # unconditional grant; exceptions cannot be represented in one rule.
+    if (not condition and re.search(r"\b(?:only|except|without)\b",target,re.I)) or re.search(r"\bexcept\b",s,re.I):
+        return None
+    if prose:
+        lower=s.lower()
+        if re.search(r"\b(?:must not|must never|cannot|can not|may not|never|prohibited|forbidden|not permitted|not allowed|denied)\b",lower): effect="deny"
+        elif re.search(r"\b(?:must|required|requires)\b",lower): effect="require"
+        elif re.search(r"\bonly\b",lower): effect="allow_only"
+        else: effect="allow"
+    else:
+        prefix=s[:m.start(1)].strip().lower()
+        effect=("deny" if prefix=="deny" or any(x in prefix for x in ("must not","must never","cannot"))
+                else "require" if prefix=="require" else "allow_only" if prefix=="allow_only" else "allow")
+        if q=="only if":
+            if effect!="allow": return None
+            effect="allow_only"
+        if q=="unless" and effect!="deny": return None
     if effect in ("require","allow_only") and not condition: return None
-    # Controlled English comparison synonyms, outside quoted strings.
-    if condition:
+    if isinstance(condition,str):
+        # Controlled English comparison synonyms, outside quoted strings.
         parts=re.split(r'("(?:\\.|[^"\\])*")',condition)
         phrases=[(r"\bis at most\b","<="),(r"\bis at least\b",">="),(r"\bis less than\b","<"),
                  (r"\bis greater than\b",">"),(r"\bis below\b","<"),(r"\bis above\b",">"),
@@ -163,7 +247,8 @@ def local_parse(source,registry):
             for pattern,replacement in phrases: parts[i]=re.sub(pattern,replacement,parts[i],flags=re.I)
         predicate=ConditionParser("".join(parts),field_types(registry,action)).parse()
         if q=="unless": predicate={"op":"not","arg":predicate}
-    else: predicate=True
+    elif condition is None: predicate=True
+    else: predicate=condition  # already a typed predicate from controlled prose
     return validate_rule({"effect":effect,"action":action,"condition":predicate},registry)
 
 def model_parse(source,registry,client,answers,timeout=20):
@@ -214,7 +299,7 @@ def compile_document(document,registry,answers=None,choices=None,client=None):
             ir={"kind":"generic","params":p,"source":source}
             opts.append({"id":sha(ir)[:24],"ir":ir,"summary":summary(p)})
         if not opts:
-            result=needs_info([{"id":"rephrase","question":"Could not map the whole clause. Rewrite using a registered action and explicit fields, e.g. ALLOW action only if arg.field >= 0. No policy was inferred."}])
+            result=needs_info([{"id":"rephrase","question":hint(source,registry)}])
         elif len(opts)>1:
             selected=next((o for o in opts if o["id"]==choice),None)
             result=ok(selected["ir"],selected["summary"]) if selected else ambiguous(opts)

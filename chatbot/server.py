@@ -171,6 +171,15 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         return False
 
+    def _pg(self):
+        return getattr(self.server, "pg_state", None)
+
+    def _active_version(self) -> int:
+        shared = self._pg()
+        if shared is not None:
+            return shared.status()["version"]
+        return read_revision(self.server.policy_db) if self.server.settings.compiler_mode == "real" else 0
+
     def _check_host(self) -> None:
         # Blocks DNS-rebinding: only requests addressed to this local server are served.
         if self.headers.get("Host", "") not in self._origins():
@@ -235,33 +244,71 @@ class Handler(BaseHTTPRequestHandler):
             })
             return
         if path == "/api/status":
-            version=read_revision(self.server.policy_db) if self.server.settings.compiler_mode=="real" else 0
+            shared=self._pg()
+            version=self._active_version()
+            extra={}
+            if shared is not None:
+                state=shared.status()
+                extra={"authority":"postgresql","paused":state["paused"],
+                       "authority_revision":state["revision"],"authority_reason":state["reason"]}
+            else:
+                extra={"authority":"sqlite"}
             return self._send_json(200,{"active_version":version,
                 "signed_authoring":self.server.policy_signer is not None,
                 "llm_status":self.server.llm.availability,
-                "catalog_size":len(self.server.registry["tools"]) if self.server.registry else None})
+                "catalog_size":len(self.server.registry["tools"]) if self.server.registry else None,**extra})
         if path == "/api/history" and self.server.registry is not None:
+            shared=self._pg()
+            if shared is not None:
+                return self._send_json(200,{"revisions":shared.history(),"authority":"postgresql"})
             from generic_store import history
             verifier=self.server.policy_signer.public_key() if self.server.policy_signer else None
-            return self._send_json(200,{"revisions":history(self.server.policy_db,verifier)})
-        if path == "/api/operations" and self.server.operations is not None:
+            return self._send_json(200,{"revisions":history(self.server.policy_db,verifier),"authority":"sqlite"})
+        if path == "/api/operations" and (self.server.operations is not None or self._pg() is not None):
+            shared=self._pg()
+            if shared is not None:
+                state=shared.status()
+                pending=[{**item,"created":item["created_ns"]/1e9,"expires":item["expires_ns"]/1e9}
+                         for item in shared.pending()]
+                control={"paused":state["paused"],"revision":state["revision"],
+                         "reason":state["reason"],"changed":state["changed_ns"]/1e9}
+                return self._send_json(200,{"control":control,"pending":pending,
+                    "policy_version":state["version"],"authority":"postgresql"})
             version=read_revision(self.server.policy_db)
             return self._send_json(200,{"control":self.server.operations.status(),
-                "pending":self.server.operations.pending(version),"policy_version":version})
-        if path == "/api/audit" and self.server.audit_db is not None:
+                "pending":self.server.operations.pending(version),"policy_version":version,"authority":"sqlite"})
+        if path == "/api/audit" and (self.server.audit_db is not None or self._pg() is not None):
+            shared=self._pg()
+            if shared is not None:
+                try:
+                    chain=shared.verify_audit();verified=True;detail=chain
+                except Exception as exc:
+                    verified=False;detail={"error":type(exc).__name__}
+                decisions=[{**d,"policy_version":d["version"]} for d in shared.recent_decisions()]
+                return self._send_json(200,{"decisions":decisions,"verified":verified,
+                    "checkpoint":detail,"authority":"postgresql"})
             from audit_view import recent_decisions
             return self._send_json(200,{"decisions":recent_decisions(self.server.audit_db),
                 "verified":False,"note":"Read-only operational projection; use the separate HMAC verifier for integrity evidence."})
         if path == "/api/deployment" and self.server.manifest_path:
             from dynamic_catalog import load_manifest,changes
-            from dynamic_store import DynamicLive
             candidate=load_manifest(self.server.manifest_path)
             active=None
-            if read_revision(self.server.policy_db):
-                with DynamicLive(self.server.policy_db,self.server.policy_signer.public_key()).admission() as (_,_,_,active):
-                    pass
+            shared=self._pg()
+            if self._active_version():
+                if shared is not None:
+                    active=shared.active_bundle()["payload"].get("deployment")
+                else:
+                    from dynamic_store import DynamicLive
+                    with DynamicLive(self.server.policy_db,self.server.policy_signer.public_key()).admission() as (_,_,_,active):
+                        pass
             return self._send_json(200,{"candidate":candidate,"changes":changes(active,candidate)})
         if path == "/api/control-catalog" and self.server.registry is not None and self.server.policy_signer is not None:
+            shared=self._pg()
+            if shared is not None:
+                try: bundle=shared.active_bundle()
+                except ValueError as exc: raise BadRequest(409,"No valid signed catalog available") from exc
+                return self._send_json(200,bundle)
             from control_catalog import export_active
             try:
                 if self.server.manifest_path:
@@ -315,6 +362,32 @@ class Handler(BaseHTTPRequestHandler):
                     raise BadRequest(409, "Scenario expectations disagree with the compiled policy. Revise the rules.")
                 self.server.reviews.pop(token)
             with self.server.compiler_lock:
+                gates = entry[7] if len(entry) > 7 else None
+                if gates is not None:
+                    if gates.get("blocked"):
+                        raise BadRequest(409, "Catalog change blocks activation for: " + ", ".join(gates["blocked"]))
+                    if not gates.get("allowed") and body.get("acknowledged_expansion") is not True:
+                        raise BadRequest(400, "Explicit privilege-expansion review required")
+                shared=self._pg()
+                if shared is not None:
+                    if entry[6] is None:
+                        raise BadRequest(409,"shared authority requires a deployment manifest")
+                    if body.get("acknowledged_catalog") is not True:
+                        raise BadRequest(400,"Explicit catalog review required")
+                    if entry[4]!=shared.status()["version"]:
+                        raise BadRequest(409,"Shared policy changed; compile and review again")
+                    from generic_store import build_payload, signed_bundle
+                    try:
+                        payload=build_payload(entry[1],entry[2],entry[5],entry[3],body["expectations"],
+                                              author=self.server.author_name,deployment=entry[6],
+                                              signer=self.server.policy_signer)
+                        bundle=signed_bundle(payload,entry[4]+1,entry[4],entry[5],self.server.policy_signer)
+                        version=shared.install(bundle)
+                    except ValueError as exc:
+                        raise BadRequest(409,"Shared publication rejected: "+str(exc)) from None
+                    self._send_json(200, {"policy_version": version, "authority": "postgresql",
+                                          "message": "Approved policy installed in the shared PostgreSQL authority."})
+                    return
                 if self.server.registry is not None:
                     from generic_store import publish
                     if self.server.manifest_path:
@@ -330,7 +403,7 @@ class Handler(BaseHTTPRequestHandler):
                     from policy_store import publish
                     version = publish(self.server.policy_db, entry[1], entry[2],
                                       scenarios=entry[3], expectations=body["expectations"], expected_version=entry[4])
-            self._send_json(200, {"policy_version": version,
+            self._send_json(200, {"policy_version": version, "authority": "sqlite",
                                   "message": "Approved policy saved. The DB-backed gateway checks the active version at each new admission."})
             return
         document = _check_document(body)
@@ -343,13 +416,17 @@ class Handler(BaseHTTPRequestHandler):
                 from dynamic_catalog import load_manifest,validate_manifest,changes
                 candidate=load_manifest(self.server.manifest_path)
                 registry=validate_manifest(candidate)
-                from dynamic_store import DynamicLive
                 active=None
-                if read_revision(self.server.policy_db):
-                    with DynamicLive(self.server.policy_db,self.server.policy_signer.public_key()).admission() as (_,_,_,active):
-                        pass
+                shared=self._pg()
+                if self._active_version():
+                    if shared is not None:
+                        active=shared.active_bundle()["payload"].get("deployment")
+                    else:
+                        from dynamic_store import DynamicLive
+                        with DynamicLive(self.server.policy_db,self.server.policy_signer.public_key()).admission() as (_,_,_,active):
+                            pass
                 catalog_changes=changes(active,candidate)
-            baseline = read_revision(self.server.policy_db) if self.server.settings.compiler_mode == "real" else 0
+            baseline = self._active_version()
             if self.server.registry is not None:
                 from adapter import generic, check_response
                 from adapter.types import failure
@@ -360,15 +437,23 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 result = compile_document(document, answers, choices)
             scenarios = []
+            catalog_gates = None
             if self.server.settings.compiler_mode == "real" and result["document_status"] == "ready":
                 from policy_scenarios import generate_scenarios
                 try:
                     if self.server.registry is not None:
                         from generic_smt import scenarios as generic_scenarios
                         from generic_store import previous_rules
+                        from action_registry import sha
                         verifier=self.server.policy_signer.public_key() if self.server.policy_signer else None
-                        previous=previous_rules(self.server.policy_db,registry,baseline,verifier)
-                        if catalog_changes and catalog_changes["changed"]: previous=None
+                        shared=self._pg()
+                        if shared is not None:
+                            previous=[]
+                            if baseline:
+                                payload=shared.active_bundle()["payload"]
+                                previous=payload["rules"] if payload.get("registry_sha256")==sha(registry) else None
+                        else:
+                            previous=previous_rules(self.server.policy_db,registry,baseline,verifier)
                         if previous is None:
                             result["policy_findings"].append({"severity":"warning","kind":"schema_change",
                                 "rules":[r["id"] for r in result["rules"]],
@@ -378,6 +463,36 @@ class Handler(BaseHTTPRequestHandler):
                         scenarios = generate_scenarios([(r["id"], r["result"]["ir"]) for r in result["rules"]])
                     if not scenarios:
                         raise ValueError("no scenario witnesses")
+                    changed_catalog = bool(catalog_changes and (catalog_changes["added"] or catalog_changes["removed"]
+                        or catalog_changes["changed"] or catalog_changes.get("renamed") or catalog_changes["context_changed"]))
+                    if changed_catalog:
+                        from policy_evolution import affected_rules, diff_manifests, expansion_gate
+                        typed = [(r["id"], r["result"]["ir"]["params"]) for r in result["rules"] if r["result"]["status"] == "ok"]
+                        if active is not None and previous is not None:
+                            old_registry = validate_manifest(active)
+                            catalog_diff = diff_manifests(active, candidate)
+                            gates = {action: expansion_gate(action, catalog_diff, previous, typed,
+                                        old_registry=old_registry, new_registry=registry)
+                                     for action in sorted({rule["action"] for _, rule in typed})}
+                            catalog_gates = {"available": True,
+                                "allowed": all(g["allowed"] for g in gates.values()),
+                                "blocked": sorted(a for a, g in gates.items() if g["status"] == "blocked"),
+                                "expansion": sorted(a for a, g in gates.items()
+                                                    if g["status"] in ("expansion_witness", "inconclusive")),
+                                "gates": gates}
+                            impact = affected_rules(typed, catalog_diff)
+                        else:
+                            impact = None
+                            catalog_gates = {"available": False, "allowed": False, "blocked": [],
+                                "expansion": [], "reason": "no compatible baseline for expansion analysis"}
+                        result["policy_findings"].append({
+                            "severity": "error" if catalog_gates["blocked"] else "warning",
+                            "kind": "catalog_evolution",
+                            "rules": (impact or {}).get("affected_ids", []),
+                            "message": ("Catalog evolution: " + str(catalog_changes.get("classification", "unknown")) +
+                                ". Affected rules: " + (", ".join((impact or {}).get("affected_ids", [])) or "none") +
+                                ". Blocked actions: " + (", ".join(catalog_gates["blocked"]) or "none") +
+                                ". Possible expansion: " + (", ".join(catalog_gates["expansion"]) or "none") + ".")})
                 except (ValueError, RuntimeError):
                     result["document_status"] = "incomplete"
                     result["policy_findings"].append({"severity": "error", "kind": "scenario_verification",
@@ -391,7 +506,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.reviews = {k: v for k, v in self.server.reviews.items() if v[0] > now}
                 if len(self.server.reviews) >= 64:
                     self.server.reviews.pop(next(iter(self.server.reviews)))
-                self.server.reviews[token] = (now + 1800, document, result, scenarios, baseline, registry, candidate)
+                self.server.reviews[token] = (now + 1800, document, result, scenarios, baseline, registry, candidate, catalog_gates)
         # Status is security-relevant; do not let model prose imply approval.
         if self.server.settings.compiler_mode=="real":
             from llm import FIXED_MESSAGES
@@ -402,6 +517,7 @@ class Handler(BaseHTTPRequestHandler):
                               "llm_status": self.server.llm.availability,
                               "baseline_version": baseline,
                               "catalog_changes":catalog_changes,
+                              "catalog_gates":catalog_gates,
                               "confirmation_required": self.server.settings.compiler_mode == "real",
                               "message": message})
 
@@ -412,9 +528,13 @@ class Handler(BaseHTTPRequestHandler):
         from generic_policy import decide, need
         verifier=self.server.policy_signer.public_key() if self.server.policy_signer else None
         from contextlib import contextmanager
+        shared=self._pg()
         @contextmanager
         def active():
-            if self.server.manifest_path:
+            if shared is not None:
+                with shared.admission() as (v,reg,rules,deployment):
+                    yield v,reg,rules
+            elif self.server.manifest_path:
                 from dynamic_store import DynamicLive
                 with DynamicLive(self.server.policy_db,verifier).admission() as (v,reg,rules,_):
                     yield v,reg,rules
@@ -424,7 +544,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path=="/api/history/load":
                 need(set(body)=={"version"},"invalid request")
-                doc=revision_document(self.server.policy_db,body["version"],verifier)
+                doc=(shared.revision_document(body["version"]) if shared is not None
+                     else revision_document(self.server.policy_db,body["version"],verifier))
                 return self._send_json(200,{"document":doc,"version":body["version"]})
             if path=="/api/simulate":
                 need(set(body)=={"action","args","context"},"invalid simulation")
@@ -433,13 +554,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_json(200,{"outcome":"ALLOW" if allowed else "DENY","reason":reason,
                     "policy_version":v,"simulation_only":True})
             ops=self.server.operations
-            if ops is None:
+            if ops is None and shared is None:
                 raise BadRequest(404,"operator control not configured")
             if path=="/api/operations/pause":
                 need(set(body)=={"paused","revision","reason"},"invalid control request")
-                return self._send_json(200,ops.set_pause(body["paused"],body["revision"],
-                                                       self.server.author_name,body["reason"]))
+                control=shared if shared is not None else ops
+                return self._send_json(200,control.set_pause(body["paused"],body["revision"],
+                                                            self.server.author_name,body["reason"]))
             need(set(body)=={"id","version","approve"},"invalid review")
+            if shared is not None:
+                return self._send_json(200,shared.review(body["id"],body["version"],
+                                                        self.server.author_name,body["approve"]))
             with active() as (v,reg,rules):
                 need(v==body["version"],"policy changed")
                 def check(subject,action,args,snapshot):
@@ -497,11 +622,31 @@ def make_server(settings: Settings, port: int = DEFAULT_PORT, quiet: bool = Fals
         server.server_close()
         raise ValueError("invalid author identity")
     server.policy_signer = private_key(signing_path) if signing_path else None
+    # Optional shared PostgreSQL authority: the Studio then displays and mutates
+    # the same state the gateway uses, instead of a second local operator state.
+    server.pg_state=None
+    state_dsn=os.environ.get("AEGIS_STATE_DSN")
+    if state_dsn:
+        if server.policy_signer is None:
+            server.server_close()
+            raise ValueError("shared authority requires signed authoring")
+        audit_key_path=os.environ.get("AEGIS_AUDIT_KEY")
+        if not audit_key_path or not Path(audit_key_path).is_file():
+            server.server_close()
+            raise ValueError("shared authority requires AEGIS_AUDIT_KEY")
+        from pg_state import PGState
+        from audit_chain import read_key
+        from policy_custody import HighWater
+        watermark=os.environ.get("AEGIS_STUDIO_WATERMARK")
+        server.pg_state=PGState(state_dsn,server.policy_signer.public_key(),read_key(audit_key_path),
+                                HighWater(watermark) if watermark else None)
+        server.pg_state.status()
+        server.pg_state.verify_audit()
     authority_path=os.environ.get("AEGIS_AUTHORITY_DB")
     server.operations=None
     audit_path=os.environ.get("AEGIS_AUDIT_DB")
     server.audit_db=Path(audit_path) if audit_path and server.policy_signer else None
-    if authority_path:
+    if authority_path and server.pg_state is None:
         if server.policy_signer is None or Path(authority_path).resolve()==server.policy_db.resolve():
             server.server_close()
             raise ValueError("operator control requires signed authoring and distinct authority DB")

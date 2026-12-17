@@ -15,7 +15,8 @@ from mcp.types import Tool
 from action_registry import sha
 from generic_policy import need,validate_values
 from generic_mcp_gateway import Audit,error,build_server,serve_http
-from generic_rest_gateway import RestIngress
+from protocol_parser import parse_mcp, normalized, HTTPRequest
+from http_transport import HTTPIngress, HTTPResult
 from dynamic_store import DynamicLive
 from dynamic_catalog import targets
 from dynamic_connectors import connect
@@ -49,8 +50,11 @@ class DynamicProxy:
                 return [Tool(name=n,description=s["description"],
                     inputSchema=s["inputSchema"]) for n,s in sorted(manifest["registry"]["tools"].items())]
 
-    async def call_http(self,path,args):
-        return await self.call(path,args,http=True)
+    async def call_http(self,request):
+        return await self.process(request)
+
+    async def call(self,name,arguments):
+        return await self.process(parse_mcp(name,arguments))
 
     def denied_event(self,event,action,version,reason):
         try:
@@ -58,7 +62,8 @@ class DynamicProxy:
         except (ValueError,TypeError,sqlite3.Error,OSError):
             pass
 
-    async def call(self,name,arguments,http=False):
+    async def process(self,request):
+        http=isinstance(request,HTTPRequest)
         async with self.lock:
             event=uuid.uuid4().hex
             version=None
@@ -73,18 +78,16 @@ class DynamicProxy:
                 # immediately before admission. Never route using mixed versions.
                 with self.live.admission() as (v,reg,_,manifest):
                     version=v
-                    action=(next((n for n,b in manifest["bindings"].items() if b["ingress"]==name),None) if http else name)
-                    need(action in reg["tools"],"unknown action")
-                    binding=manifest["bindings"][action]
+                    req=normalized(request,reg,manifest)
+                    action,args,binding=req.action,req.arguments,req.binding
                     target=self.target(binding)
-                    args={} if arguments is None else arguments
-                    validate_values(reg["tools"][action]["args"],args)
                     expected=manifest["registry"]["tools"][action]
                 async with asyncio.timeout(35):
                     async with self.connector(target) as (upstream,catalog,paths):
                         need(catalog.get(binding["operation"])==expected,"upstream action schema changed")
                         if binding["kind"]=="rest":
-                            need(paths.get(binding["operation"])==binding["path"],"upstream path changed")
+                            need("http_contract" in binding and paths.get(binding["operation"])==binding["http_contract"],
+                                 "upstream HTTP contract changed; rediscover and publish")
                         with self.live.admission() as (current,registry,rules,active):
                             need(current==version and active["bindings"].get(action)==binding,"deployment changed; retry request")
                             need(self.target(binding)==target,"target changed during admission")
@@ -95,6 +98,10 @@ class DynamicProxy:
                             admitted=True
                         # Admission is linearized before dispatch, not after it.
                         # Do not retry once a request may have executed.
+                        if binding["kind"]=="rest":
+                            response=await asyncio.wait_for(upstream.dispatch(binding["operation"],args),timeout=15)
+                            self.audit.finish(event,"backend_error" if response.status>=400 else "backend_returned")
+                            return response if http else response.as_mcp()
                         result=await asyncio.wait_for(upstream.call_tool(binding["operation"],args),timeout=15)
                         self.audit.finish(event,"backend_error" if result.isError else "backend_returned")
                         if http:
@@ -124,7 +131,7 @@ async def run(a):
     proxy=DynamicProxy(live,a.targets,a.subject,Operations(a.authority_db),Audit(a.audit,read_key(a.audit_key)))
     # A new gateway may start before the first publication, but /readyz and all
     # tool calls remain fail-closed until a valid signed revision is available.
-    await serve_http(build_server(proxy),a,proxy,rest_adapter=RestIngress(None))
+    await serve_http(build_server(proxy),a,proxy,rest_adapter=HTTPIngress())
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)

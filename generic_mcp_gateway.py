@@ -224,7 +224,13 @@ async def serve_http(app, args, proxy, *, rest_adapter=None):
             return await Response("unauthorized",status_code=401)(scope,receive,send)
         if headers.get(b"origin"):
             return await Response("browser origins not accepted",status_code=403)(scope,receive,send)
-        if scope.get("path") in ("/healthz","/readyz") and scope.get("method")=="GET":
+        from protocol_parser import classify
+        try:
+            protocol=classify(scope,rest=rest_adapter is not None,
+                              all_paths=getattr(rest_adapter,"all_paths",False))
+        except ValueError:
+            return await Response("noncanonical endpoint",status_code=400)(scope,receive,send)
+        if protocol=="control" and scope.get("method")=="GET":
             from starlette.responses import JSONResponse
             host=headers.get(b"host",[])
             def match_host(value):
@@ -246,24 +252,34 @@ async def serve_http(app, args, proxy, *, rest_adapter=None):
                     status_code=503 if paused else 200)(scope,receive,send)
             except Exception:
                 return await JSONResponse({"ready":False},status_code=503)(scope,receive,send)
-        if rest_adapter is not None and scope.get("path","").startswith("/api/"):
+        if protocol=="http":
             host=headers.get(b"host",[])
             value=host[0].decode("ascii",errors="replace") if len(host)==1 else ""
             if not any(value==h or (h.endswith(":*") and value.startswith(h[:-1])) for h in hosts):
                 return await Response("invalid host",status_code=421)(scope,receive,send)
             return await rest_adapter.handle(scope,receive,send,headers,proxy)
-        if scope.get("path")!="/mcp":
+        if protocol!="mcp":
             return await Response("not found",status_code=404)(scope,receive,send)
+        if scope.get("method") not in ("GET","POST","DELETE"):
+            return await Response("unsupported MCP method",status_code=405)(scope,receive,send)
         if scope.get("method")=="POST":
+            from http_transport import read_body
+            from generic_policy import strict_json
             try:
-                lengths=headers.get(b"content-length",[])
-                if len(lengths)!=1 or headers.get(b"transfer-encoding"):
-                    raise ValueError()
-                length=int(lengths[0])
-                if not 0<length<=128*1024:
-                    raise ValueError()
-            except (ValueError,TypeError):
-                return await Response("invalid request size",status_code=413)(scope,receive,send)
+                data=await read_body(receive,headers)
+                parsed=strict_json(data.decode("utf-8"))
+                need(isinstance(parsed,dict),"MCP JSON-RPC object required")
+            except (ValueError,TypeError,UnicodeError,TimeoutError):
+                return await Response("invalid MCP request",status_code=400)(scope,receive,send)
+            original_receive=receive
+            delivered=False
+            async def replay():
+                nonlocal delivered
+                if not delivered:
+                    delivered=True
+                    return {"type":"http.request","body":data,"more_body":False}
+                return await original_receive()
+            receive=replay
         await manager.handle_request(scope,receive,send)
     config=uvicorn.Config(boundary,host=args.http_host,port=args.http_port,
         lifespan="off",access_log=False,limit_concurrency=32,

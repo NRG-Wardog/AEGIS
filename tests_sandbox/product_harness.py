@@ -38,6 +38,11 @@ def policy(limit,export="internal"):
     return grant+"\nALLOW update_salary only if salary < "+str(limit)+" and ctx.request_approved == true"
 
 class Harness:
+    backend_file = 'generic_backend.py'
+    expected_tools = {'update_salary','export_data'}
+    build_policy = staticmethod(policy)
+    expected_decision = staticmethod(oracle)
+
     def __init__(self,base):
         self.base=Path(base).resolve()
         self.author_token=secrets.token_urlsafe(32)
@@ -47,7 +52,7 @@ class Harness:
         while self.gateway_port==self.author_port: self.gateway_port=port()
         self.processes=[]
         self.logs=[]
-        self.backend=[sys.executable,str(ROOT/"tests_sandbox/generic_backend.py"),str(self.base/"receipts.sqlite")]
+        self.backend=[sys.executable,str(ROOT/"tests_sandbox"/self.backend_file),str(self.base/"receipts.sqlite")]
         self.auth=httpx.BasicAuth("operator",self.author_token)
         self.version=0
         self.http=None
@@ -81,7 +86,7 @@ class Harness:
 
     async def setup(self):
         raw=await discover(StdioServerParameters(command=self.backend[0],args=self.backend[1:]))
-        require(set(raw)=={"update_salary","export_data"},"unexpected MCP catalog")
+        require(set(raw)==self.expected_tools,"unexpected MCP catalog")
         self.registry={"tools":raw,"contextSchema":{"type":"object","properties":{
             "subject":{"type":"string","enum":["demo-agent"]},"request_approved":{"type":"boolean"}},
             "required":["subject","request_approved"],"additionalProperties":False}}
@@ -104,7 +109,7 @@ class Harness:
         return response.json()
 
     async def publish(self,limit,export="internal"):
-        compiled=await self.api("/api/compile",{"document":policy(limit,export)})
+        compiled=await self.api("/api/compile",{"document":self.build_policy(limit,export)})
         require(compiled["result"]["document_status"]=="ready","compilation incomplete")
         require(compiled["llm_status"]=="offline","offline status missing")
         require(compiled["baseline_version"]==self.version,"wrong baseline")
@@ -112,7 +117,7 @@ class Harness:
         answers=[]
         for e in examples:
             f=e["fixture"]
-            expected="ALLOW" if oracle(limit,f["action"],f["args"],f["context"],export) else "DENY"
+            expected="ALLOW" if self.expected_decision(limit,f["action"],f["args"],f["context"],export) else "DENY"
             require(e["outcome"]==expected,"SMT disagrees with independent policy oracle")
             answers.append({"id":e["id"],"outcome":expected})
         receipt=await self.api("/api/confirm",{"review_token":compiled["review_token"],"expectations":answers})
@@ -137,7 +142,7 @@ class Harness:
                     terminate_on_close=False) as (read,write,_):
                 async with ClientSession(read,write) as session:
                     await session.initialize()
-                    require({t.name for t in (await session.list_tools()).tools}=={"update_salary","export_data"})
+                    require({t.name for t in (await session.list_tools()).tools}==self.expected_tools)
                     yield session
 
     async def call(self,session,name,args,allowed):

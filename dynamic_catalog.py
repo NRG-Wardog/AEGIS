@@ -26,13 +26,17 @@ def targets(path):
         need(ID.fullmatch(ident) and isinstance(t,dict),"invalid target ID")
         kind=t.get("kind")
         credential=set(t)&{"token_env","token_file"}
+        optional=set(t)&{"ingress_prefix"}
+        if optional:
+            prefix=t["ingress_prefix"]
+            need(isinstance(prefix,str) and (prefix=="/api" or ROUTE.fullmatch(prefix)),"invalid ingress prefix")
         need(len(credential)==1,"exactly one credential reference required")
         if kind=="rest":
-            need(set(t)=={"kind","origin","spec"}|credential,"invalid REST target")
+            need(set(t)=={"kind","origin","spec"}|credential|optional,"invalid REST target")
             origin(t["origin"])
             need(isinstance(t["spec"],str) and Path(t["spec"]).is_absolute(),"absolute trusted OpenAPI path required")
         elif kind=="mcp":
-            need(set(t)=={"kind","url"}|credential,"invalid MCP target")
+            need(set(t)=={"kind","url"}|credential|optional,"invalid MCP target")
             from urllib.parse import urlsplit
             u=urlsplit(t["url"])
             need(u.path=="/mcp" and not u.query and not u.fragment,"MCP endpoint must be /mcp")
@@ -57,17 +61,19 @@ def validate_manifest(manifest):
     need(isinstance(bindings,dict) and set(bindings)==set(registry["tools"]),"incomplete route coverage")
     ingress=set()
     for action,b in bindings.items():
-        need(isinstance(b,dict) and set(b)=={"target","target_sha256","kind","operation","path","ingress"}
+        need(isinstance(b,dict) and set(b) in ({"target","target_sha256","kind","operation","path","ingress"},{"target","target_sha256","kind","operation","path","ingress","ingress_prefix"})
              and isinstance(b["target"],str) and ID.fullmatch(b["target"])
              and isinstance(b["target_sha256"],str) and HEX.fullmatch(b["target_sha256"]),"invalid binding")
         need(isinstance(b["operation"],str) and NAME.fullmatch(b["operation"])
              and action==action_id(b["target"],b["operation"]),"action namespace mismatch")
         need(b["kind"] in ("mcp","rest"),"invalid target kind")
+        prefix=b.get("ingress_prefix","/api/"+b["target"])
+        need(isinstance(prefix,str) and (prefix=="/api" or ROUTE.fullmatch(prefix)),"invalid ingress prefix")
         if b["kind"]=="rest":
             need(isinstance(b["path"],str) and ROUTE.fullmatch(b["path"]),"invalid upstream path")
-            need(b["ingress"]=="/api/"+b["target"]+b["path"][4:],"invalid ingress route")
+            need(b["ingress"]==prefix+b["path"][4:],"invalid ingress route")
         else:
-            need(b["path"] is None and b["ingress"]=="/api/"+b["target"]+"/"+b["operation"],"invalid MCP route")
+            need(b["path"] is None and b["ingress"]==prefix+"/"+b["operation"],"invalid MCP route")
         need(isinstance(b["ingress"],str) and b["ingress"].isascii() and b["ingress"] not in ingress,"ambiguous route")
         ingress.add(b["ingress"])
     fields=registry["context"]
@@ -85,11 +91,13 @@ def build_manifest(inventory,discovered,context):
         for name,spec in sorted(catalog.items()):
             action=action_id(target,name)
             path=paths[name] if t["kind"]=="rest" else None
-            ingress="/api/"+target+(path[4:] if path else "/"+name)
+            prefix=t.get("ingress_prefix","/api/"+target)
+            ingress=prefix+(path[4:] if path else "/"+name)
             need(action not in tools,"namespaced action collision")
             tools[action]=spec
             bindings[action]={"target":target,"target_sha256":sha(t),"kind":t["kind"],
                               "operation":name,"path":path,"ingress":ingress}
+            if "ingress_prefix" in t: bindings[action]["ingress_prefix"]=prefix
     manifest={"format":"aegis-dynamic-v1","registry":{"tools":tools,"contextSchema":context},"bindings":bindings}
     validate_manifest(manifest)
     return manifest

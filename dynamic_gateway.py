@@ -34,6 +34,7 @@ class DynamicProxy:
     def target(self,binding):
         t=targets(self.inventory).get(binding["target"])
         need(t is not None and sha(t)==binding["target_sha256"] and t["kind"]==binding["kind"],"target removed or changed")
+        need(t.get("ingress_prefix","/api/"+binding["target"])==binding.get("ingress_prefix","/api/"+binding["target"]),"ingress binding changed")
         return t
 
     async def readiness(self):

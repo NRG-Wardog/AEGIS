@@ -35,7 +35,9 @@ are executed from configuration.
        python dynamic_gateway.py --targets adapters.json --db policy.sqlite --verify-key public.pem --watermark mark.sqlite --audit audit.sqlite --audit-key audit.key --authority-db operations.sqlite --subject demo-agent
 
    Set AEGIS_AGENT_TOKEN in its environment. It exposes /mcp and
-   /api/<target>/<operation-path> on the same loopback endpoint. REST
+   /api/<target>/<operation-path> on the same loopback endpoint.
+   Optional ingress_prefix overrides that prefix; for a REST target, /api
+   preserves its original /api/... paths. Duplicate ingress paths are rejected. REST
    returns a gateway-owned status and an MCP-content JSON envelope, not a
    transparent generic HTTP response. New or modified bindings are not
    active until reviewed and signed. Removed or mismatched live targets

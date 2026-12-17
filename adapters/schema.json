@@ -52,6 +52,10 @@
         },
         "token_file": {
           "type": "string"
+        },
+        "ingress_prefix": {
+          "type": "string",
+          "pattern": "^/api(?:/[A-Za-z0-9_-]{1,64}){0,8}$"
         }
       },
       "allOf": [

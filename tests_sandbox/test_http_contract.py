@@ -83,6 +83,19 @@ class HTTPContracts(unittest.TestCase):
         for path,expected in [("/mcp","mcp"),("/v1/items/a","http"),("/readyz","control")]:
             self.assertEqual(classify({"path":path,"raw_path":path.encode()},rest=True,all_paths=True),expected)
         with self.assertRaises(ValueError): classify({"path":"/mcp","raw_path":b"/%6dcp"},rest=True,all_paths=True)
+    def test_bounded_recursive_local_schema(self):
+        doc=document()
+        ref={"$ref":"#/components/schemas/Node"}
+        doc["components"]={"schemas":{"Node":{"type":"object","properties":{"value":{"type":"integer"},"next":ref},"required":["value"],"additionalProperties":False}}}
+        schema=doc["paths"]["/v1/items"]["post"]["requestBody"]["content"]["application/json"]["schema"]
+        schema["properties"]["amount"]=ref
+        raw,contracts=compile_contracts(doc,"https://example.invalid:443")
+        spec=contracts["create"]["fields"]["amount"]["schema"]
+        self.assertIn("next",spec["properties"])
+        self.assertNotIn("next",spec["properties"]["next"]["properties"])
+        from generic_policy import validate_values
+        validate_values({"amount":spec},{"amount":{"value":1,"next":{"value":2}}})
+        with self.assertRaises(ValueError):validate_values({"amount":spec},{"amount":{"value":1,"next":{"value":2,"next":{"value":3}}}})
     def test_refs_and_unsupported_inputs(self):
         doc=document()
         doc["components"]={"schemas":{"Amount":{"type":"integer","minimum":1}}}

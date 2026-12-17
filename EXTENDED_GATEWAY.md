@@ -89,3 +89,7 @@ WebSocket/CONNECT/TRACE, and all provider-specific identity systems remain
 outside this candidate. Unsupported or unknown input must not be forwarded.
 No production certification. All new end-to-end lanes must pass on the exact
 candidate before claiming qualified support.
+
+## Advanced candidate additions
+
+See [ADVANCED_EXTENSIONS.md](ADVANCED_EXTENSIONS.md) for the newer source changes and precise remaining limitations. That document supersedes conflicting earlier scope descriptions above.

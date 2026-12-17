@@ -120,18 +120,63 @@ def compile_contracts(doc,backend,context=None):
     need(set(doc)<={"openapi","info","paths","servers","components","tags","externalDocs","security"},"unsupported document feature")
     need(not doc.get("security"),"per-operation security schemes unsupported; use trusted target credential")
     if "servers" in doc: need(doc["servers"]==[{"url":backend}],"server override")
+    from aegis_limits import MAX_RECURSIVE_EXPANSIONS,MAX_REFERENCE_NODES
+    impossible=object()
+    visited=0
     def resolve(value,stack=()):
+        nonlocal visited
+        visited+=1
+        need(visited<=MAX_REFERENCE_NODES,"reference expansion budget exceeded")
         if isinstance(value,dict) and "$ref" in value:
             ref=value["$ref"]
-            need(set(value)=={"$ref"} and isinstance(ref,str) and ref.startswith("#/components/") and ref not in stack and len(stack)<16,"unsupported reference")
+            need(set(value)=={"$ref"} and isinstance(ref,str) and ref.startswith("#/components/") and len(stack)<16,"unsupported reference")
+            if ref in stack:
+                need(ref.startswith("#/components/schemas/"),"recursive nonschema reference")
+                if stack.count(ref)>=MAX_RECURSIVE_EXPANSIONS:return impossible
             cur=doc
             for part in ref[2:].split("/"):
                 key=part.replace("~1","/").replace("~0","~")
                 need(isinstance(cur,dict) and key in cur,"unresolved local reference")
                 cur=cur[key]
             return resolve(cur,stack+(ref,))
-        if isinstance(value,dict): return {k:resolve(v,stack) for k,v in value.items()}
-        if isinstance(value,list): return [resolve(v,stack) for v in value]
+        if isinstance(value,dict):
+            if value.get("type")=="object" and isinstance(value.get("properties"),dict):
+                # At the bound, only closed optional properties may disappear.
+                # Required recursive children make the enclosing branch impossible.
+                result={};props={}
+                for k,v in value["properties"].items():
+                    r=resolve(v,stack)
+                    if r is impossible:
+                        need(value.get("additionalProperties") is False,"recursive cutoff requires closed object")
+                        if k in value.get("required",[]):return impossible
+                    else:props[k]=r
+                for k,v in value.items():
+                    if k=="properties":continue
+                    r=resolve(v,stack)
+                    if r is impossible:return impossible
+                    result[k]=r
+                result["properties"]=props
+                return result
+            if value.get("type")=="array" and "items" in value:
+                item=resolve(value["items"],stack)
+                if item is impossible:
+                    if value.get("minItems",0)>0:return impossible
+                    return {**value,"items":{"type":"string"},"maxItems":0}
+                result={}
+                for k,v in value.items():
+                    r=item if k=="items" else resolve(v,stack)
+                    if r is impossible:return impossible
+                    result[k]=r
+                return result
+            result={}
+            for k,v in value.items():
+                r=resolve(v,stack)
+                if r is impossible:return impossible
+                result[k]=r
+            return result
+        if isinstance(value,list):
+            out=[resolve(v,stack) for v in value]
+            return impossible if any(v is impossible for v in out) else out
         return value
     paths=doc.get("paths")
     need(isinstance(paths,dict) and paths,"missing paths")
@@ -179,6 +224,7 @@ def compile_contracts(doc,backend,context=None):
             if body:
                 from payload_codecs import media_kind,file_schema
                 r=resolve(op["requestBody"])
+                need(r is not impossible,"recursive schema has no feasible bounded body")
                 need(isinstance(r,dict) and set(r)<={"required","content","description"} and r.get("required") is True,"optional request body unsupported")
                 need(isinstance(r["content"],dict) and len(r["content"])==1,"declare one canonical request media type")
                 media_type,media=next(iter(r["content"].items()))

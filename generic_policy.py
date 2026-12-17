@@ -40,7 +40,7 @@ def primitive(value, kind):
 def number(value):
     return Decimal(str(value))
 
-def schema_field(raw):
+def scalar_schema(raw):
     need(isinstance(raw, dict), "invalid field schema")
     allowed = {"type", "description", "title", "default", "examples", "enum",
                "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "minLength", "maxLength"}
@@ -62,19 +62,13 @@ def schema_field(raw):
         out["enum"] = values
     return out
 
+def schema_field(raw):
+    from schema_tree import normalize
+    return normalize(raw)
+
 def object_schema(raw):
-    need(isinstance(raw, dict) and raw.get("type") == "object", "expected object schema")
-    need(set(raw) <= {"type", "properties", "required", "additionalProperties", "description", "title", "$schema"},
-         "unsupported object schema")
-    props = raw.get("properties", {})
-    required = raw.get("required", [])
-    need(isinstance(props, dict) and len(props) <= MAX_SCHEMA_FIELDS and isinstance(required, list)
-         and all(isinstance(k, str) for k in required) and set(required) == set(props)
-         and len(required) == len(props), "only flat required primitive fields are supported")
-    # Explicitly close the accepted request shape even if upstream accepts extra properties.
-    need(type(raw.get("additionalProperties", False)) is bool, "unsupported additionalProperties")
-    need(all(FIELD.fullmatch(k) for k in props), "unsupported field name")
-    return {k: schema_field(v) for k, v in sorted(props.items())}
+    from schema_tree import fields
+    return fields(raw)
 
 def load_registry(raw):
     need(isinstance(raw, dict), "registry must be an object")
@@ -100,27 +94,27 @@ def read_registry(path):
         need(len(raw)<=MAX_REGISTRY_BYTES,"registry size limit")
         return load_registry(strict_json(raw))
 
-def validate_values(spec, values):
-    need(isinstance(values, dict) and set(values) == set(spec), "missing or extra argument/context field")
-    for name, field in spec.items():
-        value, kind = values[name], field["type"]
-        need(primitive(value, kind), "invalid field type: " + name)
-        if "enum" in field:
-            need(value in field["enum"], "enum mismatch: " + name)
-        if kind in ("integer", "number"):
-            n = number(value)
-            for key, pred in (("minimum", lambda a,b:a>=b), ("maximum", lambda a,b:a<=b),
-                              ("exclusiveMinimum", lambda a,b:a>b), ("exclusiveMaximum", lambda a,b:a<b)):
-                if key in field:
-                    need(pred(n, number(field[key])), "numeric bound: " + name)
-        elif kind == "string":
-            need(field.get("minLength", 0) <= len(value) <= field.get("maxLength", 4096), "string bound: " + name)
-    return values
+def validate_scalar(field,value):
+    kind=field["type"]
+    need(primitive(value,kind),"invalid field type")
+    if "enum" in field:
+        need(value in field["enum"],"enum mismatch")
+    if kind in ("integer","number"):
+        n=number(value)
+        for key,pred in (("minimum",lambda a,b:a>=b),("maximum",lambda a,b:a<=b),
+                         ("exclusiveMinimum",lambda a,b:a>b),("exclusiveMaximum",lambda a,b:a<b)):
+            if key in field: need(pred(n,number(field[key])),"numeric bound")
+    elif kind=="string":
+        need(field.get("minLength",0)<=len(value)<=field.get("maxLength",4096),"string bound")
 
-def field_types(registry, action):
-    need(action in registry["tools"], "unknown action")
-    return {**{"arg."+k:v["type"] for k,v in registry["tools"][action]["args"].items()},
-            **{"ctx."+k:v["type"] for k,v in registry["context"].items()}}
+def validate_values(spec,values):
+    from schema_tree import validate
+    return validate(spec,values)
+
+def field_types(registry,action):
+    from schema_tree import layout
+    need(action in registry["tools"],"unknown action")
+    return layout(registry,action).types()
 
 def compatible(a, b):
     return a == b or {a,b} <= {"integer", "number"}
@@ -129,7 +123,10 @@ def validate_rule(rule, registry):
     need(isinstance(rule, dict) and set(rule) == {"effect", "action", "condition"}, "invalid generic rule")
     effect, action = rule["effect"], rule["action"]
     need(effect in ("allow", "deny", "require", "allow_only") and isinstance(action, str), "invalid rule effect/action")
-    types = field_types(registry, action)
+    from schema_tree import layout
+    plan=layout(registry,action)
+    need(all(not guards for _,guards in plan.slots.values()) and all(s["type"] in KINDS for group in plan.roots.values() for s in group.values()),"structured policy requires extended symbolic engine")
+    types = plan.types()
     count = [0]
     def term(node):
         need(isinstance(node, dict) and len(node) == 1, "invalid term")

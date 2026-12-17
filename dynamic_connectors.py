@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 import asyncio
 import os
+from pathlib import Path
 import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
@@ -18,8 +19,10 @@ from dynamic_catalog import targets,build_manifest
 
 @asynccontextmanager
 async def connect(target):
-    key=os.environ.get(target["token_env"],"")
-    need(bool(key),"backend credential missing")
+    if "token_file" in target:
+        with Path(target["token_file"]).open(encoding="utf-8") as f: key=f.read(4097).strip()
+    else: key=os.environ.get(target["token_env"],"")
+    need(0<len(key)<=4096 and key.isascii() and not any(c.isspace() for c in key),"backend credential missing or invalid")
     async with httpx.AsyncClient(headers={"Authorization":"Bearer "+key},
                   timeout=10,trust_env=False,follow_redirects=False) as http:
         if target["kind"]=="rest":

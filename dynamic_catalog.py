@@ -18,22 +18,30 @@ def read_json(path,limit=2*1024*1024):
 def targets(path):
     """Operator-only inventory. Never loaded from agent requests or model output."""
     raw=read_json(path)
+    if isinstance(raw,dict) and "format" in raw:
+        need(set(raw)=={"format","targets"} and raw["format"]=="aegis-adapters-v1","invalid adapter descriptor")
+        raw=raw["targets"]
     need(isinstance(raw,dict) and 0<len(raw)<=32,"invalid target inventory")
     for ident,t in raw.items():
         need(ID.fullmatch(ident) and isinstance(t,dict),"invalid target ID")
         kind=t.get("kind")
+        credential=set(t)&{"token_env","token_file"}
+        need(len(credential)==1,"exactly one credential reference required")
         if kind=="rest":
-            need(set(t)=={"kind","origin","spec","token_env"},"invalid REST target")
+            need(set(t)=={"kind","origin","spec"}|credential,"invalid REST target")
             origin(t["origin"])
             need(isinstance(t["spec"],str) and Path(t["spec"]).is_absolute(),"absolute trusted OpenAPI path required")
         elif kind=="mcp":
-            need(set(t)=={"kind","url","token_env"},"invalid MCP target")
+            need(set(t)=={"kind","url"}|credential,"invalid MCP target")
             from urllib.parse import urlsplit
             u=urlsplit(t["url"])
             need(u.path=="/mcp" and not u.query and not u.fragment,"MCP endpoint must be /mcp")
             origin(u.scheme+"://"+u.netloc)
         else: raise ValueError("unsupported target kind")
-        need(isinstance(t["token_env"],str) and ENV.fullmatch(t["token_env"]),"invalid backend credential reference")
+        if "token_env" in credential:
+            need(isinstance(t["token_env"],str) and ENV.fullmatch(t["token_env"]),"invalid backend credential reference")
+        else:
+            need(isinstance(t["token_file"],str) and Path(t["token_file"]).is_absolute(),"absolute trusted credential path required")
     return raw
 
 def action_id(target,name):
@@ -78,6 +86,7 @@ def build_manifest(inventory,discovered,context):
             action=action_id(target,name)
             path=paths[name] if t["kind"]=="rest" else None
             ingress="/api/"+target+(path[4:] if path else "/"+name)
+            need(action not in tools,"namespaced action collision")
             tools[action]=spec
             bindings[action]={"target":target,"target_sha256":sha(t),"kind":t["kind"],
                               "operation":name,"path":path,"ingress":ingress}
@@ -95,5 +104,6 @@ def changes(old,new):
     b=new["bindings"]
     old_tools=old["registry"]["tools"] if old else {}
     new_tools=new["registry"]["tools"]
-    return {"added":sorted(set(b)-set(a)),"removed":sorted(set(a)-set(b)),
+    return {"context_changed":bool(old and old["registry"]["contextSchema"]!=new["registry"]["contextSchema"]),
+            "added":sorted(set(b)-set(a)),"removed":sorted(set(a)-set(b)),
             "changed":sorted(k for k in set(a)&set(b) if a[k]!=b[k] or old_tools[k]!=new_tools[k])}

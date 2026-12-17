@@ -196,7 +196,7 @@ def build_server(proxy):
     @app.list_tools()
     async def list_tools():
         return await proxy.list_tools()
-    @app.call_tool()
+    @app.call_tool(validate_input=False)
     async def call_tool(name, arguments):
         return await proxy.call(name,arguments)
     return app

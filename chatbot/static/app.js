@@ -670,7 +670,7 @@ async function confirmAll() {
   if (state.confirmationRequired) {
     if (state.catalogChanges) {
       const c = state.catalogChanges;
-      const message = ["New actions: "+(c.added.join(", ")||"none"),"Removed: "+(c.removed.join(", ")||"none"),"Changed schemas/routes: "+(c.changed.join(", ")||"none")].join("\n");
+      const message = ["New actions: "+(c.added.join(", ")||"none"),"Removed: "+(c.removed.join(", ")||"none"),"Changed schemas/routes: "+(c.changed.join(", ")||"none"),"Trusted context changed: "+(c.context_changed?"yes":"no")].join("\n");
       if (!window.confirm("Review catalog changes before activation:\n"+message+"\nNew actions without grants remain denied.")) return;
     }
     const ignored = state.result.ignored;

@@ -78,6 +78,8 @@ class RestIngress:
         except (ValueError,TypeError,UnicodeError,TimeoutError):
             return await JSONResponse({"error":"invalid request body"},status_code=400)(scope,receive,send)
         result=await (proxy.call_http(path,args) if self.routes is None else proxy.call(self.routes[path],args))
+        if self.routes is None:
+            return await JSONResponse(result.payload,status_code=result.status)(scope,receive,send)
         payload=strict_json(result.content[0].text)
         if result.isError:
             status=payload.get("status",502)

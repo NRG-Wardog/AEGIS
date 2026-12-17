@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AEGIS adapter inventory",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "targets"
+  ],
+  "properties": {
+    "format": {
+      "const": "aegis-adapters-v1"
+    },
+    "targets": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 32,
+      "propertyNames": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,31}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/target"
+      }
+    }
+  },
+  "$defs": {
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "mcp",
+            "rest"
+          ]
+        },
+        "url": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "spec": {
+          "type": "string"
+        },
+        "token_env": {
+          "type": "string",
+          "pattern": "^[A-Z_][A-Z0-9_]{0,127}$"
+        },
+        "token_file": {
+          "type": "string"
+        }
+      },
+      "allOf": [
+        {
+          "oneOf": [
+            {
+              "required": [
+                "token_env"
+              ],
+              "not": {
+                "required": [
+                  "token_file"
+                ]
+              }
+            },
+            {
+              "required": [
+                "token_file"
+              ],
+              "not": {
+                "required": [
+                  "token_env"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "mcp"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "url"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "origin"
+                  ]
+                },
+                {
+                  "required": [
+                    "spec"
+                  ]
+                }
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "origin",
+              "spec"
+            ],
+            "not": {
+              "required": [
+                "url"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

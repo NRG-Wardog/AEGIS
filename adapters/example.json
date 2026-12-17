@@ -1,0 +1,16 @@
+{
+  "format": "aegis-adapters-v1",
+  "targets": {
+    "bank": {
+      "kind": "rest",
+      "origin": "http://127.0.0.1:8790",
+      "spec": "/opt/aegis/contracts/bank.openapi.json",
+      "token_file": "/run/secrets/bank-token"
+    },
+    "crm": {
+      "kind": "mcp",
+      "url": "https://crm.example.invalid:443/mcp",
+      "token_file": "/run/secrets/crm-token"
+    }
+  }
+}

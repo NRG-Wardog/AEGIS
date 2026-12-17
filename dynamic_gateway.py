@@ -10,6 +10,7 @@ import sqlite3
 import uuid
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 from mcp.types import Tool
 from action_registry import sha
 from generic_policy import need,validate_values
@@ -63,6 +64,8 @@ class DynamicProxy:
             action="<unknown>"
             admitted=False
             recorded=False
+            def reject(code,reason,**details):
+                return SimpleNamespace(status=code,payload={"status":code,"denied":reason,**details}) if http else error(code,reason,**details)
             try:
                 # Pin the selected catalog before opening an upstream session.
                 # Recheck revision and binding under a fresh read transaction
@@ -87,12 +90,18 @@ class DynamicProxy:
                             allowed,reason,pending=authorize(registry,rules,current,self.subject,action,args,
                                 self.authority,self.audit,event)
                             recorded=True
-                            if not allowed: return error(403,reason,**({"request_id":pending} if pending else {}))
+                            if not allowed: return reject(403,reason,**({"request_id":pending} if pending else {}))
                             admitted=True
                         # Admission is linearized before dispatch, not after it.
                         # Do not retry once a request may have executed.
                         result=await asyncio.wait_for(upstream.call_tool(binding["operation"],args),timeout=15)
                         self.audit.finish(event,"backend_error" if result.isError else "backend_returned")
+                        if http:
+                            # The transport status is gateway-owned; an upstream
+                            # payload cannot manufacture an authorization status.
+                            return SimpleNamespace(status=502 if result.isError else 200,
+                                payload={"backend_error":bool(result.isError),
+                                    "content":[c.model_dump(mode="json") for c in result.content]})
                         return result
             except asyncio.CancelledError:
                 if admitted:
@@ -103,10 +112,10 @@ class DynamicProxy:
                 if admitted:
                     try: self.audit.finish(event,"unknown")
                     except (ValueError,sqlite3.Error,OSError): pass
-                    return error(503,"upstream_outcome_unknown")
+                    return reject(503,"upstream_outcome_unknown")
                 if not recorded:
                     self.denied_event(event,action or "<unknown>",version,"catalog_or_policy_unavailable")
-                return error(503,"catalog_or_policy_unavailable")
+                return reject(503,"catalog_or_policy_unavailable")
 
 async def run(a):
     require_runtime(a.authority_db,a.watermark,a.audit)

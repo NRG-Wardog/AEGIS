@@ -16,8 +16,10 @@ jobs:
       - run: python -m compileall -q .
       - run: python authorization_lifecycle_test.py
       - run: python sandbox_target_test.py
-      - run: python -m pip install -r requirements-hybrid.txt
-      - run: python -m unittest discover -s chatbot/tests
+      - run: python -m pip install -r requirements-hybrid.txt -r requirements-mcp.txt
+      - run: python -m pip check
+      - run: node --check chatbot/static/app.js
+      - run: python tests_sandbox/run.py
       - run: python formal_verify.py
       - run: python formal_causality_test.py
       - run: python custom_policy_probe.py

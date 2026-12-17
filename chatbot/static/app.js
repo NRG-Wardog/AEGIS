@@ -262,6 +262,7 @@ async function compile({ first = false, focusRule = null } = {}) {
     state.reviewToken = data.review_token || null;
     state.confirmationRequired = data.confirmation_required === true ? true : data.confirmation_required === false ? false : null;
     render(data.message + (data.llm_status === "offline" || data.llm_status === "unavailable" ? " Offline compiler active." : ""), { first, focusRule });
+    refreshStatus();
   } catch (error) {
     const message = error instanceof TypeError ? OFFLINE_MESSAGE : `Something went wrong: ${error.message}`;
     if (first || ui.results.hidden) showComposeError(message);

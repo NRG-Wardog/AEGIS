@@ -250,7 +250,9 @@ async def serve_http(app, args):
         await manager.handle_request(scope,receive,send)
     config=uvicorn.Config(boundary,host=args.http_host,port=args.http_port,
         lifespan="off",access_log=False,limit_concurrency=32,
-        timeout_keep_alive=5,log_level="warning",proxy_headers=False)
+        timeout_keep_alive=5,log_level="warning",proxy_headers=False,
+        ssl_certfile=str(args.tls_cert) if args.tls_cert else None,
+        ssl_keyfile=str(args.tls_key) if args.tls_key else None)
     async with manager.run():
         await uvicorn.Server(config).serve()
 
@@ -299,7 +301,7 @@ def main():
     parser.add_argument("--audit",type=Path,help="operator-owned decision audit SQLite path")
     parser.add_argument("--verify-key",type=Path)
     parser.add_argument("--watermark",type=Path)
-    parser.add_argument("--subject",default="local-agent")
+    parser.add_argument("--subject")
     parser.add_argument("--authority-db",type=Path)
     parser.add_argument("--audit-key",type=Path)
     parser.add_argument("--production",action="store_true",help="require signed policy, rollback state and audit")
@@ -308,6 +310,10 @@ def main():
     parser.add_argument("--http-host",default="127.0.0.1")
     parser.add_argument("--http-port",type=int,default=8766)
     parser.add_argument("--allowed-host",action="append",default=[])
+    parser.add_argument("--tls-cert",type=Path)
+    parser.add_argument("--tls-key",type=Path)
+    parser.add_argument("--internal-http",action="store_true",
+        help="allow cleartext ONLY on an externally isolated private transport network")
     parser.add_argument("command",nargs=argparse.REMAINDER)
     args=parser.parse_args()
     if args.command and args.command[0]=="--": args.command=args.command[1:]
@@ -317,8 +323,15 @@ def main():
         parser.error("policy, audit, watermark and approval databases must be distinct")
     if args.production and not (args.verify_key and args.watermark and args.audit and args.audit_key):
         parser.error("production requires --verify-key, --watermark, --audit and --audit-key")
+    if args.production and not args.subject:
+        parser.error("production requires explicit --subject")
+    args.subject=args.subject or "local-agent"
     if not 0<len(args.subject)<=128:
         parser.error("invalid trusted subject")
+    if bool(args.tls_cert)!=bool(args.tls_key):
+        parser.error("TLS certificate and private key must be supplied together")
+    if args.production and args.http and args.http_host not in ("127.0.0.1","::1","localhost") and not args.tls_cert and not args.internal_http:
+        parser.error("non-loopback production HTTP requires TLS or explicit isolated internal transport")
     if args.verify_key and not args.watermark:
         parser.error("signed mode requires persistent --watermark")
     asyncio.run(serve(args))

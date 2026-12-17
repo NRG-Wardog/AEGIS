@@ -13,3 +13,13 @@ policy-state
 **/.venv
 evidence
 *.pdf
+
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.sqlite-wal
+**/*.sqlite3-wal
+**/*.sqlite-shm
+**/*.sqlite3-shm
+**/secrets

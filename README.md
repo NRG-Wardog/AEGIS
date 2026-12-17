@@ -6,6 +6,10 @@
 **Challenge:** Challenge #4 — Policy Compiler ([GUIDE.md](GUIDE.md))  
 **Historical presentation:** [demo.pdf](demo.pdf) ([slides.html](slides.html)) · **Research Paper (4 pages):** [research-paper.pdf](research-paper.pdf) ([research-paper.html](research-paper.html)) · **Evidence:** [evidence/README.md](evidence/README.md)
 
+## Hardened deployment candidate
+
+[Production deployment and release gates](PRODUCTION_GUIDE.md) — signed policy custody, scoped request approval, authenticated local authoring, privilege delta review and integrity-protected audit. Current source is not yet fully runtime-qualified.
+
 ## Current hybrid/generic development path
 
 See [HYBRID_GUIDE.md](HYBRID_GUIDE.md) for the interactive banking path and [GENERIC_GUIDE.md](GENERIC_GUIDE.md) for arbitrary supported MCP catalogs, typed conditions, offline/LLM mode and live enforcement. Run [isolated tests](tests_sandbox/README.md). This branch's new code is not covered by the historical measured results below.

@@ -12,3 +12,18 @@ compiled/
 host-notes/
 
 /policy-state/
+
+# Local sensitive production configuration and state; keep keys outside checkout.
+*.pem
+*.key
+*.p12
+*.pfx
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.sqlite3-journal
+*.sqlite-wal
+*.sqlite3-wal
+*.sqlite-shm
+*.sqlite3-shm
+/secrets/

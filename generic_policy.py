@@ -124,50 +124,8 @@ def validate_rule(rule, registry):
     effect, action = rule["effect"], rule["action"]
     need(effect in ("allow", "deny", "require", "allow_only") and isinstance(action, str), "invalid rule effect/action")
     from schema_tree import layout
-    plan=layout(registry,action)
-    need(all(not guards for _,guards in plan.slots.values()) and all(s["type"] in KINDS for group in plan.roots.values() for s in group.values()),"structured policy requires extended symbolic engine")
-    types = plan.types()
-    count = [0]
-    def term(node):
-        need(isinstance(node, dict) and len(node) == 1, "invalid term")
-        if "field" in node:
-            name = node["field"]
-            need(isinstance(name, str) and name in types, "unknown field")
-            return types[name]
-        need("value" in node, "invalid literal")
-        val = node["value"]
-        for kind in ("boolean", "integer", "number", "string"):
-            if primitive(val, kind):
-                return kind
-        raise ValueError("unsupported literal")
-    def expr(node, depth=0):
-        count[0] += 1
-        need(depth <= MAX_DEPTH and count[0] <= MAX_NODES, "predicate complexity limit")
-        if type(node) is bool:
-            return
-        need(isinstance(node, dict) and isinstance(node.get("op"), str), "invalid predicate")
-        op = node["op"]
-        if op in ("and", "or"):
-            args = node.get("args")
-            need(set(node) == {"op", "args"} and isinstance(args, list) and 2 <= len(args) <= 32, "invalid connective")
-            for item in args:
-                expr(item, depth+1)
-        elif op == "not":
-            need(set(node) == {"op", "arg"}, "invalid negation")
-            expr(node["arg"], depth+1)
-        elif op in COMPARE:
-            need(set(node) == {"op", "left", "right"}, "invalid comparison")
-            a,b = term(node["left"]),term(node["right"])
-            need(compatible(a,b), "comparison type mismatch")
-            need(op in ("eq","ne") or {a,b} <= {"integer","number"}, "ordered comparison requires numbers")
-        elif op == "in":
-            need(set(node) == {"op","left","values"} and isinstance(node["values"], list)
-                 and 0 < len(node["values"]) <= 128, "invalid membership")
-            a = term(node["left"])
-            need(all(compatible(a,term({"value":v})) for v in node["values"]), "membership type mismatch")
-        else:
-            raise ValueError("unsupported predicate operator")
-    expr(rule["condition"])
+    from policy_operators import validate
+    validate(rule["condition"],layout(registry,action))
     return rule
 
 def evaluate(expr, values):
@@ -188,32 +146,25 @@ def evaluate(expr, values):
 
 def decide(registry, rules, action, args, context):
     need(action in registry["tools"], "unknown action")
-    validate_values(registry["tools"][action]["args"],args)
-    validate_values(registry["context"],context)
-    values = {**{"arg."+k:v for k,v in args.items()},**{"ctx."+k:v for k,v in context.items()}}
-    granted = False
+    from schema_tree import layout
+    from policy_operators import validate,concrete
+    plan=layout(registry,action)
+    values=plan.project(args,context)
+    granted=False
     for rid,rule in rules:
-        if rule["action"] != action:
-            continue
-        effect, match = rule["effect"], evaluate(rule["condition"],values)
-        if effect == "deny" and match:
-            return False, "Denied by "+rid
-        if effect in ("require","allow_only") and not match:
-            return False, "Required condition not met: "+rid
-        if effect in ("allow","allow_only") and match:
-            granted = True
+        if rule["action"]!=action: continue
+        effect=rule["effect"]
+        match=concrete(validate(rule["condition"],plan),plan,values)
+        if effect=="deny" and match is not False:
+            return False,"Denied by "+rid+(" (unknown condition)" if match is None else "")
+        if effect in ("require","allow_only") and match is not True:
+            return False,"Required condition not met: "+rid
+        if effect in ("allow","allow_only") and match is True:granted=True
     return (True,"Explicit grant and all restrictions satisfied") if granted else (False,"No applicable grant")
 
 def render_condition(e):
-    if type(e) is bool:
-        return "always" if e else "never"
-    op=e["op"]
-    if op in ("and","or"):
-        return "(" + (" "+op.upper()+" ").join(render_condition(x) for x in e["args"]) + ")"
-    if op=="not": return "NOT ("+render_condition(e["arg"])+")"
-    def t(x): return x["field"] if "field" in x else canonical(x["value"])
-    if op=="in": return t(e["left"])+" IN "+canonical(e["values"])
-    return t(e["left"])+" "+{"eq":"==","ne":"!=","lt":"<","le":"<=","gt":">","ge":">="}[op]+" "+t(e["right"])
+    from policy_operators import render
+    return render(e)
 
 def summary(rule):
     effect = {"allow":"Grant","deny":"Deny","require":"Require (does not grant)",

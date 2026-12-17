@@ -51,6 +51,16 @@ class ConditionParser:
         if kind in ("string","number"): return {"value":json.loads(v)}
         if v.lower() in ("true","false"): return {"value":v.lower()=="true"}
         if kind!="word": raise ValueError("invalid term")
+        if v.lower() in ("count","sum","length") and self.accept("("):
+            if v.lower()=="length": result={"length":self.term()}
+            else:
+                k,path=self.take()
+                if k!="word": raise ValueError("collection path required")
+                result={v.lower():path if path.startswith(("arg.","ctx.","item.")) else "arg."+path}
+            self.expect(")")
+            return result
+        if v.startswith("item."): return {"field":v}
+        if v=="item": return {"field":v}
         if v in self.types: return {"field":v}
         candidates=[k for k in self.types if k.split(".",1)[1]==v]
         if len(candidates)==1: return {"field":candidates[0]}
@@ -62,8 +72,19 @@ class ConditionParser:
             out=self.disjunction(depth+1)
             self.expect(")")
             return out
+        if self.peek() in ("all","any","exists"):
+            _,op=self.take();op=op.lower()
+            self.expect("(");kind,path=self.take()
+            if kind!="word":raise ValueError("expected path")
+            path=path if path.startswith(("arg.","ctx.","item.")) else "arg."+path
+            if op=="exists":
+                self.expect(")");return {"op":op,"field":path}
+            self.expect(",");condition=self.disjunction(depth+1);self.expect(")")
+            return {"op":op,"field":path,"condition":condition}
         left=self.term()
         op=self.peek()
+        if op in ("contains","starts_with","ends_with"):
+            self.take();return {"op":op,"left":left,"right":self.term()}
         if op=="in":
             self.take()
             self.expect("[")
@@ -136,7 +157,8 @@ def model_parse(source,registry,client,answers,timeout=20):
         "allow_only both grants and restricts all other grants for the action; require never grants. "
         "condition=boolean or {op:and|or,args:[conditions]} or {op:not,arg:condition} or "
         "{op:eq|ne|lt|le|gt|ge,left:term,right:term} or {op:in,left:term,values:[literals]}. "
-        "term={field:'arg.NAME' or 'ctx.NAME'} or {value:primitive}. "
+        "term={field:\'arg.NAME\' or \'ctx.NAME\'} or {value:primitive}; nested paths allowed; {count:arrayPath}, {sum:numericArrayPath}, {length:term}. "
+        "Additional predicates: {op:exists,field:path}; {op:all|any,field:arrayPath,condition:predicate using item or item.field}; contains|starts_with|ends_with with left/right terms. "
         "Never invent actions, fields, values, permissions or omit conditions. A rule must cover the entire clause. "
         "If one clause requires multiple rules, ask the author to split it by returning no candidates.")
     data=strict_json(client.chat([{"role":"system","content":instruction},

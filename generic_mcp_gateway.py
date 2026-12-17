@@ -235,10 +235,13 @@ async def serve_http(app, args, proxy, *, rest_adapter=None):
                 return await JSONResponse({"healthy":True})(scope,receive,send)
             try:
                 async with asyncio.timeout(6):
-                    async with proxy.lock:
-                        await proxy.checked_catalog()
-                        with proxy.live.admission(proxy.registry) as (version,_):
-                            paused=proxy.authority.status()["paused"] if isinstance(proxy.authority,Operations) else False
+                    if hasattr(proxy,"readiness"):
+                        version,paused=await proxy.readiness()
+                    else:
+                        async with proxy.lock:
+                            await proxy.checked_catalog()
+                            with proxy.live.admission(proxy.registry) as (version,_):
+                                paused=proxy.authority.status()["paused"] if isinstance(proxy.authority,Operations) else False
                 return await JSONResponse({"ready":not paused,"policy_version":version,"paused":paused},
                     status_code=503 if paused else 200)(scope,receive,send)
             except Exception:

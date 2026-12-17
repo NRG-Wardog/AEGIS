@@ -53,7 +53,7 @@ class RestIngress:
     async def handle(self,scope,receive,send,headers,proxy):
         path=scope.get("path","")
         raw=scope.get("raw_path",b"")
-        if path not in self.routes or raw!=path.encode("ascii") or scope.get("query_string"):
+        if not path.isascii() or (self.routes is not None and path not in self.routes) or raw!=path.encode("ascii") or scope.get("query_string"):
             return await JSONResponse({"error":"unknown or noncanonical route"},status_code=404)(scope,receive,send)
         if scope.get("method")!="POST":
             return await JSONResponse({"error":"POST required"},status_code=405)(scope,receive,send)
@@ -77,7 +77,7 @@ class RestIngress:
             need(isinstance(args,dict),"JSON object required")
         except (ValueError,TypeError,UnicodeError,TimeoutError):
             return await JSONResponse({"error":"invalid request body"},status_code=400)(scope,receive,send)
-        result=await proxy.call(self.routes[path],args)
+        result=await (proxy.call_http(path,args) if self.routes is None else proxy.call(self.routes[path],args))
         payload=strict_json(result.content[0].text)
         if result.isError:
             status=payload.get("status",502)

@@ -453,3 +453,14 @@ body.busy .results { opacity: .65; pointer-events: none; transition: opacity .2s
 .notice .card[hidden] { display:none; }
 .correction-input { width:100%; resize:vertical; min-height:80px; padding:10px; border:1px solid var(--line-strong);
   border-radius:8px; font:inherit; }
+
+.operator-panel { margin-bottom:18px; }
+.operator-panel > summary { cursor:pointer; font-weight:700; padding:12px 0; }
+.operator-panel h3 { margin:18px 0 8px; font-size:15px; }
+.operator-head,.operator-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; }
+.operator-row,.operator-request { padding:12px; border:1px solid var(--line); border-radius:10px; margin:8px 0; }
+.operator-row p,.operator-request p { margin:4px 0; color:var(--muted); font-size:13px; }
+.operator-panel input,.operator-panel textarea,.operator-panel select { min-width:0; font:inherit; padding:9px; border:1px solid var(--line-strong); border-radius:8px; }
+.operator-panel input { flex:1; }
+.operator-panel textarea { width:100%; resize:vertical; }
+.operator-panel .json { max-height:240px; overflow:auto; }

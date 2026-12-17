@@ -132,6 +132,96 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 // ---------------------------------------------------------------- API
 
+let operationsBusy=false;
+function setupOperations(registry) {
+  $("operator-panel").hidden=false;
+  $("sim-action").replaceChildren(...Object.keys(registry.tools).map(name=>el("option",{value:name,text:name})));
+  function exampleFields(fields) {
+    return Object.fromEntries(Object.entries(fields).map(([name,spec])=>[name,
+      spec.enum ? spec.enum[0] : spec.type==="boolean" ? false :
+      spec.type==="string" ? "": spec.minimum ?? 0]));
+  }
+  function sampleArgs() {
+    $("sim-args").value=JSON.stringify(exampleFields(registry.tools[$("sim-action").value].args),null,2);
+  }
+  sampleArgs();
+  $("sim-context").value=JSON.stringify(exampleFields(registry.context),null,2);
+  $("sim-action").addEventListener("change",sampleArgs);
+  $("operator-refresh").addEventListener("click",refreshOperations);
+  $("operator-panel").addEventListener("toggle",()=>{if($("operator-panel").open) refreshOperations();});
+  $("simulator").addEventListener("submit",async event=>{
+    event.preventDefault();
+    if(operationsBusy) return;
+    const result=$("sim-result");
+    try {
+      const response=await api("/api/simulate",{action:$("sim-action").value,
+        args:JSON.parse($("sim-args").value),context:JSON.parse($("sim-context").value)});
+      result.textContent="Simulation only · version "+response.policy_version+" · "+response.outcome+" — "+response.reason;
+    } catch(error){result.textContent="Simulation failed: "+error.message;}
+  });
+  refreshOperations();
+}
+async function operatorMutation(path,body) {
+  if(operationsBusy) return;
+  operationsBusy=true;
+  try {await api(path,body);}
+  catch(error){$("operator-status").textContent="Operation rejected: "+error.message; window.alert(error.message);}
+  finally {operationsBusy=false; await refreshOperations();}
+}
+async function refreshOperations() {
+  if(operationsBusy) return;
+  operationsBusy=true;
+  const controls=$("operator-controls"),queue=$("operator-queue"),history=$("operator-history");
+  try {
+    const result=await api("/api/history");
+    const entries=result.revisions.map(r=>el("div",{class:"operator-row"},
+      el("div",{},el("b",{text:"Version "+r.version+(r.active?" · Active":"")}),
+        el("p",{text:r.author+" · "+r.confirmed_at+" · "+r.rules+" rules"+(r.signed?" · Signed":" · Unsigned")})),
+      el("button",{type:"button",class:"btn btn-ghost",onclick:async()=>{
+        if(state.busy || !window.confirm("Load this historical document into the editor? It will require a new review and publication.")) return;
+        try{
+          const d=await api("/api/history/load",{version:r.version});
+          editDocument(); setDocumentText(d.document,"version "+r.version+" (draft)");
+          state.answers.clear();state.choices.clear();
+        }catch(error){window.alert(error.message);}
+      }},"Load as draft")));
+    history.replaceChildren(el("h3",{text:"Policy versions"}),...(entries.length?entries:[el("p",{text:"No approved versions yet."})]));
+    try {
+      const data=await api("/api/operations");
+      const control=data.control;
+      $("operator-status").textContent=(control.paused?"PAUSED — no new admissions":"Accepting policy-governed requests")+" · "+control.reason;
+      const reason=el("input",{type:"text",maxlength:500,placeholder:"Reason for control change","aria-label":"Reason for control change"});
+      controls.replaceChildren(el("div",{class:"operator-row"},reason,el("button",{type:"button",class:control.paused?"btn btn-ghost":"btn btn-warn",
+        onclick:()=>{
+          if(!reason.value.trim()){reason.focus();return;}
+          if(window.confirm(control.paused?"Resume new admissions?":"Pause all new tool admissions and revoke outstanding approvals?")){
+            operatorMutation("/api/operations/pause",{paused:!control.paused,revision:control.revision,reason:reason.value.trim()});
+          }
+        }},control.paused?"Resume admissions":"Emergency pause")));
+      const pending=data.pending.map(r=>el("article",{class:"operator-request"},
+        el("b",{text:r.action+" · "+r.subject+" · version "+r.version}),
+        el("p",{text:"Expires "+new Date(r.expires*1000).toLocaleString()}),jsonView(r.args),
+        el("div",{class:"row"},
+          el("button",{type:"button",class:"btn btn-ok",disabled:control.paused,onclick:()=>{
+            if(window.confirm("Approve this exact request for one use within 60 seconds? No tool will execute until the agent retries.")){
+              operatorMutation("/api/operations/review",{id:r.id,version:r.version,approve:true});
+            }
+          }},"Approve once"),
+          el("button",{type:"button",class:"btn btn-ghost",onclick:()=>{
+            if(window.confirm("Reject this pending request?")) operatorMutation("/api/operations/review",{id:r.id,version:r.version,approve:false});
+          }},"Reject"))));
+      queue.replaceChildren(el("h3",{text:"Pending human approvals ("+pending.length+")"}),
+        ...(pending.length?pending:[el("p",{text:"No requests pending for the active policy."})]));
+    } catch(error) {
+      controls.replaceChildren();queue.replaceChildren();
+      $("operator-status").textContent="Live operator control unavailable or not configured.";
+    }
+  } catch(error) {
+    controls.replaceChildren();queue.replaceChildren();history.replaceChildren();
+    $("operator-status").textContent="Operations unavailable: "+error.message;
+  } finally {operationsBusy=false;}
+}
+
 async function refreshStatus() {
   const target=$("deployment-status");
   try {
@@ -589,6 +679,7 @@ async function confirmAll() {
   if (state.policyVersion !== null) ui.statusMessage.textContent =
     "Approved policy version " + state.policyVersion + " saved. The DB-backed gateway checks the active version on the next admission.";
   refreshStatus();
+  if (!$("operator-panel").hidden) refreshOperations();
   ui.exportButton.focus();
 }
 
@@ -640,6 +731,7 @@ async function init() {
       const registry = await api("/api/registry");
       const info = el("details", {}, el("summary", {text:"Available actions and trusted context"}), jsonView(registry));
       ui.compose.prepend(info);
+      setupOperations(registry);
     } catch (_) { /* legacy banking mode */ }
     $("greeting").textContent = data.message;
     refreshStatus();

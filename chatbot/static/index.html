@@ -26,6 +26,25 @@
 
   <main class="page">
     <div class="deployment-status" id="deployment-status" aria-live="polite">Loading policy status…</div>
+    <details class="panel operator-panel" id="operator-panel" hidden>
+      <summary>Operations console</summary>
+      <div class="operator-head">
+        <p id="operator-status" role="status"></p>
+        <button class="btn btn-ghost" type="button" id="operator-refresh">Refresh</button>
+      </div>
+      <div id="operator-controls"></div>
+      <div id="operator-queue"></div>
+      <div id="operator-history"></div>
+      <form id="simulator" class="stack">
+        <h3>Policy simulator</h3>
+        <p>Evaluate the active policy against synthetic arguments and context. This never calls a tool or consumes an approval.</p>
+        <label for="sim-action">Action</label><select id="sim-action"></select>
+        <label for="sim-args">Arguments (JSON)</label><textarea id="sim-args" rows="4" spellcheck="false">{}</textarea>
+        <label for="sim-context">Hypothetical trusted context (JSON)</label><textarea id="sim-context" rows="3" spellcheck="false">{}</textarea>
+        <button class="btn btn-ghost" type="submit">Simulate</button>
+        <p id="sim-result" role="status"></p>
+      </form>
+    </details>
     <!-- Step 1: the policy document -->
     <section class="panel" id="compose" aria-labelledby="compose-title">
       <div class="lead">

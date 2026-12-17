@@ -36,6 +36,7 @@ class OperationsTest(unittest.TestCase):
                 self.assertTrue(control["paused"])
                 self.assertIsNone(ticket)
                 with self.assertRaises(ValueError): enqueue()
+            with self.assertRaises(ValueError): ops.issue("a",1,"tool",args,60)
             with self.assertRaises(ValueError): ops.set_pause(False,0,"admin","stale")
             ops.set_pause(False,1,"admin","resolved")
             with ops.admission("a",1,"tool",args) as (control,ticket,_,enqueue):
@@ -43,6 +44,7 @@ class OperationsTest(unittest.TestCase):
                 self.assertIsNone(ticket)
                 enqueue()
             self.assertEqual(ops.pending(2),[])
+            self.assertEqual(len(ops.pending(1)),1)
     def test_expired_request(self):
         with tempfile.TemporaryDirectory() as d:
             now=[100.]

@@ -30,6 +30,9 @@ class Authority:
         ticket=uuid.uuid4().hex
         with closing(sqlite3.connect(self.path,timeout=3)) as db,db:
             db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='operator_control'").fetchone():
+                control=db.execute("SELECT paused FROM operator_control WHERE slot=1").fetchone()
+                need(control is not None and control[0]==0,"gateway paused or control unavailable")
             db.execute("UPDATE request_approvals SET state='revoked' WHERE fingerprint=? AND state='issued'",(key,))
             db.execute("INSERT INTO request_approvals VALUES(?,?,?,'issued',?,NULL)",(ticket,key,now+ttl,now))
         return ticket

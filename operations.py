@@ -47,25 +47,28 @@ class Operations(Authority):
              and 0<len(reason.strip())<=500 and isinstance(actor,str) and 0<len(actor)<=128,
              "invalid control change")
         with closing(sqlite3.connect(self.path,timeout=3)) as db,db:
+            db.execute("PRAGMA secure_delete=ON")
             db.execute("BEGIN IMMEDIATE")
             old=self._control(db)
             need(old["revision"]==expected,"control revision changed")
             now=self.clock()
             db.execute("UPDATE operator_control SET paused=?,revision=revision+1,reason=?,changed=? WHERE slot=1",
                        (int(paused),reason.strip(),now))
-            if paused:
-                db.execute("UPDATE request_approvals SET state='revoked' WHERE state='issued'")
-                db.execute("UPDATE pending_requests SET state='rejected',reviewer=?,args='{}' WHERE state='pending'",(actor,))
+            # Revoke on either transition; no approval may cross a stop/resume boundary.
+            db.execute("UPDATE request_approvals SET state='revoked' WHERE state='issued'")
+            db.execute("UPDATE pending_requests SET state='rejected',reviewer=?,args='{}' WHERE state='pending'",(actor,))
             self._event(db,actor,"pause" if paused else "resume","gateway",reason.strip())
             return self._control(db)
     @contextmanager
     def admission(self,subject,version,action,args):
         key=fingerprint(subject,version,action,args)
         with closing(sqlite3.connect(self.path,timeout=3)) as db,db:
+            db.execute("PRAGMA secure_delete=ON")
             db.execute("BEGIN IMMEDIATE")
             control=self._control(db)
             now=self.clock()
             self._expire(db,now)
+            db.execute("UPDATE pending_requests SET state='expired',args='{}' WHERE state='pending' AND version<?",(version,))
             row=None if control["paused"] else db.execute("""SELECT id FROM request_approvals
                 WHERE fingerprint=? AND state='issued' AND created<=? AND expires>?
                 ORDER BY created DESC LIMIT 1""",(key,now,now)).fetchone()
@@ -90,18 +93,17 @@ class Operations(Authority):
                 return rid
             yield control,ticket,consume,enqueue
     def pending(self,version):
-        with closing(sqlite3.connect(self.path,timeout=3)) as db,db:
-            db.execute("BEGIN IMMEDIATE")
-            self._expire(db,self.clock())
-            db.execute("UPDATE pending_requests SET state='expired',args='{}' WHERE state='pending' AND version<>?",(version,))
+        with closing(sqlite3.connect(self.path,timeout=3)) as db:
             rows=db.execute("""SELECT id,subject,version,action,args,created,expires FROM pending_requests
-                WHERE state='pending' ORDER BY created,id LIMIT 256""").fetchall()
+                WHERE state='pending' AND version=? AND expires>? ORDER BY created,id LIMIT 256""",
+                (version,self.clock())).fetchall()
             return [{"id":r[0],"subject":r[1],"version":r[2],"action":r[3],"args":strict_json(r[4]),
                      "created":r[5],"expires":r[6]} for r in rows]
     def review(self,rid,version,actor,approve,check,ttl=60):
         need(type(approve) is bool and type(version) is int and type(ttl) is int and 1<=ttl<=300
              and isinstance(rid,str) and len(rid)==32 and isinstance(actor,str) and 0<len(actor)<=128,"invalid review")
         with closing(sqlite3.connect(self.path,timeout=3)) as db,db:
+            db.execute("PRAGMA secure_delete=ON")
             db.execute("BEGIN IMMEDIATE")
             now=self.clock()
             self._expire(db,now)

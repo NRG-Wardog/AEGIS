@@ -67,7 +67,7 @@ class DynamicProxy:
     def denied_event(self,event,action,version,reason,subject):
         try:
             self.audit.record(event,version,action,{},"DENY",reason,subject=subject)
-        except (ValueError,TypeError,sqlite3.Error,OSError):
+        except Exception:
             pass
 
     async def process(self,request,respond=None,transport=None):
@@ -129,21 +129,30 @@ class DynamicProxy:
         except asyncio.CancelledError:
             if admitted:
                 try: self.audit.finish(event,"unknown")
-                except (ValueError,sqlite3.Error,OSError): pass
+                except Exception: pass
             raise
         except Exception:
             if admitted:
                 try: self.audit.finish(event,"unknown")
-                except (ValueError,sqlite3.Error,OSError): pass
+                except Exception: pass
                 return reject(503,"upstream_outcome_unknown")
             if not recorded:
                 self.denied_event(event,action or "<unknown>",version,"catalog_or_policy_unavailable",subject)
             return reject(503,"catalog_or_policy_unavailable")
 
 async def run(a):
-    require_runtime(a.authority_db,a.watermark,a.audit)
-    live=DynamicLive(a.db,public_key(a.verify_key),HighWater(a.watermark))
-    proxy=DynamicProxy(live,a.targets,a.subject,Operations(a.authority_db),Audit(a.audit,read_key(a.audit_key)))
+    if a.pg_state:
+        from deployment_state import require_state
+        from pg_state import from_env
+        require_state(a.watermark,{"policy_watermark"})
+        state=from_env(a.verify_key,a.audit_key,HighWater(a.watermark))
+        state.status()
+        state.verify_audit()
+        proxy=DynamicProxy(state,a.targets,a.subject,state,state)
+    else:
+        require_runtime(a.authority_db,a.watermark,a.audit)
+        live=DynamicLive(a.db,public_key(a.verify_key),HighWater(a.watermark))
+        proxy=DynamicProxy(live,a.targets,a.subject,Operations(a.authority_db),Audit(a.audit,read_key(a.audit_key)))
     proxy.require_identity=bool(a.auth_config)
     # A new gateway may start before the first publication, but /readyz and all
     # tool calls remain fail-closed until a valid signed revision is available.
@@ -151,8 +160,10 @@ async def run(a):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    for name in ("db","targets","audit","audit-key","verify-key","watermark","authority-db"):
+    for name in ("targets","audit-key","verify-key","watermark"):
         p.add_argument("--"+name,required=True,type=Path)
+    for name in ("db","audit","authority-db"):p.add_argument("--"+name,type=Path)
+    p.add_argument("--pg-state",action="store_true",help="use AEGIS_STATE_DSN shared PostgreSQL authority")
     p.add_argument("--subject",required=True)
     p.add_argument("--http-port",type=int,default=8766)
     p.add_argument("--allowed-host",action="append",default=[])
@@ -168,7 +179,9 @@ def main():
     need(not (a.http2 or a.client_ca) or bool(a.tls_cert),"HTTP/2 and mutual TLS require TLS")
     need(a.http_host in ("127.0.0.1","::1","localhost") or bool(a.tls_cert) and bool(a.allowed_host),"nonloopback listener requires TLS and explicit allowed hosts")
     need(0<len(a.subject)<=128,"invalid subject")
-    paths=[x.resolve() for x in (a.db,a.audit,a.watermark,a.authority_db)]
+    local=(a.db,a.audit,a.authority_db)
+    need((a.pg_state and not any(local)) or (not a.pg_state and all(local)),"choose shared PostgreSQL or all local SQLite state paths")
+    paths=[x.resolve() for x in (*local,a.watermark) if x is not None]
     need(len(set(paths))==len(paths),"state paths must be distinct")
     asyncio.run(run(a))
 

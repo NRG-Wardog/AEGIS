@@ -7,7 +7,7 @@ def authorize(registry,rules,version,subject,action,args,authority,audit,event,*
     validate_values(registry["tools"][action]["args"],args)
     fields=registry["context"]
     reservation=(authority.admission(subject,version,action,args)
-                 if isinstance(authority,Operations)
+                 if isinstance(authority,Operations) or getattr(authority,"supports_atomic_admission",False)
                  else nullcontext(({"paused":False},None,None,None)))
     with reservation as (control,ticket,consume,enqueue):
         ctx=dict(context() if callable(context) else context or {})

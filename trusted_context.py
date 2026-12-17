@@ -52,7 +52,7 @@ def external(subject):
 def resolve(fields,subject,action,args,audit,transport,*,measured=None):
     validate_context_schema(fields)
     ident=CURRENT.get()
-    now=dt.datetime.now(dt.timezone.utc)
+    now=dt.datetime.fromtimestamp(audit.clock_seconds(),dt.timezone.utc) if hasattr(audit,"clock_seconds") else dt.datetime.now(dt.timezone.utc)
     out={}
     measured=measured or {}
     def live_facts():
@@ -71,6 +71,7 @@ def resolve(fields,subject,action,args,audit,transport,*,measured=None):
         "session_age_seconds":lambda:int(now.timestamp())-ident.issued_at if ident and ident.issued_at is not None else None}
     def recent(per_action,seconds=60):
         need(audit is not None,"audit required for stateful policy")
+        if hasattr(audit,"recent"):return audit.recent(subject,action if per_action else None,seconds)
         with closing(sqlite3.connect(audit.path,timeout=3)) as db:
             q="SELECT COUNT(*) FROM decisions WHERE subject=? AND outcome='ALLOW' AND time_ns>=?"
             vals=(subject,time.time_ns()-seconds*1_000_000_000)

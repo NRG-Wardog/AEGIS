@@ -43,6 +43,8 @@ def model_for(registry, action, rules):
                         ("exclusiveMinimum",lambda a,b:a>b),("exclusiveMaximum",lambda a,b:a<b)):
                 if k in spec:bounds.append(p(s,literal(spec[k])))
         if kind=="string":bounds.extend([z3.Length(s)>=spec.get("minLength",0),z3.Length(s)<=spec.get("maxLength",4096)])
+        from schema_composition import KEYS,symbolic as schema_symbolic
+        if any(k in spec for k in KEYS):bounds.append(schema_symbolic(spec,s,literal))
         constraints.append(z3.Implies(active,z3.And(*bounds)))
         constraints.append(z3.Implies(z3.Not(active),s==literal(dummy(spec))))
     grants, restrictions, denials, local = [], [], [], []

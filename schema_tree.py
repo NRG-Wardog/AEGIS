@@ -54,7 +54,8 @@ def normalize(raw,depth=0):
         nullable=True
         data["type"]=kind
     if kind in SCALARS:
-        result=scalar_schema(data)
+        from schema_composition import normalize as scalar_composition
+        result=scalar_composition(data,depth)
     elif kind=="object":
         result=to_object(fields(data,depth))
     elif kind=="array":

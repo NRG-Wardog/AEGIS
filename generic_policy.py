@@ -109,6 +109,8 @@ def validate_scalar(field,value):
             if key in field: need(pred(n,number(field[key])),"numeric bound")
     elif kind=="string":
         need(field.get("minLength",0)<=len(value)<=field.get("maxLength",4096),"string bound")
+    from schema_composition import KEYS,concrete
+    if any(k in field for k in KEYS):need(concrete(field,value),"composition mismatch")
 
 def validate_values(spec,values):
     from schema_tree import validate

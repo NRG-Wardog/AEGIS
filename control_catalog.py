@@ -48,6 +48,9 @@ def verify_bundle(bundle, registry, verifier, *, recheck=False):
     need(not any(f["severity"]=="error" for f in payload["findings"]),"unresolved verification findings")
     expected=view(payload,registry)
     need(canonical(bundle["catalog"])==canonical(expected),"derived catalog mismatch")
+    if "deployment" in payload:
+        from dynamic_catalog import validate_manifest
+        need(validate_manifest(payload["deployment"])==registry,"invalid deployment manifest")
     review=payload["scenario_review"]
     examples,answers=review["examples"],review["expectations"]
     need(bool(examples),"missing reviewed scenarios")

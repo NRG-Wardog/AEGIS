@@ -360,6 +360,7 @@ async function compile({ first = false, focusRule = null } = {}) {
     state.scenarios = Array.isArray(data.scenarios) ? data.scenarios : [];
     state.baselineVersion = Number.isInteger(data.baseline_version) ? data.baseline_version : null;
     state.reviewToken = data.review_token || null;
+    state.catalogChanges = data.catalog_changes || null;
     state.confirmationRequired = data.confirmation_required === true ? true : data.confirmation_required === false ? false : null;
     render(data.message + (data.llm_status === "offline" || data.llm_status === "unavailable" ? " Offline compiler active." : ""), { first, focusRule });
     refreshStatus();
@@ -667,6 +668,11 @@ async function confirmAll() {
     return;
   }
   if (state.confirmationRequired) {
+    if (state.catalogChanges) {
+      const c = state.catalogChanges;
+      const message = ["New actions: "+(c.added.join(", ")||"none"),"Removed: "+(c.removed.join(", ")||"none"),"Changed schemas/routes: "+(c.changed.join(", ")||"none")].join("\n");
+      if (!window.confirm("Review catalog changes before activation:\n"+message+"\nNew actions without grants remain denied.")) return;
+    }
     const ignored = state.result.ignored;
     if (ignored.length && !window.confirm("The following text is not enforced as rules:\n\n" +
           ignored.map(item=>item.text).join("\n").slice(0,50000) +

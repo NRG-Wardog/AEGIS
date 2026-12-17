@@ -252,14 +252,31 @@ class Handler(BaseHTTPRequestHandler):
             from audit_view import recent_decisions
             return self._send_json(200,{"decisions":recent_decisions(self.server.audit_db),
                 "verified":False,"note":"Read-only operational projection; use the separate HMAC verifier for integrity evidence."})
+        if path == "/api/deployment" and self.server.manifest_path:
+            from dynamic_catalog import load_manifest,changes
+            from dynamic_store import DynamicLive
+            candidate=load_manifest(self.server.manifest_path)
+            active=None
+            if read_revision(self.server.policy_db):
+                with DynamicLive(self.server.policy_db,self.server.policy_signer.public_key()).admission() as (_,_,_,active):
+                    pass
+            return self._send_json(200,{"candidate":candidate,"changes":changes(active,candidate)})
         if path == "/api/control-catalog" and self.server.registry is not None and self.server.policy_signer is not None:
             from control_catalog import export_active
             try:
-                bundle=export_active(self.server.policy_db,self.server.registry,self.server.policy_signer.public_key())
+                if self.server.manifest_path:
+                    from dynamic_store import DynamicLive
+                    with DynamicLive(self.server.policy_db,self.server.policy_signer.public_key()).admission() as (_,registry,_,manifest):
+                        bundle=export_active(self.server.policy_db,registry,self.server.policy_signer.public_key())
+                else:
+                    bundle=export_active(self.server.policy_db,self.server.registry,self.server.policy_signer.public_key())
             except (ValueError,OSError,sqlite3.Error,KeyError,TypeError) as exc:
                 raise BadRequest(409,"No valid signed catalog available") from exc
             return self._send_json(200,bundle)
         if path == "/api/registry" and self.server.registry is not None:
+            if self.server.manifest_path:
+                from dynamic_catalog import load_manifest,validate_manifest
+                return self._send_json(200,validate_manifest(load_manifest(self.server.manifest_path)))
             return self._send_json(200, self.server.registry)
         entry = STATIC_FILES.get(path)
         if path == "/samples/bank-policy.txt" and self.server.registry is not None:
@@ -300,9 +317,13 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.compiler_lock:
                 if self.server.registry is not None:
                     from generic_store import publish
-                    version = publish(self.server.policy_db, entry[1], entry[2], self.server.registry,
+                    if self.server.manifest_path:
+                        from dynamic_catalog import load_manifest
+                        if load_manifest(self.server.manifest_path)!=entry[6]:
+                            raise BadRequest(409,"Action catalog changed; compile and review again")
+                    version = publish(self.server.policy_db, entry[1], entry[2], entry[5],
                                       entry[3], body["expectations"], expected_version=entry[4],
-                                      signer=self.server.policy_signer,author=self.server.author_name)
+                                      signer=self.server.policy_signer,author=self.server.author_name,deployment=entry[6])
                 else:
                     from policy_store import publish
                     version = publish(self.server.policy_db, entry[1], entry[2],
@@ -313,12 +334,25 @@ class Handler(BaseHTTPRequestHandler):
         document = _check_document(body)
         answers, choices = _check_answers(body), _check_choices(body)
         with self.server.compiler_lock:
+            candidate=None
+            registry=self.server.registry
+            catalog_changes=None
+            if self.server.manifest_path:
+                from dynamic_catalog import load_manifest,validate_manifest,changes
+                candidate=load_manifest(self.server.manifest_path)
+                registry=validate_manifest(candidate)
+                from dynamic_store import DynamicLive
+                active=None
+                if read_revision(self.server.policy_db):
+                    with DynamicLive(self.server.policy_db,self.server.policy_signer.public_key()).admission() as (_,_,_,active):
+                        pass
+                catalog_changes=changes(active,candidate)
             baseline = read_revision(self.server.policy_db) if self.server.settings.compiler_mode == "real" else 0
             if self.server.registry is not None:
                 from adapter import generic, check_response
                 from adapter.types import failure
                 try:
-                    result = check_response(generic.compile_document(document, self.server.registry, answers, choices, self.server.llm)) or failure(document)
+                    result = check_response(generic.compile_document(document, registry, answers, choices, self.server.llm)) or failure(document)
                 except (ValueError,TypeError,KeyError,RuntimeError):
                     result=failure(document)
             else:
@@ -331,12 +365,13 @@ class Handler(BaseHTTPRequestHandler):
                         from generic_smt import scenarios as generic_scenarios
                         from generic_store import previous_rules
                         verifier=self.server.policy_signer.public_key() if self.server.policy_signer else None
-                        previous=previous_rules(self.server.policy_db,self.server.registry,baseline,verifier)
+                        previous=previous_rules(self.server.policy_db,registry,baseline,verifier)
+                        if catalog_changes and catalog_changes["changed"]: previous=None
                         if previous is None:
                             result["policy_findings"].append({"severity":"warning","kind":"schema_change",
                                 "rules":[r["id"] for r in result["rules"]],
                                 "message":"Previous catalog or policy format differs; exact privilege delta cannot be computed. Review every scenario."})
-                        scenarios = generic_scenarios(self.server.registry, [(r["id"], r["result"]["ir"]["params"]) for r in result["rules"]],previous=previous)
+                        scenarios = generic_scenarios(registry, [(r["id"], r["result"]["ir"]["params"]) for r in result["rules"]],previous=previous)
                     else:
                         scenarios = generate_scenarios([(r["id"], r["result"]["ir"]) for r in result["rules"]])
                     if not scenarios:
@@ -354,7 +389,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.reviews = {k: v for k, v in self.server.reviews.items() if v[0] > now}
                 if len(self.server.reviews) >= 64:
                     self.server.reviews.pop(next(iter(self.server.reviews)))
-                self.server.reviews[token] = (now + 1800, document, result, scenarios, baseline)
+                self.server.reviews[token] = (now + 1800, document, result, scenarios, baseline, registry, candidate)
         # Status is security-relevant; do not let model prose imply approval.
         if self.server.settings.compiler_mode=="real":
             from llm import FIXED_MESSAGES
@@ -364,6 +399,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json(200, {"result": result, "review_token": token, "scenarios": scenarios,
                               "llm_status": self.server.llm.availability,
                               "baseline_version": baseline,
+                              "catalog_changes":catalog_changes,
                               "confirmation_required": self.server.settings.compiler_mode == "real",
                               "message": message})
 
@@ -373,6 +409,16 @@ class Handler(BaseHTTPRequestHandler):
         from generic_store import GenericLive, revision_document
         from generic_policy import decide, need
         verifier=self.server.policy_signer.public_key() if self.server.policy_signer else None
+        from contextlib import contextmanager
+        @contextmanager
+        def active():
+            if self.server.manifest_path:
+                from dynamic_store import DynamicLive
+                with DynamicLive(self.server.policy_db,verifier).admission() as (v,reg,rules,_):
+                    yield v,reg,rules
+            else:
+                with GenericLive(self.server.policy_db,verifier=verifier).admission(self.server.registry) as (v,rules):
+                    yield v,self.server.registry,rules
         try:
             if path=="/api/history/load":
                 need(set(body)=={"version"},"invalid request")
@@ -380,8 +426,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_json(200,{"document":doc,"version":body["version"]})
             if path=="/api/simulate":
                 need(set(body)=={"action","args","context"},"invalid simulation")
-                with GenericLive(self.server.policy_db,verifier=verifier).admission(self.server.registry) as (v,rules):
-                    allowed,reason=decide(self.server.registry,rules,body["action"],body["args"],body["context"])
+                with active() as (v,reg,rules):
+                    allowed,reason=decide(reg,rules,body["action"],body["args"],body["context"])
                 return self._send_json(200,{"outcome":"ALLOW" if allowed else "DENY","reason":reason,
                     "policy_version":v,"simulation_only":True})
             ops=self.server.operations
@@ -392,14 +438,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_json(200,ops.set_pause(body["paused"],body["revision"],
                                                        self.server.author_name,body["reason"]))
             need(set(body)=={"id","version","approve"},"invalid review")
-            with GenericLive(self.server.policy_db,verifier=verifier).admission(self.server.registry) as (v,rules):
+            with active() as (v,reg,rules):
                 need(v==body["version"],"policy changed")
                 def check(subject,action,args):
-                    fields=self.server.registry["context"]
+                    fields=reg["context"]
                     ctx={}
                     if "subject" in fields: ctx["subject"]=subject
                     if "request_approved" in fields: ctx["request_approved"]=True
-                    return decide(self.server.registry,rules,action,args,ctx)[0]
+                    return decide(reg,rules,action,args,ctx)[0]
                 result=ops.review(body["id"],v,self.server.author_name,body["approve"],check)
             return self._send_json(200,result)
         except (ValueError,TypeError,KeyError) as exc:
@@ -418,6 +464,13 @@ def make_server(settings: Settings, port: int = DEFAULT_PORT, quiet: bool = Fals
     server.llm = LLM(settings)
     server.registry = None
     registry_path = os.environ.get("ACTION_REGISTRY")
+    server.manifest_path=os.environ.get("AEGIS_DEPLOYMENT_MANIFEST")
+    if server.manifest_path:
+        if registry_path or settings.compiler_mode!="real" or not os.environ.get("AEGIS_SIGNING_KEY"):
+            server.server_close()
+            raise ValueError("dynamic mode requires signed real compiler and no static registry")
+        from dynamic_catalog import load_manifest,validate_manifest
+        server.registry=validate_manifest(load_manifest(server.manifest_path))
     if registry_path:
         if settings.compiler_mode != "real":
             server.server_close()

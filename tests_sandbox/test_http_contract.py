@@ -79,6 +79,24 @@ class HTTPContracts(unittest.TestCase):
                       [("GET","/{route}")],[("POST","/mcp")]]:
             with self.assertRaises(ValueError): validate_routes(pairs)
         validate_routes([("GET","/v1/items/{id}"),("DELETE","/v1/items/{name}")])
+    def test_cookie_parameters_are_explicit_and_scoped(self):
+        from http_contract import decode_arguments
+        doc={"openapi":"3.1.0","info":{"title":"Cookie","version":"1"},"paths":{
+            "/v1/session":{"post":{"operationId":"session","parameters":[
+                {"name":"tenant","in":"cookie","required":True,"schema":{"type":"string","maxLength":8}},
+                {"name":"trace","in":"cookie","required":False,"schema":{"type":"integer"}}],
+                "responses":{}}}}}
+        _,contracts=compile_contracts(doc,"http://127.0.0.1:8888")
+        c=contracts["session"]
+        args=decode_arguments(c,{},b"",{b"cookie":[b"tenant=acme; other=secret"]},{})
+        self.assertEqual(args,{"tenant":"acme"})  # undeclared cookies are never exposed
+        path,query,headers,body=encode_arguments(c,args)
+        self.assertEqual((path,query,headers,body),("/v1/session",{},{"Cookie":"tenant=acme"},None))
+        args=decode_arguments(c,{},b"",{b"cookie":[b"tenant=acme; trace=7"]},{})
+        self.assertEqual(args,{"tenant":"acme","trace":7})
+        with self.assertRaises(ValueError):decode_arguments(c,{},b"",{b"cookie":[b"tenant=a; tenant=b"]},{})
+        with self.assertRaises(ValueError):encode_arguments(c,{"tenant":"a;b"})
+
     def test_openapi_30_dialect_normalization(self):
         doc=document();doc["openapi"]="3.0.3"
         schema=doc["paths"]["/v1/items"]["post"]["requestBody"]["content"]["application/json"]["schema"]

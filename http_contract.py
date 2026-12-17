@@ -104,7 +104,7 @@ def validate_contract(c):
     for alias,f in fields.items():
         need(FIELD.fullmatch(alias) and isinstance(f,dict) and set(f)=={"in","name","schema"},"invalid field binding")
         loc,name=f["in"],f["name"]
-        need(loc in ("path","query","header","body") and isinstance(name,str),"invalid field location")
+        need(loc in ("path","query","header","body","cookie") and isinstance(name,str),"invalid field location")
         need((loc,name) not in seen,"duplicate HTTP field")
         seen.add((loc,name))
         need(schema_field(f["schema"])==f["schema"],"noncanonical field schema")
@@ -115,6 +115,9 @@ def validate_contract(c):
         if loc=="query":
             s=f["schema"]
             need(not s.get("nullable") and (s["type"] in ("integer","number","boolean","string") or s["type"]=="array" and s["items"]["type"] in ("integer","number","boolean","string") and not s["items"].get("nullable")),"unsupported query schema")
+        if loc=="cookie":
+            need(re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}",name),"invalid cookie name")
+            need(f["schema"]["type"] in ("integer","number","boolean","string") and not f["schema"].get("nullable"),"unsupported cookie schema")
         if loc!="header": need(FIELD.fullmatch(name),"unsupported parameter name")
         if loc=="body": need(c["body"],"undeclared request body")
     need({n for l,n in seen if l=="path"}==set(names),"path parameter mismatch")
@@ -237,16 +240,17 @@ def compile_contracts(doc,backend,context=None):
                 for p in group:
                     need(isinstance(p,dict) and set(p)<={"name","in","required","schema","description","style","explode","deprecated","example","examples"},"unsupported parameter")
                     loc,wire=p["in"],p["name"]
-                    need(loc in ("path","query","header") and type(p.get("required",False)) is bool and (loc!="path" or p.get("required") is True),"invalid path/query/header parameter")
+                    need(loc in ("path","query","header","cookie") and type(p.get("required",False)) is bool and (loc!="path" or p.get("required") is True),"invalid parameter location")
                     need(isinstance(wire,str),"invalid parameter name")
                     if loc=="header": wire=wire.lower()
                     k=(loc,wire)
                     need(k not in local,"duplicate parameter")
                     local.add(k)
-                    need(p.get("style", "form" if loc=="query" else "simple")==("form" if loc=="query" else "simple"),"unsupported serialization style")
+                    style="form" if loc in ("query","cookie") else "simple"
+                    need(p.get("style",style)==style,"unsupported serialization style")
                     need("explode" not in p or type(p["explode"]) is bool,"invalid explode")
                     raw_schema=p["schema"]
-                    need(not (loc=="query" and raw_schema.get("type")=="array" and p.get("explode",True) is not True),"query arrays require form explode=true")
+                    need(not (loc in ("query","cookie") and raw_schema.get("type")=="array" and p.get("explode",True) is not True),"query arrays require form explode=true")
                     params[k]={**raw_schema,**({OPTIONAL:True} if not p.get("required",False) else {})}
             for (loc,wire),schema in sorted(params.items()): add(loc,wire,schema)
             body="requestBody" in op
@@ -364,6 +368,21 @@ def parameter_values(values,s):
     need(len(values)==1,"duplicate scalar parameter")
     return scalar(values[0],s)
 
+COOKIE_VALUE=re.compile(r"[!#$%&'()*+\-./:<=>?@\[\]^_`{|}~0-9A-Za-z]*")
+def decode_cookies(raw):
+    need(len(raw)<=MAX_QUERY_BYTES,"cookie header too large")
+    out={}
+    for part in raw.split(";"):
+        part=part.strip()
+        if not part:continue
+        need("=" in part,"invalid cookie")
+        key,value=(x.strip() for x in part.split("=",1))
+        need(bool(key) and key not in out,"duplicate cookie name")
+        if len(value)>=2 and value[0]==value[-1]=='"':value=value[1:-1]
+        need(bool(COOKIE_VALUE.fullmatch(value)),"invalid cookie value")
+        out[key]=value
+    return out
+
 def decode_arguments(c,path_values,query,headers,body):
     validate_contract(c)
     need(len(query)<=MAX_QUERY_BYTES,"query exceeds resource budget")
@@ -372,6 +391,9 @@ def decode_arguments(c,path_values,query,headers,body):
     need(set(query)<=known_query,"unknown query fields")
     known_body={f["name"] for f in c["fields"].values() if f["in"]=="body"}
     need(isinstance(body,dict) and set(body)<=known_body,"unknown body fields")
+    raw_cookies=headers.get(b"cookie",[])
+    need(len(raw_cookies)<=1,"duplicate cookie header")
+    cookies=decode_cookies(raw_cookies[0].decode("latin-1")) if raw_cookies else {}
     args={}
     for alias,f in c["fields"].items():
         loc,name,s=f["in"],f["name"],f["schema"]
@@ -389,6 +411,10 @@ def decode_arguments(c,path_values,query,headers,body):
             if name not in query and s.get(OPTIONAL):continue
             need(name in query,"missing query parameter")
             value=parameter_values(query[name],s)
+        elif loc=="cookie":
+            if name not in cookies and s.get(OPTIONAL):continue
+            need(name in cookies,"missing cookie parameter")
+            value=scalar(cookies[name],s)
         else:
             value=scalar(path_values[name],s)
         args[alias]=value
@@ -402,7 +428,7 @@ def wire_scalar(value):
 def encode_arguments(c,args):
     validate_values({k:f["schema"] for k,f in c["fields"].items()},args)
     path=c["path"]
-    query,headers,body={}, {}, {}
+    query,headers,body,cookies={}, {}, {}, {}
     for alias,f in c["fields"].items():
         if alias not in args:continue
         loc,name=f["in"],f["name"]
@@ -419,6 +445,11 @@ def encode_arguments(c,args):
         elif loc=="header":
             need(isinstance(value,str) and all(32<=ord(ch)<127 for ch in value),"unsafe header")
             headers[name]=value
+        elif loc=="cookie":
+            raw=wire_scalar(value)
+            need(bool(COOKIE_VALUE.fullmatch(raw)),"unsafe cookie value")
+            cookies[name]=raw
         else:body[name]=value
+    if cookies:headers["Cookie"]="; ".join(k+"="+v for k,v in sorted(cookies.items()))
     segments(path)
     return path,query,headers,body if c["body"] else None

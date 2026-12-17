@@ -13,8 +13,8 @@ For live human review:
 
 Use a fresh directory for every run. The guided flow shows an overlapping
 ALLOW/DENY conflict; publishes an internal-only export rule and transfer
-amount < 5000 with single-use approval; blocks external export, a modified
-transfer at 5000, and replay; lowers the transfer ceiling to 3000 and
+amount < 5000 with single-use approval; blocks external export, a modified transfer at 4100 (still within the ceiling), a transfer at 5000,
+and replay; lowers the transfer ceiling to 3000 and
 blocks export; publishes a third revision, pauses/resumes, and checks
 exactly three synthetic backend receipts. Currency is illustrative integer units.
 

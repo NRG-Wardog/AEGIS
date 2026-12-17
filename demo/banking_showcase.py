@@ -38,6 +38,9 @@ async def run(args):
         conflict=await h.api("/api/compile",{"document":"ALLOW export_customer_data\nDENY export_customer_data"})
         require(conflict["result"]["document_status"]=="incomplete" and not conflict["review_token"])
         event("CONFLICT_BLOCKED",{"findings":conflict["result"]["policy_findings"]})
+        if args.guided:
+            print("\nShow the blocked publication in Studio using:\nALLOW export_customer_data\nDENY export_customer_data\n",flush=True)
+            await asyncio.to_thread(input,"Click Check in Studio and show the conflict, then press Enter here: ")
         if args.guided: await guided_publish(5000,"internal")
         else: await h.publish(5000,"internal")
         event("PUBLISHED",{"version":h.version,"review":"human" if args.guided else "synthetic independent oracle"})
@@ -54,10 +57,12 @@ async def run(args):
             if args.guided:
                 await asyncio.to_thread(input,"In Operations console, refresh and approve the exact request. Press Enter immediately: ")
             else: await h.approve(pending["request_id"])
+            changed=await h.call(session,"wire_transfer",dict(amount,amount=4100),False)
+            require(changed.get("denied")=="human_approval_required","changed in-limit amount must require a separate approval")
             await h.call(session,"wire_transfer",dict(amount,amount=5000),False)
             await h.call(session,"wire_transfer",amount,True)
             await h.call(session,"wire_transfer",amount,False)
-            event("ONE_USE",{"modified":"DENY","approved":"ALLOW","replay":"DENY"})
+            event("ONE_USE",{"modified_in_limit_4100":"DENY","at_limit_5000":"DENY","approved_4000":"ALLOW","replay":"DENY"})
             if args.guided: await guided_publish(3000,None)
             else: await h.publish(3000,None)
             await h.call(session,"export_customer_data",allowed,False)

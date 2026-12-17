@@ -12,9 +12,9 @@ import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from generic_mcp_gateway import catalog_for
-from generic_rest_gateway import RestUpstream
+from http_transport import HTTPUpstream
 from generic_policy import need
-from rest_registry import read_spec
+from http_contract import read_contracts
 from dynamic_catalog import targets,build_manifest
 
 @asynccontextmanager
@@ -26,8 +26,8 @@ async def connect(target):
     async with httpx.AsyncClient(headers={"Authorization":"Bearer "+key},
                   timeout=10,trust_env=False,follow_redirects=False) as http:
         if target["kind"]=="rest":
-            raw,routes=read_spec(target["spec"],target["origin"])
-            yield RestUpstream(raw,routes,target["origin"],http),raw["tools"],{v:k for k,v in routes.items()}
+            raw,contracts=read_contracts(target["spec"],target["origin"])
+            yield HTTPUpstream(contracts,target["origin"],http),raw["tools"],contracts
         else:
             async with streamable_http_client(target["url"],http_client=http,terminate_on_close=False) as (r,w,_):
                 async with ClientSession(r,w) as session:

@@ -5,6 +5,7 @@ from pathlib import Path
 from action_registry import sha
 from generic_policy import need,load_registry,strict_json,NAME
 from rest_registry import origin,ROUTE
+from http_contract import validate_contract,segments,ingress_path,validate_routes
 
 ID=re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,31}")
 HEX=re.compile(r"[0-9a-f]{64}")
@@ -29,7 +30,7 @@ def targets(path):
         optional=set(t)&{"ingress_prefix"}
         if optional:
             prefix=t["ingress_prefix"]
-            need(isinstance(prefix,str) and (prefix=="/api" or ROUTE.fullmatch(prefix)),"invalid ingress prefix")
+            segments(prefix)
         need(len(credential)==1,"exactly one credential reference required")
         if kind=="rest":
             need(set(t)=={"kind","origin","spec"}|credential|optional,"invalid REST target")
@@ -59,23 +60,31 @@ def validate_manifest(manifest):
     registry=load_registry(manifest["registry"])
     bindings=manifest["bindings"]
     need(isinstance(bindings,dict) and set(bindings)==set(registry["tools"]),"incomplete route coverage")
-    ingress=set()
+    ingress=[]
     for action,b in bindings.items():
-        need(isinstance(b,dict) and set(b) in ({"target","target_sha256","kind","operation","path","ingress"},{"target","target_sha256","kind","operation","path","ingress","ingress_prefix"})
+        need(isinstance(b,dict) and {"target","target_sha256","kind","operation","path","ingress"}<=set(b)<={"target","target_sha256","kind","operation","path","ingress","ingress_prefix","http_contract"}
              and isinstance(b["target"],str) and ID.fullmatch(b["target"])
              and isinstance(b["target_sha256"],str) and HEX.fullmatch(b["target_sha256"]),"invalid binding")
         need(isinstance(b["operation"],str) and NAME.fullmatch(b["operation"])
              and action==action_id(b["target"],b["operation"]),"action namespace mismatch")
         need(b["kind"] in ("mcp","rest"),"invalid target kind")
         prefix=b.get("ingress_prefix","/api/"+b["target"])
-        need(isinstance(prefix,str) and (prefix=="/api" or ROUTE.fullmatch(prefix)),"invalid ingress prefix")
+        segments(prefix)
         if b["kind"]=="rest":
-            need(isinstance(b["path"],str) and ROUTE.fullmatch(b["path"]),"invalid upstream path")
-            need(b["ingress"]==prefix+b["path"][4:],"invalid ingress route")
+            if "http_contract" in b:
+                c=validate_contract(b["http_contract"])
+                need(c["path"]==b["path"] and
+                     {k:f["schema"] for k,f in c["fields"].items()}==registry["tools"][action]["args"],"contract/schema mismatch")
+                method=c["method"]
+            else:
+                need(isinstance(b["path"],str) and ROUTE.fullmatch(b["path"]),"invalid legacy upstream path")
+                method="POST"
+            need(b["ingress"]==ingress_path(prefix,b["path"]),"invalid ingress route")
         else:
-            need(b["path"] is None and b["ingress"]==prefix+"/"+b["operation"],"invalid MCP route")
-        need(isinstance(b["ingress"],str) and b["ingress"].isascii() and b["ingress"] not in ingress,"ambiguous route")
-        ingress.add(b["ingress"])
+            need("http_contract" not in b and b["path"] is None and b["ingress"]==ingress_path(prefix,"/"+b["operation"]),"invalid MCP route")
+            method="POST"
+        ingress.append((method,b["ingress"]))
+    validate_routes(ingress)
     fields=registry["context"]
     need(set(fields)<={"subject","request_approved"},"unsupported trusted context")
     if "subject" in fields: need(fields["subject"]["type"]=="string","invalid subject type")
@@ -90,14 +99,16 @@ def build_manifest(inventory,discovered,context):
         t=inventory[target]
         for name,spec in sorted(catalog.items()):
             action=action_id(target,name)
-            path=paths[name] if t["kind"]=="rest" else None
+            route=paths[name] if t["kind"]=="rest" else None
+            path=route["path"] if isinstance(route,dict) else route
             prefix=t.get("ingress_prefix","/api/"+target)
-            ingress=prefix+(path[4:] if path else "/"+name)
+            ingress=ingress_path(prefix,path if path else "/"+name)
             need(action not in tools,"namespaced action collision")
             tools[action]=spec
             bindings[action]={"target":target,"target_sha256":sha(t),"kind":t["kind"],
                               "operation":name,"path":path,"ingress":ingress}
             if "ingress_prefix" in t: bindings[action]["ingress_prefix"]=prefix
+            if isinstance(route,dict): bindings[action]["http_contract"]=route
     manifest={"format":"aegis-dynamic-v1","registry":{"tools":tools,"contextSchema":context},"bindings":bindings}
     validate_manifest(manifest)
     return manifest

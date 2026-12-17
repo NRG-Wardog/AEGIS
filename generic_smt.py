@@ -47,6 +47,11 @@ def model_for(registry, action, rules):
         if any(k in spec for k in KEYS):bounds.append(schema_symbolic(spec,s,literal))
         constraints.append(z3.Implies(active,z3.And(*bounds)))
         constraints.append(z3.Implies(z3.Not(active),s==literal(dummy(spec))))
+    from structured_composition import symbolic as structured_symbolic
+    for path,(spec,_,guards) in plan.nodes.items():
+        if spec["type"] in ("object","array") and any(k in spec for k in ("allOf","anyOf","oneOf")):
+            active=z3.And(*[symbols[k]==literal(v) if op=="eq" else symbols[k]>literal(v) for k,op,v in guards])
+            constraints.append(z3.Implies(active,structured_symbolic(plan,path,spec,symbols,literal)))
     for path,spec in plan.maps.items():
         count=symbols[path+".__count"]
         for i in range(1,spec["maxProperties"]):

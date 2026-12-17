@@ -59,7 +59,11 @@ def normalize(raw,depth=0):
         kind=next(x for x in kind if x!="null")
         nullable=True
         data["type"]=kind
-    if kind in SCALARS:
+    if kind in ("object","array") and any(k in data for k in ("allOf","anyOf","oneOf")):
+        from structured_composition import normalize as structured_normalize
+        require(not nullable,"nullable structured composition unsupported")
+        result=structured_normalize(data,depth)
+    elif kind in SCALARS:
         from schema_composition import normalize as scalar_composition
         result=scalar_composition(data,depth)
     elif is_map(data):
@@ -107,11 +111,16 @@ def validate_node(s,v):
     elif is_map(s):
         require(isinstance(v,dict) and s["minProperties"]<=len(v)<=s["maxProperties"],"dictionary bound/type mismatch")
         for k,x in v.items():validate_node(s["propertyNames"],k);validate_node(s["additionalProperties"],x)
-    elif kind=="object": validate(fields(strip_nullable(s)),v)
+    elif kind=="object":
+        from structured_composition import base
+        validate(fields(strip_nullable(base(s))),v)
     elif kind=="array":
         require(isinstance(v,list) and s["minItems"]<=len(v)<=s["maxItems"],"array bound/type mismatch")
         for x in v: validate_node(s["items"],x)
     else: raise ValueError("expected null")
+    if kind in ("object","array") and any(k in s for k in ("allOf","anyOf","oneOf")):
+        from structured_composition import concrete
+        require(concrete(s,v),"structured composition mismatch")
 
 def strip_nullable(s):
     return {k:v for k,v in s.items() if k not in (OPTIONAL,"nullable")}
@@ -150,7 +159,8 @@ class Layout:
         kind=s["type"]
         if kind in SCALARS: self.slot(path,strip_nullable(s),guards)
         elif kind=="object":
-            for k,child in fields(strip_nullable(s)).items(): self.walk(path+"."+k,child,guards,depth+1)
+            from structured_composition import base
+            for k,child in fields(strip_nullable(base(s))).items(): self.walk(path+"."+k,child,guards,depth+1)
         elif kind=="array":
             self.slot(path+".__count",{"type":"integer","minimum":s["minItems"],"maximum":s["maxItems"]},guards)
             for i in range(s["maxItems"]):
@@ -175,7 +185,8 @@ class Layout:
                 item=map_items(s)
                 for i,(k,v) in enumerate(sorted(value.items())):walk(p+"."+str(i),item,{"key":k,"value":v},True)
             elif kind=="object":
-                for k,child in fields(strip_nullable(s)).items(): walk(p+"."+k,child,value.get(k),k in value)
+                from structured_composition import base
+                for k,child in fields(strip_nullable(base(s))).items(): walk(p+"."+k,child,value.get(k),k in value)
             elif kind=="array":
                 out[p+".__count"]=len(value)
                 for i,v in enumerate(value): walk(p+"."+str(i),s["items"],v,True)
@@ -192,7 +203,8 @@ class Layout:
                 require(len({x["key"] for x in items})==len(items),"duplicate symbolic dictionary key")
                 return {x["key"]:x["value"] for x in items}
             if s["type"]=="array": return [node(p+"."+str(i),s["items"]) for i in range(vals[p+".__count"])]
-            return obj(p,fields(strip_nullable(s)))
+            from structured_composition import base
+            return obj(p,fields(strip_nullable(base(s))))
         def obj(prefix,specs):
             return {k:node(prefix+"."+k,s) for k,s in specs.items() if not s.get(OPTIONAL) or vals[prefix+"."+k+".__present"]}
         args,ctx=obj("arg",self.roots["arg"]),obj("ctx",self.roots["ctx"])

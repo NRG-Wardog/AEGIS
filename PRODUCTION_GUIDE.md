@@ -52,6 +52,12 @@ A review token is not a runtime credential.
 
 ## Runtime
 
+For an existing manual deployment, provision new runtime state explicitly
+before first start using deployment_state.provision_runtime (or use aegis.py
+init below). Hardened startup refuses missing state instead of resetting
+approval, audit or rollback databases. Do not reinitialize state to recover
+an existing deployment. Recovery requires trusted backup reconciliation.
+
 Give the gateway the public verification key, read-only policy directory,
 separate writable watermark, approval and audit DBs, and protected audit key.
 The private Ed25519 key is not required by the gateway. Example (placeholders
@@ -134,3 +140,35 @@ measure them, and retain evidence bound to the exact commit and environment.
 A complete dependency lock, SBOM, independent threat-model review, operational
 backup/restore test and external identity integration (if applicable) are
 remaining release gates. Do not label unexecuted tests PASS.
+
+
+## Product launcher (local single-instance installation)
+From repository root, with the dependencies installed:
+    python aegis.py --workspace ./policy-state/demo init --demo
+    python aegis.py --workspace ./policy-state/demo studio
+Authenticate using the operator name (default operator) and the token in
+the author/token file. Load policy/example.txt in the Studio and explicitly
+review/confirm all scenarios. No initial permission is granted by init.
+In another terminal:
+    python aegis.py --workspace ./policy-state/demo doctor
+    python aegis.py --workspace ./policy-state/demo gateway
+In a third terminal:
+    python aegis.py --workspace ./policy-state/demo call export_data --args '{"destination":"internal"}'
+    python aegis.py --workspace ./policy-state/demo call update_salary --args '{"employee_id":"e1","salary":100}'
+The second request is denied with a pending approval ID. Open Operations
+console, refresh, inspect exact arguments, approve once, and repeat the
+identical call within 60 seconds. Another repeat is denied. Pause admissions
+from the console with a reason; resume explicitly. Previously admitted
+effects may still finish. Load a historical version only as a new draft.
+Simulations do not dispatch and do not consume approvals.
+
+For another MCP server, replace init --demo with init -- <trusted command>
+and optional --upstream-env NAME (before --). Run discovery from a trusted
+account. The launcher is a convenient local operator workflow; it does not
+by itself create OS identities or enforce filesystem isolation. For real
+deployment separate author, gateway and agent accounts/containers, mount
+only their required paths, and use protected TLS or stdio transport.
+Workspace secrets are generated once; do not check them into Git. On Windows
+apply appropriate ACLs (POSIX modes alone do not provide Windows ACLs).
+A failed init leaves an incomplete directory; do not reuse it without
+inspection. doctor checks local configuration, not runtime qualification.

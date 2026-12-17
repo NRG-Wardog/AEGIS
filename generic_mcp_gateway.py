@@ -29,6 +29,7 @@ from generic_store import GenericLive
 from policy_custody import public_key, HighWater
 from request_authority import Authority
 from operations import Operations
+from deployment_state import require_runtime
 import audit_chain
 
 async def catalog_for(session):
@@ -268,6 +269,7 @@ async def serve_http(app, args):
 async def serve(args):
     registry = read_registry(args.registry)
     if args.production:
+        require_runtime(args.authority_db,args.watermark,args.audit)
         need(set(registry["context"]) <= {"subject","request_approved"},
              "production context requires an implemented trusted provider")
         need(args.context is None,"static context file is disabled in production")

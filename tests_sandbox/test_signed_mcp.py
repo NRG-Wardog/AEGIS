@@ -18,6 +18,7 @@ from mcp.client.stdio import stdio_client
 from mcp_discover import discover
 from policy_custody import generate
 from request_authority import Authority
+from deployment_state import provision_runtime
 from audit_chain import create_key,read_key,verify
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -36,9 +37,11 @@ class SignedMCP(unittest.IsolatedAsyncioTestCase):
                 "required":["subject","request_approved"],"additionalProperties":False}}),encoding="utf-8")
             generate(p/"private.pem",p/"public.pem")
             create_key(p/"audit.key")
+            provision_runtime(p/"authority.sqlite",p/"mark.sqlite",p/"audit.sqlite",p/"audit.key")
             token="synthetic-author-secret-"+("a"*24)
             config={"ACTION_REGISTRY":str(p/"registry.json"),"POLICY_DB":str(p/"policy.sqlite"),
-                    "AEGIS_SIGNING_KEY":str(p/"private.pem"),"AEGIS_AUTHOR_TOKEN":token,"AEGIS_AUTHOR_NAME":"test-admin"}
+                    "AEGIS_SIGNING_KEY":str(p/"private.pem"),"AEGIS_AUTHOR_TOKEN":token,"AEGIS_AUTHOR_NAME":"test-admin",
+                    "AEGIS_AUTHORITY_DB":str(p/"authority.sqlite")}
             with patch.dict(os.environ,config):
                 httpd=server.make_server(Settings(compiler_mode="real",llm_mode="offline"),port=0,quiet=True)
                 worker=threading.Thread(target=httpd.serve_forever,daemon=True)
@@ -87,7 +90,14 @@ class SignedMCP(unittest.IsolatedAsyncioTestCase):
                                 result=await client.call_tool("update_salary",args)
                                 self.assertEqual(result.isError,not allowed,result)
                             await call(approved,False)
-                            a.issue("agent-a",1,"update_salary",approved,60)
+                            req=urllib.request.Request("http://127.0.0.1:%d/api/operations"%httpd.server_address[1],
+                                headers={"Authorization":"Basic "+base64.b64encode(("test-admin:"+token).encode()).decode()})
+                            with urllib.request.urlopen(req,timeout=10) as response:
+                                pending=json.load(response)["pending"]
+                            self.assertEqual(len(pending),1)
+                            self.assertEqual(pending[0]["args"],approved)
+                            self.assertTrue(post("/api/operations/review",{"id":pending[0]["id"],
+                                "version":1,"approve":True})["approved"])
                             await call({"employee_id":"e1","salary":101},False)
                             await call(approved,True)
                             await call(approved,False)
@@ -96,6 +106,11 @@ class SignedMCP(unittest.IsolatedAsyncioTestCase):
                             await call(approved,False)
                             a.issue("agent-a",2,"update_salary",approved,60)
                             await call(approved,True)
+                            a.issue("agent-a",2,"update_salary",approved,60)
+                            self.assertTrue(post("/api/operations/pause",{"paused":True,"revision":0,"reason":"test incident"})["paused"])
+                            await call(approved,False)
+                            self.assertFalse(post("/api/operations/pause",{"paused":False,"revision":1,"reason":"test resume"})["paused"])
+                            await call(approved,False)
                             with contextlib.closing(sqlite3.connect(p/"policy.sqlite")) as db,db:
                                 db.execute("UPDATE policy_signatures SET signature=zeroblob(64) WHERE version_id=2")
                             await call(approved,False)

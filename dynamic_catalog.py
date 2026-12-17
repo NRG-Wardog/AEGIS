@@ -1,0 +1,99 @@
+"""Canonical deployment manifest; action schemas and transport bindings are signed together."""
+import json
+import re
+from pathlib import Path
+from action_registry import sha
+from generic_policy import need,load_registry,strict_json,NAME
+from rest_registry import origin,ROUTE
+
+ID=re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,31}")
+HEX=re.compile(r"[0-9a-f]{64}")
+ENV=re.compile(r"[A-Z_][A-Z0-9_]{0,127}")
+
+def read_json(path,limit=2*1024*1024):
+    with Path(path).open(encoding="utf-8") as f: raw=f.read(limit+1)
+    need(len(raw)<=limit,"configuration too large")
+    return strict_json(raw)
+
+def targets(path):
+    """Operator-only inventory. Never loaded from agent requests or model output."""
+    raw=read_json(path)
+    need(isinstance(raw,dict) and 0<len(raw)<=32,"invalid target inventory")
+    for ident,t in raw.items():
+        need(ID.fullmatch(ident) and isinstance(t,dict),"invalid target ID")
+        kind=t.get("kind")
+        if kind=="rest":
+            need(set(t)=={"kind","origin","spec","token_env"},"invalid REST target")
+            origin(t["origin"])
+            need(isinstance(t["spec"],str) and Path(t["spec"]).is_absolute(),"absolute trusted OpenAPI path required")
+        elif kind=="mcp":
+            need(set(t)=={"kind","url","token_env"},"invalid MCP target")
+            from urllib.parse import urlsplit
+            u=urlsplit(t["url"])
+            need(u.path=="/mcp" and not u.query and not u.fragment,"MCP endpoint must be /mcp")
+            origin(u.scheme+"://"+u.netloc)
+        else: raise ValueError("unsupported target kind")
+        need(isinstance(t["token_env"],str) and ENV.fullmatch(t["token_env"]),"invalid backend credential reference")
+    return raw
+
+def action_id(target,name):
+    value=target+"__"+name
+    need(NAME.fullmatch(value),"invalid namespaced action")
+    return value
+
+def validate_manifest(manifest):
+    need(isinstance(manifest,dict) and set(manifest)=={"format","registry","bindings"}
+         and manifest["format"]=="aegis-dynamic-v1","invalid manifest")
+    registry=load_registry(manifest["registry"])
+    bindings=manifest["bindings"]
+    need(isinstance(bindings,dict) and set(bindings)==set(registry["tools"]),"incomplete route coverage")
+    ingress=set()
+    for action,b in bindings.items():
+        need(isinstance(b,dict) and set(b)=={"target","target_sha256","kind","operation","path","ingress"}
+             and isinstance(b["target"],str) and ID.fullmatch(b["target"])
+             and isinstance(b["target_sha256"],str) and HEX.fullmatch(b["target_sha256"]),"invalid binding")
+        need(isinstance(b["operation"],str) and NAME.fullmatch(b["operation"])
+             and action==action_id(b["target"],b["operation"]),"action namespace mismatch")
+        need(b["kind"] in ("mcp","rest"),"invalid target kind")
+        if b["kind"]=="rest":
+            need(isinstance(b["path"],str) and ROUTE.fullmatch(b["path"]),"invalid upstream path")
+            need(b["ingress"]=="/api/"+b["target"]+b["path"][4:],"invalid ingress route")
+        else:
+            need(b["path"] is None and b["ingress"]=="/api/"+b["target"]+"/"+b["operation"],"invalid MCP route")
+        need(isinstance(b["ingress"],str) and b["ingress"].isascii() and b["ingress"] not in ingress,"ambiguous route")
+        ingress.add(b["ingress"])
+    fields=registry["context"]
+    need(set(fields)<={"subject","request_approved"},"unsupported trusted context")
+    if "subject" in fields: need(fields["subject"]["type"]=="string","invalid subject type")
+    if "request_approved" in fields: need(fields["request_approved"]["type"]=="boolean","invalid approval type")
+    return registry
+
+def build_manifest(inventory,discovered,context):
+    """discovered maps target -> (raw tool specs, route path by tool)."""
+    need(set(discovered)==set(inventory),"incomplete discovery")
+    tools,bindings={},{}
+    for target,(catalog,paths) in sorted(discovered.items()):
+        t=inventory[target]
+        for name,spec in sorted(catalog.items()):
+            action=action_id(target,name)
+            path=paths[name] if t["kind"]=="rest" else None
+            ingress="/api/"+target+(path[4:] if path else "/"+name)
+            tools[action]=spec
+            bindings[action]={"target":target,"target_sha256":sha(t),"kind":t["kind"],
+                              "operation":name,"path":path,"ingress":ingress}
+    manifest={"format":"aegis-dynamic-v1","registry":{"tools":tools,"contextSchema":context},"bindings":bindings}
+    validate_manifest(manifest)
+    return manifest
+
+def load_manifest(path):
+    m=read_json(path)
+    validate_manifest(m)
+    return m
+
+def changes(old,new):
+    a=old["bindings"] if old else {}
+    b=new["bindings"]
+    old_tools=old["registry"]["tools"] if old else {}
+    new_tools=new["registry"]["tools"]
+    return {"added":sorted(set(b)-set(a)),"removed":sorted(set(a)-set(b)),
+            "changed":sorted(k for k in set(a)&set(b) if a[k]!=b[k] or old_tools[k]!=new_tools[k])}

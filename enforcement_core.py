@@ -1,0 +1,29 @@
+"""Transport-independent admission. Caller holds a stable policy snapshot."""
+from contextlib import nullcontext
+from generic_policy import decide,validate_values
+from operations import Operations
+
+def authorize(registry,rules,version,subject,action,args,authority,audit,event,*,context=None):
+    validate_values(registry["tools"][action]["args"],args)
+    fields=registry["context"]
+    reservation=(authority.admission(subject,version,action,args)
+                 if isinstance(authority,Operations)
+                 else nullcontext(({"paused":False},None,None,None)))
+    with reservation as (control,ticket,consume,enqueue):
+        ctx=dict(context or {})
+        if "subject" in fields: ctx["subject"]=subject
+        if "request_approved" in fields: ctx["request_approved"]=ticket is not None
+        allowed,reason=decide(registry,rules,action,args,ctx)
+        pending=None
+        if control["paused"]:
+            allowed,reason=False,"gateway_paused"
+        elif not allowed and enqueue is not None and "request_approved" in fields and not ticket:
+            if decide(registry,rules,action,args,{**ctx,"request_approved":True})[0]:
+                pending=enqueue()
+                reason="human_approval_required"
+        if allowed and ticket is not None and "request_approved" in fields:
+            consume()
+        if audit is not None:
+            audit.record(event,version,action,args,"ALLOW" if allowed else "DENY",reason,
+                         subject=subject,approval=ticket if allowed else None)
+    return allowed,reason,pending

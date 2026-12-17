@@ -11,7 +11,7 @@ from generic_policy import validate_rule, need, decide
 from policy_store import active_snapshot
 from policy_custody import active_revision, assert_revision, create_signature_table, sign_revision, verify_revision, StaleReview
 
-def publish(path,document,result,registry,examples,expectations,*,expected_version=None,signer=None,author="local-operator"):
+def publish(path,document,result,registry,examples,expectations,*,expected_version=None,signer=None,author="local-operator",deployment=None):
     from generic_smt import verify
     from policy_scenarios import check_expectations
     from policy_source import check_coverage
@@ -36,6 +36,11 @@ def publish(path,document,result,registry,examples,expectations,*,expected_versi
     payload={"schema":2,"author":author,"registry_sha256":sha(registry),"source_sha256":hashlib.sha256(document.encode()).hexdigest(),
              "document":document,"rules":rules,"findings":findings,"ignored":result["ignored"],
              "scenario_review":{"examples":examples,"expectations":expectations}}
+    if deployment is not None:
+        from dynamic_catalog import validate_manifest
+        need(signer is not None,"dynamic publication requires signing")
+        need(validate_manifest(deployment)==registry,"manifest does not match compiled registry")
+        payload["deployment"]=deployment
     path=Path(path).resolve()
     path.parent.mkdir(parents=True,exist_ok=True)
     with closing(sqlite3.connect(path,timeout=5)) as db:

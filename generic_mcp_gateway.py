@@ -154,32 +154,11 @@ class Proxy:
                 return error(503,"catalog_or_argument_validation_failed")
             try:
                 with self.live.admission(self.registry) as (version,rules):
-                    fields=self.registry["context"]
-                    reservation=(self.authority.admission(self.subject,version,name,arguments)
-                                 if isinstance(self.authority,Operations)
-                                 else nullcontext(({"paused":False},None,None,None)))
-                    with reservation as (control,ticket,consume,enqueue):
-                        context={} if self.production else dict(self.context_provider())
-                        if "subject" in fields:
-                            context["subject"]=self.subject
-                        if "request_approved" in fields:
-                            context["request_approved"]=ticket is not None
-                        allowed,reason = decide(self.registry,rules,name,arguments,context)
-                        pending=None
-                        if control["paused"]:
-                            allowed,reason=False,"gateway_paused"
-                        elif not allowed and enqueue is not None and "request_approved" in fields and not ticket:
-                            alternative={**context,"request_approved":True}
-                            if decide(self.registry,rules,name,arguments,alternative)[0]:
-                                pending=enqueue()
-                                reason="human_approval_required"
-                        if allowed and ticket is not None and "request_approved" in fields:
-                            consume()
-                        if self.audit is not None:
-                            self.audit.record(event,version,name,arguments,"ALLOW" if allowed else "DENY",reason,
-                                              subject=self.subject,approval=ticket if allowed else None)
-                        if not allowed:
-                            return error(403,reason,**({"request_id":pending} if pending else {}))
+                    from enforcement_core import authorize
+                    allowed,reason,pending=authorize(self.registry,rules,version,self.subject,name,arguments,
+                        self.authority,self.audit,event,context={} if self.production else self.context_provider())
+                    if not allowed:
+                        return error(403,reason,**({"request_id":pending} if pending else {}))
                     # Authorization linearization point. SQLite read transaction
                     # prevents a replacement commit before this decision. Once
                     # admitted, an effect may finish after a policy update.

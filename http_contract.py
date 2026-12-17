@@ -1,0 +1,252 @@
+"""Declarative HTTP operation contracts for the dynamic gateway.
+
+The compiler currently models flat required primitive arguments. We reject
+unsupported input schemas instead of authorizing a partial representation.
+The same signed contract is used to decode and reconstruct requests.
+"""
+import re
+from pathlib import Path
+from urllib.parse import quote, unquote_to_bytes, urlencode
+from generic_policy import need, strict_json, load_registry, schema_field, FIELD, NAME, validate_values
+from rest_registry import origin
+from action_registry import sha
+
+METHODS={"GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS"}
+SEGMENT=re.compile(r"[A-Za-z0-9._~-]{1,128}")
+PARAM=re.compile(r"\{([A-Za-z_][A-Za-z0-9_]{0,63})\}")
+MAX_BODY=128*1024
+RESERVED={"/mcp","/healthz","/readyz"}
+# Never allow a business header to influence routing, authentication, framing,
+# proxies, representation, or the trusted context.
+FORBIDDEN_HEADERS={"host","authorization","proxy-authorization","cookie","content-length",
+    "transfer-encoding","content-type","content-encoding","accept","connection","upgrade",
+    "te","trailer","expect","origin","referer","forwarded","range","if-match",
+    "if-none-match","if-modified-since","if-unmodified-since","if-range"}
+
+def segments(path,template=False):
+    need(isinstance(path,str) and path.startswith("/") and len(path)<=2048,"invalid HTTP path")
+    if path=="/": return []
+    parts=path[1:].split("/")
+    need(0<len(parts)<=32,"path depth limit")
+    for part in parts:
+        need((SEGMENT.fullmatch(part) and part not in (".","..")) or
+             (template and PARAM.fullmatch(part)),"unsupported path segment")
+    return parts
+
+def overlaps(a,b):
+    a,b=segments(a,True),segments(b,True)
+    return len(a)==len(b) and all(x==y or PARAM.fullmatch(x) or PARAM.fullmatch(y) for x,y in zip(a,b))
+
+def match(template,path):
+    a,b=segments(template,True),segments(path)
+    if len(a)!=len(b): return None
+    values={}
+    for x,y in zip(a,b):
+        p=PARAM.fullmatch(x)
+        if p: values[p.group(1)]=y
+        elif x!=y: return None
+    return values
+
+def ingress_path(prefix,path):
+    # "/" explicitly preserves the entire original path. The historical
+    # /api prefix keeps existing deployments and demo paths compatible.
+    if prefix=="/": return path
+    segments(prefix)
+    return prefix+(path[4:] if path.startswith("/api/") else path)
+
+def checked_header(name):
+    need(isinstance(name,str) and re.fullmatch(r"[a-z][a-z0-9-]{0,63}",name)
+         and name not in FORBIDDEN_HEADERS and not name.startswith(("x-forwarded-","x-aegis-","proxy-","sec-")),
+         "unsupported or privileged header")
+    return name
+
+def contract(method,path,fields,body):
+    c={"method":method,"path":path,"fields":fields,"body":body}
+    validate_contract(c)
+    return c
+
+def validate_contract(c):
+    need(isinstance(c,dict) and set(c)=={"method","path","fields","body"} and c["method"] in METHODS,
+         "invalid HTTP contract")
+    parts=segments(c["path"],True)
+    names=[PARAM.fullmatch(x).group(1) for x in parts if PARAM.fullmatch(x)]
+    need(len(names)==len(set(names)),"duplicate template parameter")
+    fields=c["fields"]
+    need(isinstance(fields,dict) and len(fields)<=32 and type(c["body"]) is bool,"invalid HTTP fields")
+    seen=set()
+    for alias,f in fields.items():
+        need(FIELD.fullmatch(alias) and isinstance(f,dict) and set(f)=={"in","name","schema"},"invalid field binding")
+        loc,name=f["in"],f["name"]
+        need(loc in ("path","query","header","body") and isinstance(name,str),"invalid field location")
+        need((loc,name) not in seen,"duplicate HTTP field")
+        seen.add((loc,name))
+        need(schema_field(f["schema"])==f["schema"],"noncanonical field schema")
+        if loc=="header":
+            checked_header(name)
+            need(f["schema"]["type"]=="string","header must be string")
+        else: need(FIELD.fullmatch(name),"unsupported parameter name")
+        if loc=="body": need(c["body"],"undeclared request body")
+    need({n for l,n in seen if l=="path"}==set(names),"path parameter mismatch")
+    need(not c["body"] or c["method"] not in ("GET","HEAD"),"GET/HEAD body unsupported")
+    return c
+
+def compile_contracts(doc,backend,context=None):
+    backend=origin(backend)
+    need(isinstance(doc,dict) and doc.get("openapi") in ("3.0.0","3.0.1","3.0.2","3.0.3","3.1.0","3.1.1"),"unsupported OpenAPI")
+    need(set(doc)<={"openapi","info","paths","servers","components","tags","externalDocs","security"},"unsupported document feature")
+    need(not doc.get("security"),"per-operation security schemes unsupported; use trusted target credential")
+    if "servers" in doc: need(doc["servers"]==[{"url":backend}],"server override")
+    def resolve(value,stack=()):
+        if isinstance(value,dict) and "$ref" in value:
+            ref=value["$ref"]
+            need(set(value)=={"$ref"} and isinstance(ref,str) and ref.startswith("#/components/") and ref not in stack and len(stack)<16,"unsupported reference")
+            cur=doc
+            for part in ref[2:].split("/"): cur=cur[part.replace("~1","/").replace("~0","~")]
+            return resolve(cur,stack+(ref,))
+        if isinstance(value,dict): return {k:resolve(v,stack) for k,v in value.items()}
+        if isinstance(value,list): return [resolve(v,stack) for v in value]
+        return value
+    paths=doc.get("paths")
+    need(isinstance(paths,dict) and paths,"missing paths")
+    tools,contracts={},{}
+    for path,item in sorted(paths.items()):
+        segments(path,True)
+        need(isinstance(item,dict) and set(item)<={m.lower() for m in METHODS}|{"parameters","summary","description"},"unsupported path item")
+        inherited=resolve(item.get("parameters",[]))
+        need(isinstance(inherited,list),"invalid path parameters")
+        for m,op in item.items():
+            if m.upper() not in METHODS: continue
+            need(isinstance(op,dict) and set(op)<={"operationId","summary","description","parameters","requestBody","responses","tags","deprecated","security"},"unsupported operation feature")
+            need(not op.get("security"),"per-operation security unsupported")
+            method=m.upper()
+            name=op.get("operationId")
+            need(isinstance(name,str) and NAME.fullmatch(name) and name not in tools,"invalid or duplicate operationId")
+            fields={}
+            def add(loc,wire,schema):
+                alias=wire.replace("-","_") if loc=="header" else wire
+                need(isinstance(alias,str) and FIELD.fullmatch(alias) and alias not in fields,"parameter name collision")
+                fields[alias]={"in":loc,"name":wire,"schema":schema_field(schema)}
+            params={}
+            for group in (inherited,resolve(op.get("parameters",[]))):
+                need(isinstance(group,list),"invalid parameters")
+                local=set()
+                for p in group:
+                    need(isinstance(p,dict) and set(p)<={"name","in","required","schema","description","style","explode","deprecated","example","examples"},"unsupported parameter")
+                    loc,wire=p["in"],p["name"]
+                    need(loc in ("path","query","header") and p.get("required") is True,"only required path/query/header parameters")
+                    need(isinstance(wire,str),"invalid parameter name")
+                    if loc=="header": wire=wire.lower()
+                    k=(loc,wire)
+                    need(k not in local,"duplicate parameter")
+                    local.add(k)
+                    need(p.get("style", "form" if loc=="query" else "simple")==("form" if loc=="query" else "simple"),"unsupported serialization style")
+                    need("explode" not in p or type(p["explode"]) is bool,"invalid explode")
+                    params[k]=p["schema"]
+            for (loc,wire),schema in sorted(params.items()): add(loc,wire,schema)
+            body="requestBody" in op
+            if body:
+                r=resolve(op["requestBody"])
+                need(isinstance(r,dict) and set(r)<={"required","content","description"} and r.get("required") is True,"optional request body unsupported")
+                need(set(r["content"])=={"application/json"},"only JSON bodies supported")
+                media=r["content"]["application/json"]
+                need(set(media)<={"schema","example","examples"},"unsupported request encoding")
+                schema=media["schema"]
+                need(schema.get("additionalProperties") is False,"closed JSON body required")
+                from generic_policy import object_schema
+                for wire,field in object_schema(schema).items(): add("body",wire,field)
+            c=contract(method,path,fields,body)
+            desc=op.get("description",op.get("summary",""))
+            need(isinstance(desc,str) and len(desc)<=3000,"invalid description")
+            tools[name]={"description":f"HTTP {method} {backend}{path}\n"+desc,
+                "inputSchema":{"type":"object","properties":{k:f["schema"] for k,f in fields.items()},
+                "required":sorted(fields),"additionalProperties":False}}
+            contracts[name]=c
+    raw={"tools":tools,"contextSchema":context or {"type":"object","properties":{},"required":[],"additionalProperties":False}}
+    load_registry(raw)
+    validate_routes([(c["method"],c["path"]) for c in contracts.values()])
+    return raw,contracts
+
+def read_contracts(path,backend,context=None):
+    with Path(path).open(encoding="utf-8") as f: raw=f.read(1024*1024+1)
+    need(len(raw)<=1024*1024,"OpenAPI size limit")
+    return compile_contracts(strict_json(raw),backend,context)
+
+def validate_routes(routes):
+    for i,(method,path) in enumerate(routes):
+        segments(path,True)
+        need(not any(overlaps(path,r) for r in RESERVED),"route overlaps reserved endpoint")
+        for other,other_path in routes[:i]:
+            need(method!=other or not overlaps(path,other_path),"ambiguous HTTP route")
+
+def scalar(raw,schema):
+    kind=schema["type"]
+    if kind=="string": value=raw
+    elif kind=="boolean":
+        need(raw in ("true","false"),"invalid boolean")
+        value=raw=="true"
+    elif kind=="integer":
+        need(re.fullmatch(r"-?(0|[1-9][0-9]{0,18})",raw),"invalid integer")
+        value=int(raw)
+    else:
+        need(re.fullmatch(r"-?(0|[1-9][0-9]{0,18})(\.[0-9]{1,18})?",raw),"invalid number")
+        value=float(raw)
+    return value
+
+def decode_query(raw):
+    need(len(raw)<=8192,"query too large")
+    if not raw: return {}
+    result={}
+    for pair in raw.split(b"&"):
+        need(b"=" in pair,"invalid query")
+        k,v=pair.split(b"=",1)
+        def decode(s):
+            need(not re.search(br"%(?![0-9A-Fa-f]{2})",s),"invalid percent escape")
+            return unquote_to_bytes(s.replace(b"+",b" ")).decode("utf-8","strict")
+        key,value=decode(k),decode(v)
+        need(key not in result,"duplicate query parameter")
+        result[key]=value
+    return result
+
+def decode_arguments(c,path_values,query,headers,body):
+    validate_contract(c)
+    query=decode_query(query)
+    need(set(query)=={f["name"] for f in c["fields"].values() if f["in"]=="query"},"unknown or missing query fields")
+    expected={f["name"] for f in c["fields"].values() if f["in"]=="body"}
+    need(isinstance(body,dict) and set(body)==expected,"unknown or missing body fields")
+    args={}
+    for alias,f in c["fields"].items():
+        loc,name=f["in"],f["name"]
+        if loc=="body": value=body[name]
+        elif loc=="header":
+            items=headers.get(name.encode("ascii"),[])
+            need(len(items)==1,"missing or duplicate header")
+            value=items[0].decode("ascii","strict")
+            need(all(32<=ord(ch)<127 for ch in value),"invalid header value")
+        else:
+            value=scalar((path_values if loc=="path" else query)[name],f["schema"])
+        args[alias]=value
+    validate_values({k:f["schema"] for k,f in c["fields"].items()},args)
+    return args
+
+def wire_scalar(value):
+    if type(value) is bool: return "true" if value else "false"
+    return str(value)
+
+def encode_arguments(c,args):
+    validate_values({k:f["schema"] for k,f in c["fields"].items()},args)
+    path=c["path"]
+    query,headers,body={}, {}, {}
+    for alias,f in c["fields"].items():
+        loc,name=f["in"],f["name"]
+        value=args[alias]
+        if loc=="path":
+            raw=wire_scalar(value)
+            need(SEGMENT.fullmatch(raw) and raw not in (".",".."),"unsafe path argument")
+            path=path.replace("{"+name+"}",raw)
+        elif loc=="query": query[name]=wire_scalar(value)
+        elif loc=="header":
+            need(isinstance(value,str) and all(32<=ord(ch)<127 for ch in value),"unsafe header")
+            headers[name]=value
+        else: body[name]=value
+    segments(path)
+    return path,query,headers,body if c["body"] else None

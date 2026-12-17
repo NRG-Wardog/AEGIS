@@ -111,10 +111,10 @@ def validate_contract(c):
         if loc=="header":
             checked_header(name)
             need(f["schema"]["type"]=="string" and not f["schema"].get("nullable"),"header must be string")
-        if loc=="path": need(f["schema"]["type"] in SCALARS and not f["schema"].get("nullable") and not f["schema"].get(OPTIONAL),"required scalar path parameter")
+        if loc=="path": need(f["schema"]["type"] in ("integer","number","boolean","string") and not f["schema"].get("nullable") and not f["schema"].get(OPTIONAL),"required scalar path parameter")
         if loc=="query":
             s=f["schema"]
-            need(not s.get("nullable") and (s["type"] in SCALARS or s["type"]=="array" and s["items"]["type"] in SCALARS and not s["items"].get("nullable")),"unsupported query schema")
+            need(not s.get("nullable") and (s["type"] in ("integer","number","boolean","string") or s["type"]=="array" and s["items"]["type"] in ("integer","number","boolean","string") and not s["items"].get("nullable")),"unsupported query schema")
         if loc!="header": need(FIELD.fullmatch(name),"unsupported parameter name")
         if loc=="body": need(c["body"],"undeclared request body")
     need({n for l,n in seen if l=="path"}==set(names),"path parameter mismatch")
@@ -273,7 +273,7 @@ def compile_contracts(doc,backend,context=None):
                         schema["properties"]=props
                     for wire,field in object_schema(schema).items():
                         if kind in ("form","multipart") and wire not in files:
-                            need(field["type"] in SCALARS or kind=="form" and field["type"]=="array" and field["items"]["type"] in SCALARS,"unsupported form field")
+                            need(field["type"] in ("integer","number","boolean","string") or kind=="form" and field["type"]=="array" and field["items"]["type"] in ("integer","number","boolean","string"),"unsupported form field")
                             need(not field.get("nullable"),"nullable form field unsupported")
                         add("body",wire,field)
             if media_type and media_kind(media_type)=="xml" and xml_mapping is None:

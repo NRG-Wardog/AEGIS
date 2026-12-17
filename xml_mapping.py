@@ -63,7 +63,7 @@ def normalize(mapping):
         select=f["select"];s=schema_field(f["schema"])
         need(isinstance(select,str) and len(select)<=1024 and SELECTOR.fullmatch(select),"restricted absolute XPath required")
         etree.XPath(select,namespaces=ns,smart_strings=False)
-        need(not s.get("nullable") and (s["type"] in SCALARS or s["type"]=="array" and s["items"]["type"] in SCALARS and not s["items"].get("nullable")),"XML field must be scalar or scalar array")
+        need(not s.get("nullable") and (s["type"] in ("integer","number","boolean","string") or s["type"]=="array" and s["items"]["type"] in ("integer","number","boolean","string") and not s["items"].get("nullable")),"XML field must be scalar or scalar array")
         out[name]={"select":select,"schema":s}
     return {"xsd":xsd,"namespaces":ns,"fields":out}
 

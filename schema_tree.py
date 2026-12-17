@@ -6,7 +6,7 @@ undefined, never silently converted into a meaningful policy value.
 """
 from aegis_limits import MAX_SCHEMA_FIELDS,MAX_SCHEMA_DEPTH,DEFAULT_ARRAY_ITEMS,MAX_SYMBOLS
 OPTIONAL="x-aegis-optional"
-RESERVED={"__present","__null","__count"}
+RESERVED={"__present","__null","__count","__variant"}
 SCALARS={"boolean","integer","number","string"}
 
 def is_map(s):
@@ -54,6 +54,12 @@ def normalize(raw,depth=0):
     nullable=data.pop("nullable",False)
     require(type(nullable) is bool,"invalid nullable marker")
     kind=data.get("type")
+    if (kind is None and any(k in data for k in ("oneOf","anyOf"))) or (isinstance(kind,list) and (len(kind)!=2 or "null" not in kind or "oneOf" in data or "anyOf" in data)):
+        from schema_union import normalize as normalize_union
+        require(not nullable,"use explicit null union branch")
+        result=normalize_union(data,depth)
+        if optional:result[OPTIONAL]=True
+        return result
     if isinstance(kind,list):
         require(len(kind)==2 and kind.count("null")==1 and all(isinstance(x,str) for x in kind),"unsupported type union")
         kind=next(x for x in kind if x!="null")
@@ -103,6 +109,8 @@ def validate(specs,values):
 
 def validate_node(s,v):
     from generic_policy import validate_scalar
+    from schema_union import is_union,selected
+    if is_union(s):selected(s,v);return
     if v is None:
         require(s["type"]=="null" or s.get("nullable"),"unexpected null")
         return
@@ -134,6 +142,7 @@ class Layout:
         self.slots={}
         self.nodes={}
         self.maps={}
+        self.unions={}
         self.roots={"arg":registry["tools"][action]["args"],"ctx":registry["context"]}
         for prefix,specs in self.roots.items():
             for name,s in specs.items(): self.walk(prefix+"."+name,s,(),0)
@@ -150,6 +159,12 @@ class Layout:
         if s.get("nullable"):
             self.slot(path+".__null",{"type":"boolean"},guards)
             guards=guards+((path+".__null","eq",False),)
+        from schema_union import is_union
+        if is_union(s):
+            self.nodes[path]=(s,exists,guards);self.unions[path]=s
+            self.slot(path+".__variant",{"type":"integer","minimum":0,"maximum":len(s["oneOf"])-1},guards)
+            for i,b in enumerate(s["oneOf"]):self.walk(path+".as_"+b["type"],b,guards+((path+".__variant","eq",i),),depth+1)
+            return
         original=s
         if is_map(s):
             self.maps[path]=s
@@ -178,6 +193,10 @@ class Layout:
             if s.get("nullable"):
                 out[p+".__null"]=value is None
                 if value is None: return
+            from schema_union import is_union,selected
+            if is_union(s):
+                i=selected(s,value);out[p+".__variant"]=i
+                b=s["oneOf"][i];walk(p+".as_"+b["type"],b,value,True);return
             kind=s["type"]
             if kind in SCALARS: out[p]=value
             elif is_map(s):
@@ -196,6 +215,10 @@ class Layout:
     def rebuild(self,vals):
         def node(p,s):
             if s.get("nullable") and vals[p+".__null"]: return None
+            from schema_union import is_union
+            if is_union(s):
+                b=s["oneOf"][vals[p+".__variant"]]
+                return node(p+".as_"+b["type"],b)
             if s["type"] in SCALARS: return vals[p]
             if s["type"]=="null": return None
             if is_map(s):

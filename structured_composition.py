@@ -13,6 +13,7 @@ def base(s):return {k:v for k,v in s.items() if k not in KEYS}
 def compatible_shape(parent,child):
     from schema_tree import fields,is_map
     need(parent["type"]==child["type"],"composition branch changes field type")
+    need(not isinstance(parent["type"],list),"nested heterogeneous union in composition branch unsupported")
     need(not child.get("nullable") or parent.get("nullable"),"branch introduces null outside base")
     if parent["type"]=="object":
         need(not is_map(parent) and not is_map(child),"map composition unsupported")

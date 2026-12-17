@@ -67,7 +67,7 @@ def body_bytes(payload):
 def body_size(payload):return len(payload) if isinstance(payload,bytes) else payload.size
 
 def validate_xml_schema(s):
-    need(not s.get("nullable") and s["type"]!="null","XML null unsupported")
+    need(not s.get("nullable") and isinstance(s["type"],str) and s["type"]!="null","XML union/null unsupported")
     if s["type"]=="object":
         for child in fields(strip_nullable(s)).values():validate_xml_schema(child)
     elif s["type"]=="array":validate_xml_schema(s["items"])

@@ -157,7 +157,7 @@ def model_parse(source,registry,client,answers,timeout=20):
         "allow_only both grants and restricts all other grants for the action; require never grants. "
         "condition=boolean or {op:and|or,args:[conditions]} or {op:not,arg:condition} or "
         "{op:eq|ne|lt|le|gt|ge,left:term,right:term} or {op:in,left:term,values:[literals]}. "
-        "term={field:\'arg.NAME\' or \'ctx.NAME\'} or {value:primitive}; nested paths allowed; {count:arrayPath}, {sum:numericArrayPath}, {length:term}. "
+        "term={field:\'arg.NAME\' or \'ctx.NAME\'} or {value:primitive}; nested paths allowed; heterogeneous alternatives use as_string/as_integer/as_object etc. and exists(path.as_TYPE) to test the branch; {count:arrayPath}, {sum:numericArrayPath}, {length:term}. "
         "Additional predicates: {op:exists,field:path}; {op:all|any,field:arrayPath,condition:predicate using item or item.field}; contains|starts_with|ends_with|matches with left/right terms; matches requires a constant regular-language pattern; {op:is_null,field:path}. "
         "Never invent actions, fields, values, permissions or omit conditions. A rule must cover the entire clause. "
         "If one clause requires multiple rules, ask the author to split it by returning no candidates.")

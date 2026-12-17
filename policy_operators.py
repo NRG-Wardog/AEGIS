@@ -149,6 +149,7 @@ def concrete(e,plan,values):
         if op=="is_null":
             path=p["field"];s,exists,_=plan.nodes[path]
             if not guards(exists):return None
+            if path in plan.unions:return s["oneOf"][values[path+".__variant"]]["type"]=="null"
             return s["type"]=="null" or bool(s.get("nullable") and values[path+".__null"])
         if op=="not":
             x=visit(p["arg"]);return None if x is None else not x
@@ -194,7 +195,9 @@ def symbolic(e,plan,symbols,literal):
         if op=="is_null":
             path=p["field"];s,exists,_=plan.nodes[path]
             g=guards(exists)
-            n=z3.BoolVal(True) if s["type"]=="null" else symbols[path+".__null"] if s.get("nullable") else z3.BoolVal(False)
+            if path in plan.unions:
+                n=z3.Or(*[symbols[path+".__variant"]==i for i,b in enumerate(s["oneOf"]) if b["type"]=="null"])
+            else:n=z3.BoolVal(True) if s["type"]=="null" else symbols[path+".__null"] if s.get("nullable") else z3.BoolVal(False)
             return z3.And(g,n),z3.And(g,z3.Not(n))
         if op=="not":
             t,f=visit(p["arg"]);return f,t

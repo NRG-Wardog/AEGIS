@@ -10,7 +10,7 @@ from http_contract import MAX_BODY,METHODS,encode_arguments
 from protocol_parser import HTTPRequest
 
 MAX_RESPONSE=2*1024*1024
-SAFE_RESPONSE_HEADERS={"content-type","content-language","cache-control","etag","last-modified"}
+SAFE_RESPONSE_HEADERS={"content-type","content-language","etag","last-modified"}
 
 @dataclass(frozen=True)
 class HTTPResult:
@@ -34,13 +34,14 @@ class HTTPUpstream:
     async def dispatch(self,name,args):
         c=self.contracts[name]
         path,query,headers,body=encode_arguments(c,args)
-        headers={**headers,"Accept":"*/*"}
+        headers={**headers,"Accept":"*/*","Accept-Encoding":"identity"}
         kwargs={"params":query,"headers":headers}
         if body is not None: kwargs["json"]=body
         async with self.client.stream(c["method"],self.origin+path,**kwargs) as r:
             # Redirects, upgrades and informational responses never escape as
             # alternate routes or transport instructions.
             need(200<=r.status_code<=599 and not 300<=r.status_code<400,"unsupported upstream status")
+            need(r.headers.get("content-encoding","identity").lower()=="identity","encoded response unsupported")
             data=bytearray()
             async for part in r.aiter_bytes():
                 data.extend(part)
@@ -90,6 +91,9 @@ class HTTPIngress:
         if isinstance(result,HTTPResult):
             # A real HTTP origin preserves native status and body. Cookies,
             # redirects, hop-by-hop headers and content encodings are stripped.
-            return await Response(content=b"" if method=="HEAD" or result.status==204 else result.body,
-                status_code=result.status,headers=result.headers)(scope,receive,send)
-        return await JSONResponse(result.payload,status_code=result.status)(scope,receive,send)
+            headers={**result.headers,"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","X-AEGIS-Decision":"allow"}
+            return await Response(content=b"" if method=="HEAD" or result.status in (204,205) else result.body,
+                status_code=result.status,headers=headers)(scope,receive,send)
+        return await JSONResponse(result.payload,status_code=result.status,
+            headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+                     "X-AEGIS-Decision":getattr(result,"decision","deny")})(scope,receive,send)

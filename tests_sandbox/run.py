@@ -12,7 +12,8 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 CORE=["-m","unittest","tests_sandbox.test_custody","tests_sandbox.test_authority",
       "tests_sandbox.test_audit_chain","tests_sandbox.test_operations","tests_sandbox.test_deployment_state",
-      "tests_sandbox.test_source_coverage","tests_sandbox.test_audit_view","tests_sandbox.test_generic_runtime_core","-v"]
+      "tests_sandbox.test_source_coverage","tests_sandbox.test_audit_view","tests_sandbox.test_generic_runtime_core",
+      "tests_sandbox.test_dynamic_adapters","tests_sandbox.test_rest_registry","tests_sandbox.test_http_contract","-v"]
 LANES=[
     ("security_core",CORE,120),
     ("chatbot_compiler",["-m","unittest","discover","-s","chatbot/tests","-v"],240),
@@ -23,6 +24,9 @@ LANES=[
     ("mcp_banking",["-m","unittest","tests_sandbox.test_mcp_e2e","-v"],180),
     ("mcp_generic",["-m","unittest","tests_sandbox.test_generic_mcp","-v"],180),
     ("mcp_signed_operations",["-m","unittest","tests_sandbox.test_signed_mcp","-v"],240),
+    ("mcp_http_transport",["-m","unittest","tests_sandbox.test_http_transport","-v"],120),
+    ("mcp_portable_catalog",["-m","unittest","tests_sandbox.test_control_catalog","-v"],120),
+    ("mcp_dynamic_showcase",["-m","unittest","tests_sandbox.test_dynamic_showcase","-v"],360),
 ]
 
 def git_info():

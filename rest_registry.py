@@ -22,6 +22,7 @@ def origin(value):
          and p.path in ("","/") and not p.query and not p.fragment,"upstream must be a fixed origin")
     need(p.scheme=="https" or p.hostname in ("127.0.0.1","localhost","::1"),"cleartext upstream must be loopback")
     need(p.port is not None,"explicit upstream port required")
+    need(not any(ord(c)<=32 or ord(c)>=127 for c in p.netloc) and "\\" not in p.netloc and "%" not in p.netloc,"invalid origin authority")
     return p.scheme+"://"+p.netloc
 
 def compile_openapi(doc, backend, context=None):

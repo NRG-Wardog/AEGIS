@@ -71,7 +71,7 @@ class DynamicProxy:
             admitted=False
             recorded=False
             def reject(code,reason,**details):
-                return SimpleNamespace(status=code,payload={"status":code,"denied":reason,**details}) if http else error(code,reason,**details)
+                return SimpleNamespace(status=code,payload={"status":code,"denied":reason,**details},decision="unknown" if admitted else "deny") if http else error(code,reason,**details)
             try:
                 # Pin the selected catalog before opening an upstream session.
                 # Recheck revision and binding under a fresh read transaction
@@ -107,7 +107,7 @@ class DynamicProxy:
                         if http:
                             # The transport status is gateway-owned; an upstream
                             # payload cannot manufacture an authorization status.
-                            return SimpleNamespace(status=502 if result.isError else 200,
+                            return SimpleNamespace(status=502 if result.isError else 200,decision="allow",
                                 payload={"backend_error":bool(result.isError),
                                     "content":[c.model_dump(mode="json") for c in result.content]})
                         return result

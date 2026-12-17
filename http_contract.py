@@ -21,7 +21,9 @@ RESERVED={"/mcp","/healthz","/readyz"}
 FORBIDDEN_HEADERS={"host","authorization","proxy-authorization","cookie","content-length",
     "transfer-encoding","content-type","content-encoding","accept","connection","upgrade",
     "te","trailer","expect","origin","referer","forwarded","range","if-match",
-    "if-none-match","if-modified-since","if-unmodified-since","if-range"}
+    "if-none-match","if-modified-since","if-unmodified-since","if-range",
+    "x-http-method","x-http-method-override","x-method-override","x-original-url","x-rewrite-url",
+    "x-original-uri","x-real-ip","x-remote-user","x-auth-user","x-user-id","x-accel-redirect"}
 
 def segments(path,template=False):
     need(isinstance(path,str) and path.startswith("/") and len(path)<=2048,"invalid HTTP path")
@@ -101,7 +103,10 @@ def compile_contracts(doc,backend,context=None):
             ref=value["$ref"]
             need(set(value)=={"$ref"} and isinstance(ref,str) and ref.startswith("#/components/") and ref not in stack and len(stack)<16,"unsupported reference")
             cur=doc
-            for part in ref[2:].split("/"): cur=cur[part.replace("~1","/").replace("~0","~")]
+            for part in ref[2:].split("/"):
+                key=part.replace("~1","/").replace("~0","~")
+                need(isinstance(cur,dict) and key in cur,"unresolved local reference")
+                cur=cur[key]
             return resolve(cur,stack+(ref,))
         if isinstance(value,dict): return {k:resolve(v,stack) for k,v in value.items()}
         if isinstance(value,list): return [resolve(v,stack) for v in value]

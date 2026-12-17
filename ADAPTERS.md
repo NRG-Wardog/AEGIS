@@ -5,8 +5,8 @@ adapters/schema.json and adapters/example.json. The example is illustrative:
 replace origins, absolute contract paths and credential references with
 trusted deployment settings. Legacy bare target mappings are also accepted.
 
-Two reusable protocol connectors exist: MCP Streamable HTTP and a strict
-OpenAPI JSON POST subset. New systems using these transports need no Python
+Two reusable protocol connectors exist: MCP Streamable HTTP and a method-aware
+OpenAPI HTTP connector. New systems using these transports need no Python
 adapter, no gateway restart and no business-specific rule code. Credentials
 are references to protected files or environment variables; use file
 references to provision new credentials or rotate them without a restart.
@@ -38,8 +38,9 @@ are executed from configuration.
    /api/<target>/<operation-path> on the same loopback endpoint.
    Optional ingress_prefix overrides that prefix; for a REST target, /api
    preserves its original /api/... paths. Duplicate ingress paths are rejected. REST
-   returns a gateway-owned status and an MCP-content JSON envelope, not a
-   transparent generic HTTP response. New or modified bindings are not
+   uses native HTTP status/body for REST backends; calls to MCP targets via HTTP
+   use a gateway-owned MCP-content JSON envelope. `/` preserves full original paths.
+   Native REST responses strip unsafe headers and redirects. New or modified bindings are not
    active until reviewed and signed. Removed or mismatched live targets
    fail closed. Requests use a pinned revision; actions already admitted
    can finish after a new publication.
@@ -59,3 +60,11 @@ qualification; old fixed-catalog launchers remain compatible.
 ## Dynamic qualification demo
 
 Run `python demo/dynamic_showcase.py --workspace ./policy-state/dynamic-rehearsal` after installing the hybrid and MCP requirements. It exercises the original REST bank path, an exact approval across MCP/HTTP, a newly added CRM MCP origin, default deny, new grants, live schema drift and removal, with the same gateway process. It verifies backend state and the audit chain. The independent synthetic scenario oracle is not a human review. Run before claiming PASS.
+
+## Method-aware REST / HTTP
+
+The canonical dynamic path (`dynamic_gateway.py`) uses `protocol_parser.py`, `http_contract.py`, and `http_transport.py`. `/mcp` is reserved for MCP; other registered paths use REST. Both produce a canonical action ID plus validated arguments. The signed manifest contains HTTP method, path template and argument location bindings; the dispatcher reconstructs outbound requests from that exact contract, never from agent-selected origin or raw headers.
+
+Supported: GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS; fixed and whole-segment template paths; required scalar path/query/header parameters and closed flat required primitive JSON bodies; bodyless operations; local OpenAPI component references; bounded Content-Length or chunked request bodies; native nonredirect HTTP status and bounded response body. `ingress_prefix: "/"` preserves original paths. Duplicate/ambiguous routes, encoded paths, unknown input fields, privileged routing/auth headers, malformed framing and undeclared methods fail closed. `X-AEGIS-Decision` distinguishes gateway decisions from backend status; it is never forwarded from upstream.
+
+Not arbitrary OpenAPI/HTTP transparency: optional fields, nested objects/arrays, multipart/form/binary request bodies, cookie/security schemes, CONNECT/TRACE, WebSocket/HTTP upgrade, streaming/SSE responses and external references are rejected or unsupported. TLS termination must remain at a trusted boundary; agent identity is the provisioned bearer subject. The legacy static REST runner retains its original restricted contract. Rediscover and republish old dynamic REST bindings after upgrading; missing signed method/parameter contracts fail closed. No runtime qualification is claimed until the CI lanes and dynamic showcase pass.

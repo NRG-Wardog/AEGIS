@@ -319,6 +319,8 @@ class Handler(BaseHTTPRequestHandler):
                     from generic_store import publish
                     if self.server.manifest_path:
                         from dynamic_catalog import load_manifest
+                        if body.get("acknowledged_catalog") is not True:
+                            raise BadRequest(400,"Explicit catalog review required")
                         if load_manifest(self.server.manifest_path)!=entry[6]:
                             raise BadRequest(409,"Action catalog changed; compile and review again")
                     version = publish(self.server.policy_db, entry[1], entry[2], entry[5],

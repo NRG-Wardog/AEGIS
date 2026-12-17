@@ -101,3 +101,7 @@ The compiler supports explicit UTC day sets and whole-hour half-open business wi
 **Judge narrative:** [DEMO_SCRIPT.md](DEMO_SCRIPT.md). Candidate measurements require fresh qualification.
 
 **Current research draft:** [research-paper-candidate.html](research-paper-candidate.html), rendered and visually checked as four pages. It separates historical integrated measurements from candidate component tests. The packaged historical paper PDF is unchanged. Final measurements and owner-approved authorship remain pending.
+
+## Dynamic endpoint gateway
+
+[Declarative adapters and atomic deployment](ADAPTERS.md) — add MCP/HTTP targets through a descriptor, discover a candidate, review and publish a signed catalog without restarting the gateway. The dynamic integration rehearsal is `python demo/dynamic_showcase.py --workspace ./policy-state/dynamic-rehearsal`. Runtime qualification is required.

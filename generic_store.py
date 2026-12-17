@@ -98,6 +98,7 @@ class GenericLive:
                     verify_revision(row,self.verifier)
                     payload=json.loads(raw)
                     need(payload["schema"]==2 and sha(payload)==digest,"invalid bundle")
+                    need("deployment" not in payload,"dynamic policy requires dynamic gateway")
                     need(payload["registry_sha256"]==sha(registry),"registry mismatch")
                     need(hashlib.sha256(payload["document"].encode()).hexdigest()==payload["source_sha256"],"source digest mismatch")
                     rules=payload["rules"]

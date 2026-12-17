@@ -55,3 +55,7 @@ and rollback state out of the agent trust boundary. No arbitrary network
 protocols, arbitrary OpenAPI features, automatic policy grants, or production
 isolation certification are claimed. The dynamic path requires full runtime
 qualification; old fixed-catalog launchers remain compatible.
+
+## Dynamic qualification demo
+
+Run `python demo/dynamic_showcase.py --workspace ./policy-state/dynamic-rehearsal` after installing the hybrid and MCP requirements. It exercises the original REST bank path, an exact approval across MCP/HTTP, a newly added CRM MCP origin, default deny, new grants, live schema drift and removal, with the same gateway process. It verifies backend state and the audit chain. The independent synthetic scenario oracle is not a human review. Run before claiming PASS.

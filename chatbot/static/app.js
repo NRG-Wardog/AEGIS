@@ -682,7 +682,7 @@ async function confirmAll() {
     ui.confirmAll.disabled = true;
     try {
       const data = await api("/api/confirm", {review_token: state.reviewToken,
-        acknowledged_ignored:true,
+        acknowledged_ignored:true, acknowledged_catalog: Boolean(state.catalogChanges),
         expectations: [...state.expectations].map(([id, outcome]) => ({id, outcome}))});
       if (!Number.isInteger(data.policy_version) || data.policy_version < 1) throw new Error("Invalid confirmation receipt");
       state.policyVersion = data.policy_version;

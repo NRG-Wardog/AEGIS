@@ -8,7 +8,7 @@
 
 ## Protocol adapters: MCP and JSON HTTP
 
-See [REST_GUIDE.md](REST_GUIDE.md) for the bounded OpenAPI adapter and shared enforcement path. Full transport qualification remains pending.
+See [EXTENDED_GATEWAY.md](EXTENDED_GATEWAY.md) for the dynamic gateway's expanded structured policy, payload codecs, authentication, and streaming implementation, and [RESOURCE_LIMITS.md](RESOURCE_LIMITS.md) for operator resource budgets. [REST_GUIDE.md](REST_GUIDE.md) describes the legacy bounded adapter. Full transport qualification remains pending.
 
 ## Compiler output: portable control catalog
 

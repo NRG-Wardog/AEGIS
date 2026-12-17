@@ -86,7 +86,10 @@ def load_registry(raw):
         need(isinstance(description, str) and len(description) <= 4000, "invalid tool description")
         result[name] = {"description": description, "args": object_schema(spec["inputSchema"]),
                         "schema_sha256":sha(spec["inputSchema"])}
-    return {"tools": result, "context": context}
+    registry = {"tools": result, "context": context}
+    from schema_tree import layout
+    for action in result: layout(registry, action)
+    return registry
 
 def read_registry(path):
     with open(path, encoding="utf-8") as file:

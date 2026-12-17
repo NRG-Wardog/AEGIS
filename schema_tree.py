@@ -49,7 +49,7 @@ def normalize(raw,depth=0):
     require(type(nullable) is bool,"invalid nullable marker")
     kind=data.get("type")
     if isinstance(kind,list):
-        require(len(kind)==2 and "null" in kind and all(isinstance(x,str) for x in kind),"unsupported type union")
+        require(len(kind)==2 and kind.count("null")==1 and all(isinstance(x,str) for x in kind),"unsupported type union")
         kind=next(x for x in kind if x!="null")
         nullable=True
         data["type"]=kind
@@ -111,6 +111,7 @@ class Layout:
         self.slots[path]=(s,guards)
     def walk(self,path,s,guards,depth):
         require(depth<=MAX_SCHEMA_DEPTH*2,"symbolic nesting limit")
+        require(len(self.nodes)<MAX_SYMBOLS,"symbolic node budget exceeded")
         if s.get(OPTIONAL):
             self.slot(path+".__present",{"type":"boolean"},guards)
             guards=guards+((path+".__present","eq",True),)

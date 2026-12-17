@@ -11,7 +11,11 @@ The same settings must be provisioned to authoring and runtime processes.
 Exceeding a formal verification budget blocks publication; never silently
 skip witnesses to allow larger deployments.
 
-Request/response streaming settings are reserved for the corresponding
-transport implementation; zero is an opt-in to no per-message size
-ceiling, not a promise of unlimited capacity. Buffered JSON and MCP still
+The dynamic HTTP transport implements spooled request admission and streamed responses.
+AEGIS_MAX_REQUEST_BYTES defaults to 268435456; AEGIS_MAX_RESPONSE_BYTES defaults to 0.
+Zero disables the respective per-message byte ceiling, not resource budgets.
+AEGIS_SPOOL_QUOTA_BYTES defaults to 2147483648 per gateway process; multipart
+staging can account for both the original entity and extracted parts.
+AEGIS_SPOOL_MEMORY_BYTES defaults to 1048576 per spool; choose a protected
+AEGIS_SPOOL_DIR with sufficient capacity. See EXTENDED_GATEWAY.md. Buffered JSON and MCP still
 require explicit finite parser limits. Never disable quota or backpressure.

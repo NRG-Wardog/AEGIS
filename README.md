@@ -2,7 +2,7 @@
 
 **Start here:** [Problem → solution → architecture](ARCHITECTURE.md).
 
-**Team:** AEGIS (`@NRG-Wardog`, `@bar19072003`, `@YahavEfrati`, `@binyami8`, `@misskiki29`; final team roster and event slug pending owner sign-off)  
+**Team:** Jensen's Angels (`@NRG-Wardog`, `@bar19072003`, `@YahavEfrati`, `@binyami8`, `@misskiki29`; final team roster and event slug pending owner sign-off)  
 **Challenge:** Challenge #4 — Policy Compiler ([GUIDE.md](GUIDE.md))  
 **Historical presentation:** [demo.pdf](demo.pdf) ([slides.html](slides.html)) · **Research Paper (4 pages):** [research-paper.pdf](research-paper.pdf) ([research-paper.html](research-paper.html)) · **Evidence:** [evidence/README.md](evidence/README.md)
 

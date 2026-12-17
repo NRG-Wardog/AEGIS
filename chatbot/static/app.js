@@ -698,8 +698,24 @@ async function confirmAll() {
   ui.exportButton.focus();
 }
 
-function exportPolicy() {
-  if (!state.confirmedAt) return;
+async function exportPolicy() {
+  if (!state.confirmedAt || state.busy) return;
+  // Signed generic authoring must download the authoritative server artifact.
+  // Never silently fall back to a client-side unsigned presentation JSON.
+  try {
+    const status = await api("/api/status");
+    if (status.signed_authoring && status.catalog_size !== null) {
+      const bundle = await api("/api/control-catalog");
+      if (bundle.format !== "aegis-control-catalog-v1" || bundle.revision !== state.policyVersion)
+        throw new Error("Active policy changed. Review the current revision before export.");
+      downloadJSON(bundle, "aegis-controls-v" + bundle.revision + ".json");
+      ui.statusMessage.textContent = "Signed control catalog exported (revision " + bundle.revision + ").";
+      return;
+    }
+  } catch (error) {
+    ui.statusMessage.textContent = "Export failed: " + error.message;
+    return;
+  }
   const { rules, ignored, policy_findings } = state.result;
   const payload = {
     interface_version: INTERFACE_VERSION,
@@ -715,14 +731,18 @@ function exportPolicy() {
       expected:state.expectations.get(s.id),outcome:s.outcome,previous_outcome:s.previous_outcome,
       context:s.context})),
   };
-  const blob = new Blob([JSON.stringify(payload, null, 2) + "\n"], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
   const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
-  const link = el("a", { href: url, download: `policy-${stamp}.json` });
+  downloadJSON(payload, "unsigned-review-" + stamp + ".json");
+}
+
+function downloadJSON(payload, filename) {
+  const blob = new Blob([JSON.stringify(payload, null, 2) + "\n"], {type:"application/json"});
+  const url = URL.createObjectURL(blob);
+  const link = el("a", {href:url,download:filename});
   document.body.append(link);
   link.click();
   link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url),1000);
 }
 
 // ---------------------------------------------------------------- start

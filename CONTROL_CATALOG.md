@@ -9,7 +9,7 @@ scenarios. Risk labels identify unauthorized invocation; they are not a full
 independent risk assessment.
 
 In signed generic Studio, authenticated GET /api/control-catalog returns the
-currently active portable catalog. The CLI works without Studio:
+currently active portable catalog. The Studio Export control catalog button downloads that same signed artifact after publication. Unsigned development exports are explicitly labeled unsigned review files. The CLI works without Studio:
 
     python control_catalog.py export --db approved.sqlite --registry registry.json --verify-key public.pem --artifact controls.json
     python control_catalog.py verify --registry registry.json --verify-key public.pem --artifact controls.json

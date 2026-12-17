@@ -23,3 +23,14 @@ volumes or credentials are mounted. For local runs the subprocess sandbox
 uses loopback but is not an OS-level isolation boundary.
 
 For the container-separated real MCP HTTP demonstration, see [GENERIC_GUIDE.md](../GENERIC_GUIDE.md). The test preparation script uses a synthetic oracle, not a human reviewer.
+
+
+## Acceptance evidence
+    python tests_sandbox/run.py --report ./policy-state/acceptance.json
+    python tests_sandbox/run.py --core-only --report ./policy-state/core.json
+
+The report records the Git revision, dirty status, Python/platform and dependency
+versions, each lane's status, exit code, duration and bounded output. A core-only
+or skip-MCP run is explicitly incomplete. A complete run is necessary but not
+sufficient for deployment certification. No historical measurement is carried
+forward as a result for this revision.

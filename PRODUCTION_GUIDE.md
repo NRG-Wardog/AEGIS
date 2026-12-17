@@ -172,3 +172,17 @@ Workspace secrets are generated once; do not check them into Git. On Windows
 apply appropriate ACLs (POSIX modes alone do not provide Windows ACLs).
 A failed init leaves an incomplete directory; do not reuse it without
 inspection. doctor checks local configuration, not runtime qualification.
+
+
+The Operations console's recent decisions are a read-only projection, not the
+HMAC proof; verify the chain separately. The operator-control event table is
+trusted local state, not externally anchored. Pending arguments are temporarily
+stored for exact review; use protected disk and backup controls. The queue
+bounds are 256 pending requests, 128 KiB per request, five-minute pending
+lifetime, and 60-second approval lifetime in the UI. A rejected request may
+be submitted again; production abuse/rate qualification remains required.
+The authenticated MCP HTTP endpoints /healthz and /readyz distinguish
+process liveness from policy/catalog readiness and emergency pause.
+
+Use tests_sandbox/run.py --report <path> for measured lane evidence.
+Do not substitute --core-only for the full run.

@@ -6,6 +6,28 @@
 **Challenge:** Challenge #4 — Policy Compiler ([GUIDE.md](GUIDE.md))  
 **Historical presentation:** [demo.pdf](demo.pdf) ([slides.html](slides.html)) · **Research Paper (4 pages):** [research-paper.pdf](research-paper.pdf) ([research-paper.html](research-paper.html)) · **Evidence:** [evidence/README.md](evidence/README.md)
 
+## Product quickstart — local release candidate
+
+Install Python 3.12 dependencies:
+```bash
+python -m pip install -r requirements-hybrid.txt -r requirements-mcp.txt
+python aegis.py --workspace ./policy-state/demo init --demo
+python aegis.py --workspace ./policy-state/demo studio
+```
+
+Sign in as `operator` with the generated token in `author/token`. Load
+`policy/example.txt`, review and publish. Start the gateway in another terminal:
+```bash
+python aegis.py --workspace ./policy-state/demo doctor
+python aegis.py --workspace ./policy-state/demo gateway
+```
+
+The Operations console includes historical policy drafts, a non-dispatching
+simulator, request-specific approval inbox, emergency pause/resume, and
+recent decisions. Use the [production guide](PRODUCTION_GUIDE.md) for exact
+MCP smoke calls and deployment boundaries. No automatic permissions or
+synthetic author approval are installed by the launcher.
+
 ## Hardened deployment candidate
 
 [Production deployment and release gates](PRODUCTION_GUIDE.md) — signed policy custody, scoped request approval, authenticated local authoring, privilege delta review and integrity-protected audit. Current source is not yet fully runtime-qualified.

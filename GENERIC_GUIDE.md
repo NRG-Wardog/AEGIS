@@ -77,3 +77,27 @@ The proxy records authorized/denied decisions and the approved version before di
 and records the backend result state afterwards. No argument plaintext is copied.
 A backend error or unknown outcome is not automatically retried. Input schema identity
 includes the raw schema metadata; changes require rediscovery and approval.
+
+
+## Container-separated MCP demo
+To exercise the real Streamable HTTP MCP transport without giving the agent
+filesystem access or backend credentials:
+    python tests_sandbox/prepare_generic_demo.py ./policy-state/generic-config
+    mkdir -p ./policy-state/generic-audit
+Set AEGIS_CONFIG_DIR and AEGIS_AUDIT_DIR to these directories and
+AEGIS_AGENT_TOKEN to a generated random token of at least 24 ASCII characters.
+The config directory and files must be readable by UID 65534; the audit directory
+must be writable by that UID. Keep the authoring process as the only policy writer.
+Then:
+    docker compose -f compose.generic.yaml up -d --build gateway
+    docker compose -f compose.generic.yaml run --rm -T probe
+    docker compose -f compose.generic.yaml down
+The preparation command publishes a synthetic test policy using an independent
+fixture oracle, NOT real human approval. For an interactive demo, use the
+authoring UI to publish the policy and replace the test DB before startup.
+The probe has only the agent credential, no mounted configuration, DB, socket,
+audit or backend volume. The upstream is a child inside the trusted gateway
+container. Only the gateway is exposed on localhost; the network is internal.
+The HTTP transport uses bearer auth, explicit Host validation and rejects browser
+Origins. This is a single-tenant local demo; internet-facing deployment requires
+TLS, real identity/session context and externally enforced operator isolation.

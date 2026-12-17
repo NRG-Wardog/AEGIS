@@ -1,0 +1,41 @@
+# Synthetic generic MCP demo; the protected upstream is a stdio child, not a network service.
+services:
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile.generic
+    environment:
+      AEGIS_AGENT_TOKEN: "${AEGIS_AGENT_TOKEN:?set a strong demo token}"
+    command: ["generic_mcp_gateway.py","--registry","/config/registry.json","--db","/config/approved.sqlite",
+      "--context","/config/context.json","--audit","/audit/decisions.sqlite",
+      "--http","--http-host","0.0.0.0","--http-port","8766","--allowed-host","gateway:8766",
+      "--allowed-host","127.0.0.1:8766","--","python","/app/generic_backend.py","/audit/receipts.sqlite"]
+    volumes:
+      - "${AEGIS_CONFIG_DIR:?set config directory}:/config:ro"
+      - "${AEGIS_AUDIT_DIR:?set audit directory}:/audit:rw"
+    networks: [agent]
+    ports: ["127.0.0.1:8766:8766"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 256m
+    tmpfs: ["/tmp:rw,nosuid,nodev,mode=1777"]
+  probe:
+    profiles: [test]
+    build:
+      context: .
+      dockerfile: Dockerfile.generic
+    environment:
+      AEGIS_AGENT_TOKEN: "${AEGIS_AGENT_TOKEN:?set a strong demo token}"
+      AEGIS_MCP_URL: http://gateway:8766/mcp
+    command: ["generic_probe.py"]
+    networks: [agent]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 32
+    mem_limit: 128m
+    tmpfs: ["/tmp:rw,nosuid,nodev,mode=1777"]
+networks:
+  agent: {internal: true}

@@ -7,6 +7,7 @@ schemas are currently supported. Unknown or changed catalogs fail closed.
 """
 import argparse
 import asyncio
+import hmac
 import json
 import os
 import sqlite3
@@ -151,6 +152,48 @@ def build_server(proxy):
         return await proxy.call(name,arguments)
     return app
 
+async def serve_http(app, args):
+    """Trusted HTTP boundary, with agent-only bearer credential."""
+    from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+    from mcp.server.transport_security import TransportSecuritySettings
+    from starlette.responses import Response
+    import uvicorn
+    token = os.environ.get("AEGIS_AGENT_TOKEN","")
+    need(len(token)>=24 and token.isascii(),"set a strong AEGIS_AGENT_TOKEN")
+    hosts = args.allowed_host or ["127.0.0.1:*","localhost:*"]
+    manager = StreamableHTTPSessionManager(app=app,stateless=True,json_response=True,
+        security_settings=TransportSecuritySettings(enable_dns_rebinding_protection=True,
+            allowed_hosts=hosts,allowed_origins=[]))
+    async def boundary(scope,receive,send):
+        if scope["type"]!="http":
+            return
+        headers={}
+        for k,v in scope.get("headers",[]):
+            headers.setdefault(k,[]).append(v)
+        auth=headers.get(b"authorization",[])
+        if len(auth)!=1 or not hmac.compare_digest(auth[0],("Bearer "+token).encode()):
+            return await Response("unauthorized",status_code=401)(scope,receive,send)
+        if scope.get("path")!="/mcp":
+            return await Response("not found",status_code=404)(scope,receive,send)
+        if headers.get(b"origin"):
+            return await Response("browser origins not accepted",status_code=403)(scope,receive,send)
+        if scope.get("method")=="POST":
+            try:
+                lengths=headers.get(b"content-length",[])
+                if len(lengths)!=1 or headers.get(b"transfer-encoding"):
+                    raise ValueError()
+                length=int(lengths[0])
+                if not 0<length<=128*1024:
+                    raise ValueError()
+            except (ValueError,TypeError):
+                return await Response("invalid request size",status_code=413)(scope,receive,send)
+        await manager.handle_request(scope,receive,send)
+    config=uvicorn.Config(boundary,host=args.http_host,port=args.http_port,
+        lifespan="off",access_log=False,limit_concurrency=32,
+        timeout_keep_alive=5,log_level="warning",proxy_headers=False)
+    async with manager.run():
+        await uvicorn.Server(config).serve()
+
 async def serve(args):
     registry = read_registry(args.registry)
     # Explicit environment allowlist. Do not propagate all host credentials.
@@ -169,8 +212,11 @@ async def serve(args):
             with proxy.live.admission(registry):
                 pass
             app = build_server(proxy)
-            async with stdio_server() as (read,write):
-                await app.run(read,write,app.create_initialization_options())
+            if args.http:
+                await serve_http(app,args)
+            else:
+                async with stdio_server() as (read,write):
+                    await app.run(read,write,app.create_initialization_options())
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -179,6 +225,10 @@ def main():
     parser.add_argument("--context",type=Path)
     parser.add_argument("--audit",type=Path,help="operator-owned decision audit SQLite path")
     parser.add_argument("--upstream-env",action="append",default=[])
+    parser.add_argument("--http",action="store_true",help="authenticated Streamable HTTP transport")
+    parser.add_argument("--http-host",default="127.0.0.1")
+    parser.add_argument("--http-port",type=int,default=8766)
+    parser.add_argument("--allowed-host",action="append",default=[])
     parser.add_argument("command",nargs=argparse.REMAINDER)
     args=parser.parse_args()
     if args.command and args.command[0]=="--": args.command=args.command[1:]

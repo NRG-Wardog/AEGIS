@@ -21,3 +21,5 @@ Image build downloads pinned MCP/Z3 and the declared spaCy range. Execution
 needs no network (loopback is available inside the container). No host
 volumes or credentials are mounted. For local runs the subprocess sandbox
 uses loopback but is not an OS-level isolation boundary.
+
+For the container-separated real MCP HTTP demonstration, see [GENERIC_GUIDE.md](../GENERIC_GUIDE.md). The test preparation script uses a synthetic oracle, not a human reviewer.

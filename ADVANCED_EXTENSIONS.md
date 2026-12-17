@@ -69,12 +69,7 @@ as a fully working product.
 Native XML now also supports a signed XSD plus explicit XPath field mapping
 through xml_mapping.py. Arbitrary XML without a semantic contract is not
 interpreted. The legacy restricted XML grammar remains available.
-Distributed enforcement is NOT completed: shared policy revisions,
-single-use approvals, rate reservations, audit sequencing, clock semantics
-and rollback custody must be coordinated transactionally across replicas.
-A Redis token bucket alone cannot provide those guarantees. Use one trusted
-AEGIS admission authority until an actual shared authority is implemented
-and tested. Multiple independent SQLite gateways are not equivalent.
+Redis pacing alone is not policy coordination. The subsequent optional PostgreSQL authority uses one transactional shared writer for policy revisions, approvals, temporal counts and audit; see POSTGRES_AUTHORITY.md. Multiple independent SQLite gateways are not equivalent. Cross-host qualification and database failover remain required.
 
 ## Qualification
 
@@ -109,8 +104,7 @@ or complete JSON Schema coverage is claimed.
   expiry rechecked at admission. DISTRIBUTED_DEPLOYMENT.md describes it.
 - distributed_bandwidth.py uses Redis atomic server-time reservations;
   deploy/Caddyfile.distributed defines multiple mTLS-authenticated edges
-  pointing to a single logical admission authority. Multi-primary durable
-  policy admission remains outside this implementation.
+  pointing to a single logical admission authority. The optional PostgreSQL shared writer also supports multiple admission replicas. Independent multi-primary durable policy admission remains unsupported.
 - Missing arrays must not satisfy universal quantification merely because
   the inner condition is constant. Missing differs from empty.
 - Every added focused test is included in tests_sandbox/run.py. Do not
@@ -121,6 +115,6 @@ Remaining: full arbitrary JSON Schema including overlapping heterogeneous
 alternatives, mixed fixed/open object layouts, unrestricted recursive
 references and arbitrary pattern constraints; unrestricted WebSocket
 upstream semantics; rich temporal automata and arbitrary external data
-contracts; cross-host transactional admission with HA, shared rollback
-custody and audit sequencing; actual deployment and qualification of
+contracts; cross-host qualification and HA/failover fencing, independent rollback
+checkpoints and operator workflow integration; actual deployment and qualification of
 external ClamAV, Redis, Caddy HTTP/3, identity and context providers.

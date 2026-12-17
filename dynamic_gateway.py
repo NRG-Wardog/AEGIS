@@ -141,7 +141,7 @@ class DynamicProxy:
             return reject(503,"catalog_or_policy_unavailable")
 
 async def run(a):
-    if a.pg_state:
+    if getattr(a,"pg_state",False):
         from deployment_state import require_state
         from pg_state import from_env
         require_state(a.watermark,{"policy_watermark"})

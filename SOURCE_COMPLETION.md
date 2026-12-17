@@ -24,7 +24,9 @@ does not imply correctness, integration success or production readiness.
 | Resource limits, spooling, streaming | Implemented candidate | quota, disconnection, large transfer and resource measurements |
 | Distributed bandwidth | Redis implementation | multiple processes, shared rate, fail closed, Redis failure |
 | Distributed ingress | Caddy mTLS multi-edge template | real edges and same authority receipts |
-| Multi-primary admission authority | Open | transactional cross-host policy/approval/audit/rollback state |
+| Shared transactional admission authority | PostgreSQL candidate | cross-host policy/approval/audit and rollback gates |
+| Independent multi-primary / automatic HA | Open | database failover fencing, durability and external checkpoints |
+| Shared-state authoring/operations UX | CLI available; Studio integration pending | publish/approval/pause workflow with no split-brain |
 | Full acceptance and 10,000-case campaign | Deferred by owner | exact final SHA, actual reports, no omitted lanes |
 
 Do not restart CI or remove [skip ci] while budget is unavailable. Continue

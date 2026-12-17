@@ -19,7 +19,7 @@ reservation stops transfer; no local unlimited fallback. Persistent keys
 require operator-controlled migration on rate changes; failover durability
 and rate-limit correctness under Redis failover need qualification.
 
-This is a distributed ingress topology with a single logical admission
+This edge topology uses a single logical admission
 authority, NOT a multi-primary/high-availability policy authority. Do not
 copy SQLite files to independently writable replicas. Cross-host atomic
 publication, approval consumption, audit custody, and durable temporal
@@ -37,3 +37,7 @@ epoch, max five minutes) and facts. AEGIS checks identity and freshness
 again immediately before admission. The external provider cannot grant
 authorization. Its data contract and correctness are operator trust
 assumptions. No raw payload is sent to the provider.
+
+## Shared policy admission option
+
+See [POSTGRES_AUTHORITY.md](POSTGRES_AUTHORITY.md) for the subsequently added optional PostgreSQL path. Multiple gateway processes can use one transactional shared writer for admission, approval consumption, temporal counts, publication and audit. This is a source candidate, not evidence of multi-primary or HA operation. The local SQLite mode must not be run concurrently against the same protected systems.

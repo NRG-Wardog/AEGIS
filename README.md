@@ -107,3 +107,5 @@ The compiler supports explicit UTC day sets and whole-hour half-open business wi
 [Declarative adapters and atomic deployment](ADAPTERS.md) — add MCP/HTTP targets through a descriptor, discover a candidate, review and publish a signed catalog without restarting the gateway. The dynamic integration rehearsal is `python demo/dynamic_showcase.py --workspace ./policy-state/dynamic-rehearsal`. Runtime qualification is required.
 
 For the expanded candidate, see [advanced schema and transport extensions](ADVANCED_EXTENSIONS.md) and [distributed deployment and external context](DISTRIBUTED_DEPLOYMENT.md). CI is intentionally deferred at owner request; source completion is not runtime qualification.
+
+Optional shared PostgreSQL admission: [POSTGRES_AUTHORITY.md](POSTGRES_AUTHORITY.md). This is an unqualified source candidate; the existing local SQLite workflow remains the default. Use the shared operator CLI and signed catalog install in PostgreSQL mode.

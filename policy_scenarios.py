@@ -86,7 +86,8 @@ def generate_scenarios(rules):
         for name, symbol in ctx.items():
             value = model.eval(symbol, model_completion=True)
             if name in ("tool", "classification", "destination", "host"):
-                concrete[name] = value.as_string()
+                from generic_smt import model_string
+                concrete[name] = model_string(model, value)
             elif z3.is_bool(symbol):
                 concrete[name] = z3.is_true(value)
             elif z3.is_int(symbol):

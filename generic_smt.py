@@ -11,6 +11,20 @@ def literal(v):
     if type(v) is float: return z3.RealVal(str(v))
     return z3.StringVal(v)
 
+def model_string(model, value):
+    """Decode a concrete Z3 string from a model without lossy escapes.
+
+    SeqRef.as_string() returns SMT-LIB text where non-ASCII code points may
+    appear as \\u{...} escapes; that is not the runtime JSON string. Evaluate
+    the code points through the model instead of parsing the ambiguous text.
+    """
+    length=model.eval(z3.Length(value),model_completion=True).as_long()
+    chars=[]
+    for i in range(length):
+        code=model.eval(z3.StrToCode(z3.SubString(value,i,1)),model_completion=True).as_long()
+        chars.append(chr(code))
+    return "".join(chars)
+
 def translate(e, symbols):
     if type(e) is bool: return z3.BoolVal(e)
     op=e["op"]
@@ -132,7 +146,7 @@ def scenarios(registry,rules,previous=None):
                 if z3.is_bool(symbol): v=z3.is_true(value)
                 elif z3.is_int(symbol): v=value.as_long()
                 elif z3.is_real(symbol): v=value.numerator_as_long()/value.denominator_as_long()
-                else: v=value.as_string()
+                else: v=model_string(model,value)
                 values[name]=v
             args,ctx=plan.rebuild(values)
             allowed,reason=decide(registry,rules,action,args,ctx)

@@ -67,7 +67,13 @@ class Boundary(unittest.TestCase):
                 "synthetic write",
             )
             self.assertEqual((Path(tmp) / "in/guide.txt").read_text(), "public fixture")
-            (Path(tmp) / "in/link.txt").symlink_to(Path(tmp) / "out/result.txt")
+            try:
+                (Path(tmp) / "in/link.txt").symlink_to(Path(tmp) / "out/result.txt")
+            except OSError as exc:
+                # Windows without Developer Mode/admin lacks
+                # SeCreateSymbolicLinkPrivilege. Do not silently drop the
+                # traversal checks: the canonical run is the Linux container.
+                self.skipTest("host cannot create symlinks ("+type(exc).__name__+"): run this lane on Linux")
             with self.assertRaises(PermissionError):
                 b.execute({"kind": "read", "path": "/workspace/in/link.txt"})
             os.link(Path(tmp) / "out/result.txt", Path(tmp) / "in/hard.txt")

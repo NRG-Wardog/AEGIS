@@ -3,6 +3,7 @@ import hashlib
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from action_registry import canonical,sha
@@ -23,7 +24,9 @@ class CatalogTests(unittest.TestCase):
                   {"id":"b","fixture":{"action":"pay","args":{"amount":5},"context":{}},"outcome":"DENY"}]
         payload={"schema":2,"author":"test","registry_sha256":sha(self.registry),"source_sha256":hashlib.sha256(doc.encode()).hexdigest(),"document":doc,
             "rules":[["r1",rule]],"findings":[],"ignored":[],"scenario_review":{"examples":examples,"expectations":[{"id":e["id"],"outcome":e["outcome"]} for e in examples]}}
-        with sqlite3.connect(self.path) as db:
+        # closing() releases the handle; sqlite's context manager only commits.
+        # An open handle blocks TemporaryDirectory cleanup on Windows.
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.executescript("CREATE TABLE policy_versions(id INTEGER PRIMARY KEY,payload TEXT,digest TEXT,confirmed_at TEXT);CREATE TABLE active_policy(slot INTEGER PRIMARY KEY,version_id INTEGER);")
             create_signature_table(db)
             db.execute("INSERT INTO policy_versions VALUES(1,?,?,?)",(canonical(payload),sha(payload),"test"))

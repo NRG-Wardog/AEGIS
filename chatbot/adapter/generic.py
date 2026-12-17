@@ -24,6 +24,9 @@ OPS={"==":"eq","!=":"ne","<":"lt","<=":"le",">":"gt",">=":"ge"}
 class ConditionParser:
     def __init__(self,text,types):
         self.types=types
+        # "item" is the bound variable only inside all/any conditions; outside
+        # that scope it may be an ordinary registered field (e.g. a path param).
+        self.item_scope=0
         self.tokens=[]
         self.i=0
         while text.strip():
@@ -59,8 +62,8 @@ class ConditionParser:
                 result={v.lower():path if path.startswith(("arg.","ctx.","item.")) else "arg."+path}
             self.expect(")")
             return result
-        if v.startswith("item."): return {"field":v}
-        if v=="item": return {"field":v}
+        if v.startswith("item.") and self.item_scope: return {"field":v}
+        if v=="item" and self.item_scope: return {"field":v}
         if v in self.types: return {"field":v}
         candidates=[k for k in self.types if k.split(".",1)[1]==v]
         if len(candidates)==1: return {"field":candidates[0]}
@@ -79,7 +82,11 @@ class ConditionParser:
             path=path if path.startswith(("arg.","ctx.","item.")) else "arg."+path
             if op in ("exists","is_null"):
                 self.expect(")");return {"op":op,"field":path}
-            self.expect(",");condition=self.disjunction(depth+1);self.expect(")")
+            self.expect(",")
+            self.item_scope+=1
+            try: condition=self.disjunction(depth+1)
+            finally: self.item_scope-=1
+            self.expect(")")
             return {"op":op,"field":path,"condition":condition}
         left=self.term()
         op=self.peek()

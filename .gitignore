@@ -1,4 +1,10 @@
 # Local env / runtime (this internal repo tracks host-notes/)
+.venv/
+# Probes write evidence at the root; the reviewed copies live under evidence/
+/formal-evidence.json
+/custom-policy-evidence.json
+/sandbox-evidence.json
+/sample-evidence.json
 .env
 .env.*
 !.env.example

@@ -52,9 +52,11 @@ def catalog(i):
     elif variant==2: spec["properties"]["amount"]["minimum"]="bad"
     elif variant==3: spec["properties"]["destination"]["enum"]=[]
     elif variant==4: spec["properties"]["amount"]["$ref"]="#/x"
-    if variant<5:
+    if variant<5 and variant!=1:
         expect_error(load_registry,raw)
     else:
+        # variant 1 removes amount from required: optional fields are a
+        # supported schema feature, so the oracle checks presence AND absence.
         reg=load_registry(raw)
         require(name in reg["tools"] and "change_limit" not in reg["tools"])
         validate_values(reg["tools"][name]["args"],args(i))
@@ -63,6 +65,11 @@ def catalog(i):
         elif variant==6: bad["amount"]=str(i)
         elif variant==7: bad["amount"]=-i-1
         elif variant==8: bad["destination"]="outside_"+str(i)
+        elif variant==1:
+            spec_args=reg["tools"][name]["args"]
+            validate_values(spec_args,{k:v for k,v in args(i).items() if k!="amount"})
+            validate_values(spec_args,{**args(i),"amount":i+1})
+            bad["amount"]=[i]  # wrong type for the declared integer
         else: bad.pop("amount")
         expect_error(validate_values,reg["tools"][name]["args"],bad)
     doc="# Policy "+str(i)+"\n# DENY "+name+"\n- ALLOW read"

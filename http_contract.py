@@ -246,7 +246,6 @@ def compile_contracts(doc,backend,context=None):
                     need(kind=="xml","XML mapping requires XML media type")
                     xml_mapping=normalize(media["x-aegis-xml"])
                     # The OpenAPI media schema describes the projected typed arguments.
-                    from schema_tree import to_object
                     projected={**{k:f["schema"] for k,f in xml_mapping["fields"].items()},**META}
                     need(schema_field(schema)==schema_field(to_object(projected)),"XML media schema must declare exact projected fields")
                     for k,s in projected.items():add("body",k,s)

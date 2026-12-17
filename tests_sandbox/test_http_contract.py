@@ -103,7 +103,11 @@ class HTTPContracts(unittest.TestCase):
         self.assertEqual(compile_contracts(doc,"https://example.invalid:443")[1]["create"]["fields"]["amount"]["schema"],{"type":"integer","minimum":1})
         for change in ("invalid_path","nested","header","external_ref"):
             doc=document()
-            p=doc["paths"]["/v1/items/{item}"]["get"]["parameters"][0]
+            # invalid_path targets the inherited path parameter; optional
+            # query parameters are a supported contract feature.
+            item=doc["paths"]["/v1/items/{item}"]
+            p=(item["parameters"][0] if change=="invalid_path"
+               else item["get"]["parameters"][0])
             if change=="invalid_path": p["required"]=False
             elif change=="nested": p["schema"]={"type":"object","properties":{"v":{"type":"integer"}},"required":["v"],"additionalProperties":False}
             elif change=="header": p.update(name="X-HTTP-Method-Override",**{"in":"header","schema":{"type":"string"}})

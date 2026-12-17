@@ -5,7 +5,10 @@ from contextlib import closing
 from generic_policy import need
 
 def require_state(path,tables,*,control=False):
-    path=Path(path).resolve()
+    # absolute() keeps the caller's spelling (important for Windows short
+    # names and symlinked state directories); resolve() would silently
+    # rewrite the path that callers use as their runtime identity.
+    path=Path(path).absolute()
     need(path.is_file(),"missing provisioned runtime database: "+path.name)
     with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=3)) as db:
         names={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}

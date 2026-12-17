@@ -361,6 +361,7 @@ async function compile({ first = false, focusRule = null } = {}) {
     state.baselineVersion = Number.isInteger(data.baseline_version) ? data.baseline_version : null;
     state.reviewToken = data.review_token || null;
     state.catalogChanges = data.catalog_changes || null;
+    state.catalogGates = data.catalog_gates || null;
     state.confirmationRequired = data.confirmation_required === true ? true : data.confirmation_required === false ? false : null;
     render(data.message + (data.llm_status === "offline" || data.llm_status === "unavailable" ? " Offline compiler active." : ""), { first, focusRule });
     refreshStatus();
@@ -677,12 +678,23 @@ async function confirmAll() {
     if (ignored.length && !window.confirm("The following text is not enforced as rules:\n\n" +
           ignored.map(item=>item.text).join("\n").slice(0,50000) +
           "\n\nConfirm that none of these lines contains a policy requirement.")) return;
+    if (state.catalogGates) {
+      const g = state.catalogGates;
+      if ((g.blocked || []).length) {
+        window.alert("Activation is blocked by incompatible catalog changes: " + g.blocked.join(", "));
+        return;
+      }
+      if (!g.allowed && !window.confirm("The catalog change may expand privileges for: " +
+          ((g.expansion || []).join(", ") || "affected actions") +
+          ".\nConfirm that you reviewed every privilege-expansion scenario.")) return;
+    }
     if (!window.confirm("Activate this complete policy bundle? It replaces the previously approved version and denies ungranted actions.")) return;
     setBusy(true);
     ui.confirmAll.disabled = true;
     try {
       const data = await api("/api/confirm", {review_token: state.reviewToken,
         acknowledged_ignored:true, acknowledged_catalog: Boolean(state.catalogChanges),
+        acknowledged_expansion: Boolean(state.catalogGates && !state.catalogGates.allowed),
         expectations: [...state.expectations].map(([id, outcome]) => ({id, outcome}))});
       if (!Number.isInteger(data.policy_version) || data.policy_version < 1) throw new Error("Invalid confirmation receipt");
       state.policyVersion = data.policy_version;

@@ -9,6 +9,9 @@ import re
 from functools import lru_cache
 from re import _parser as parser, _constants as c
 
+class RegexBudget(ValueError):
+    """The concrete regex engine exhausted its time budget."""
+
 def need(ok,msg):
     if not ok:raise ValueError(msg)
 
@@ -61,7 +64,7 @@ def matches(value,pattern):
     try:
         return regex.fullmatch(pattern,value,flags=regex.ASCII|regex.VERSION0,timeout=0.05) is not None
     except TimeoutError as exc:
-        raise ValueError("regex runtime budget exhausted") from exc
+        raise RegexBudget("regex runtime budget exhausted") from exc
 
 def symbolic(pattern):
     import z3

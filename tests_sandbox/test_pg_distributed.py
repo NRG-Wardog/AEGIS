@@ -100,6 +100,21 @@ class SharedAuthorityTests(unittest.TestCase):
         self.a.provision()
         self.b = PGState(DSN, self.key.public_key(), self.audit_key)
 
+    def tearDown(self):
+        self.a.close(); self.b.close()
+
+    def test_connection_pool_is_bounded_and_reused(self):
+        from pg_state import Pool
+        pool = Pool(DSN, size=2)
+        try:
+            first, second = pool.acquire(), pool.acquire()
+            pool.release(first); pool.release(second)
+            third, fourth = pool.acquire(), pool.acquire()
+            self.assertEqual({id(third), id(fourth)}, {id(first), id(second)})
+            pool.release(third); pool.release(fourth)
+        finally:
+            pool.close()
+
     def activate(self, bundle=None):
         self.a.install(bundle or self.bundle1)
 

@@ -14,7 +14,7 @@ CORE=["-m","unittest","tests_sandbox.test_custody","tests_sandbox.test_authority
       "tests_sandbox.test_audit_chain","tests_sandbox.test_operations","tests_sandbox.test_deployment_state",
       "tests_sandbox.test_source_coverage","tests_sandbox.test_audit_view","tests_sandbox.test_generic_runtime_core",
       "tests_sandbox.test_dynamic_adapters","tests_sandbox.test_rest_registry","tests_sandbox.test_http_contract",
-      "tests_sandbox.test_structured_policy","tests_sandbox.test_payload_codecs","tests_sandbox.test_auth_providers","tests_sandbox.test_formal_regex","tests_sandbox.test_schema_composition","tests_sandbox.test_provider_extensions","tests_sandbox.test_bounded_maps","tests_sandbox.test_websocket_transport","tests_sandbox.test_websocket_contract","tests_sandbox.test_structured_composition","tests_sandbox.test_xml_mapping","tests_sandbox.test_distributed_bandwidth","tests_sandbox.test_schema_union","tests_sandbox.test_operator_extensions","-v"]
+      "tests_sandbox.test_structured_policy","tests_sandbox.test_payload_codecs","tests_sandbox.test_auth_providers","tests_sandbox.test_formal_regex","tests_sandbox.test_schema_composition","tests_sandbox.test_provider_extensions","tests_sandbox.test_bounded_maps","tests_sandbox.test_websocket_transport","tests_sandbox.test_websocket_contract","tests_sandbox.test_structured_composition","tests_sandbox.test_xml_mapping","tests_sandbox.test_distributed_bandwidth","tests_sandbox.test_schema_union","tests_sandbox.test_operator_extensions","tests_sandbox.test_schema_extensions","tests_sandbox.test_policy_evolution","tests_sandbox.test_content_inspection","-v"]
 LANES=[
     ("security_core",CORE,120),
     ("chatbot_compiler",["-m","unittest","discover","-s","chatbot/tests","-v"],240),
@@ -22,6 +22,9 @@ LANES=[
     ("compiler_semantics",["compiler_semantics_test.py"],120),
     ("sandbox_target",["sandbox_target_test.py"],120),
     ("formal_causality",["formal_causality_test.py"],180),
+    ("policy_delta",["policy_delta_test.py"],120),
+    ("lifecycle_model",["lifecycle_model_test.py"],120),
+    ("bank_demo",["-m","unittest","demo.test_bank_demo","-v"],120),
     ("mcp_banking",["-m","unittest","tests_sandbox.test_mcp_e2e","-v"],180),
     ("mcp_generic",["-m","unittest","tests_sandbox.test_generic_mcp","-v"],180),
     ("mcp_signed_operations",["-m","unittest","tests_sandbox.test_signed_mcp","-v"],240),

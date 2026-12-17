@@ -13,6 +13,7 @@ class PGStateTests(unittest.TestCase):
         dsn=os.environ["AEGIS_TEST_DISPOSABLE_PG_DSN"]
         key=b"x"*32;verifier=Ed25519PrivateKey.generate().public_key()
         a,b=PGState(dsn,verifier,key),PGState(dsn,verifier,key)
+        self.addCleanup(a.close);self.addCleanup(b.close)
         # The configured database is disposable and may be shared with other
         # opt-in tests in the same process; never reuse an existing schema.
         with psycopg.connect(dsn,autocommit=True) as db: db.execute("DROP SCHEMA IF EXISTS aegis CASCADE")

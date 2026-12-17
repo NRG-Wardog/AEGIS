@@ -157,6 +157,19 @@ class StringAndCollectionOperators(unittest.TestCase):
         ]
         for condition, args, expected in cases:
             self.assertEqual(self.decide(condition, **args), expected, (condition, args))
+    def test_regex_budget_is_unknown_not_an_error(self):
+        from unittest.mock import patch
+        import formal_regex
+        condition = {"op": "matches", "left": field("arg.name"), "right": value("[a-z]+")}
+        args = {"name": "alpha", "words": []}
+        with patch("formal_regex.matches", side_effect=formal_regex.RegexBudget("budget")):
+            # An unknown allow condition never grants ...
+            self.assertFalse(decide(self.registry, [("r1", self.rule(condition))], "text", args, {})[0])
+            # ... and an unknown deny condition still blocks a valid grant.
+            allow = self.rule(True)
+            deny = validate_rule({"action": "text", "effect": "deny", "condition": condition}, self.registry)
+            self.assertFalse(decide(self.registry, [("a", allow), ("d", deny)], "text", args, {})[0])
+
     def test_symbolic_agreement(self):
         from generic_smt import verify, scenarios
         for condition in [cmp("contains", field("arg.name"), value("a")),

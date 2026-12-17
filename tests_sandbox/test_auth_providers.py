@@ -64,6 +64,30 @@ class AuthTests(unittest.TestCase):
             spy.return_value=({"subject":"a","role":"operator"},0)
             self.check({b"authorization":[b"Bearer opaque-token"]})
             self.assertEqual(spy.call_count,1)
+    def test_jwks_kid_selection_and_rotation(self):
+        import jwt as pyjwt
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.hazmat.primitives import serialization as s
+        def material(kid):
+            key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+            jwk=json.loads(pyjwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
+            jwk.update(kid=kid,alg="RS256",use="sig",kty="RSA")
+            return key,jwk
+        first,first_jwk=material("k1");second,second_jwk=material("k2")
+        jwks=self.dir/"jwks.json"
+        def write(*keys):jwks.write_text(json.dumps({"keys":list(keys)}))
+        write(first_jwk)
+        self.entries.append({"kind":"jwt_jwks","issuer":"trusted","audience":"aegis",
+            "jwks_file":str(jwks),"principals":{"alice":{"subject":"a","role":"operator"}}})
+        self.save()
+        now=int(time.time());claims={"iss":"trusted","aud":"aegis","sub":"alice","iat":now,"exp":now+120}
+        def token(key,kid):return {b"authorization":[b"Bearer "+pyjwt.encode(claims,key,algorithm="RS256",headers={"kid":kid}).encode()]}
+        self.assertEqual(self.check(token(first,"k1")).role,"operator")
+        with self.assertRaises(ValueError):self.check(token(first,"k2"))
+        write(second_jwk)  # operator rotates the JWKS file in place
+        self.assertEqual(self.check(token(second,"k2")).role,"operator")
+        with self.assertRaises(ValueError):self.check(token(first,"k1"))
+
     def test_trusted_context(self):
         ident=self.check({b"x-api-key":[self.secret.read_text().encode()]})
         t=CURRENT.set(ident)

@@ -192,8 +192,9 @@ def concrete(e,plan,values):
             if not plan.known(count_path,values):return None
             return any(term({"field":path+"."+str(i)})==a for i in range(int(values[count_path])))
         if op=="matches":
-            from formal_regex import matches
-            return matches(a,p["right"]["value"])
+            from formal_regex import matches,RegexBudget
+            try: return matches(a,p["right"]["value"])
+            except RegexBudget: return None  # unknown, never a grant
         b=term(p["right"])
         if b is None:return None
         return {"eq":lambda:a==b,"ne":lambda:a!=b,"lt":lambda:a<b,"le":lambda:a<=b,

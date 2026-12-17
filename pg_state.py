@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import os
+import threading
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -57,6 +58,56 @@ DDL=(
 def now_ns(db):
     return db.execute("SELECT (extract(epoch FROM clock_timestamp())*1000000000)::bigint").fetchone()[0]
 
+class Pool:
+    """Bounded, thread-safe connection pool for one PostgreSQL DSN."""
+    def __init__(self,dsn,size=8,wait_seconds=5):
+        need(type(size) is int and 1<=size<=64 and wait_seconds>0,"invalid connection pool size")
+        self.dsn,self.size,self.wait_seconds=dsn,size,wait_seconds
+        self.idle,self.opened=[],0
+        self.condition=threading.Condition()
+    def _connect(self):
+        import psycopg
+        return psycopg.connect(self.dsn,connect_timeout=5,
+            options="-c statement_timeout=10000 -c lock_timeout=5000")
+    def acquire(self):
+        import time
+        deadline=time.monotonic()+self.wait_seconds
+        while True:
+            with self.condition:
+                if self.idle:db=self.idle.pop()
+                elif self.opened<self.size:
+                    self.opened+=1;db=None
+                else:
+                    remaining=deadline-time.monotonic()
+                    need(remaining>0,"shared authority connection pool exhausted")
+                    self.condition.wait(remaining);continue
+            if db is not None:
+                # A pooled connection may have died with a database restart;
+                # drop it and try again rather than failing the request.
+                try:
+                    db.execute("SELECT 1");db.rollback();return db
+                except Exception:
+                    db.close()
+                    with self.condition:self.opened-=1;self.condition.notify()
+                    continue
+            try:return self._connect()
+            except BaseException:
+                with self.condition:self.opened-=1;self.condition.notify()
+                raise
+    def release(self,db):
+        with self.condition:
+            if not db.closed and not db.broken:
+                try:
+                    if db.info.transaction_status!=0:db.rollback()
+                except Exception:db.close()
+            if db.closed or db.broken:self.opened-=1
+            else:self.idle.append(db)
+            self.condition.notify()
+    def close(self):
+        with self.condition:
+            for db in self.idle:db.close()
+            self.opened-=len(self.idle);self.idle.clear()
+
 class PGState:
     supports_atomic_admission=True
     def __init__(self,dsn,verifier,key,watermark=None):
@@ -69,23 +120,28 @@ class PGState:
              (host.startswith("/") or cfg.get("sslmode")=="verify-full"),"state DSN requires local Unix socket or verified TLS")
         need(verifier is not None and isinstance(key,bytes) and len(key)==32,"state custody keys required")
         self.dsn,self.verifier,self.key,self.watermark=dsn,verifier,key,watermark
+        self.pool=Pool(dsn,int(os.environ.get("AEGIS_PG_POOL_SIZE","8")))
         self.key_id=hmac.new(key,b"AEGIS_PG_AUDIT_KEY_ID",hashlib.sha256).hexdigest()
         self.verify_id=hashlib.sha256(verifier.public_bytes(Encoding.Raw,PublicFormat.Raw)).hexdigest()
         self._db=contextvars.ContextVar("aegis_pg_transaction",default=None)
         self._cache=None
 
     def connect(self):
-        import psycopg
-        return psycopg.connect(self.dsn,connect_timeout=5,
-            options="-c statement_timeout=10000 -c lock_timeout=5000")
+        return self.pool.acquire()
+
+    def close(self):
+        self.pool.close()
 
     def provision(self):
         # Explicit operator command only; refuses existing schema, no reset.
-        with self.connect() as db:
-            db.execute("CREATE SCHEMA aegis")
-            for sql in DDL:db.execute(sql)
-            db.execute("INSERT INTO aegis.runtime(slot,changed_ns,audit_head,audit_key_id,verify_key_id) VALUES(1,%s,%s,%s,%s)",
-                (now_ns(db),audit_chain.ZERO,self.key_id,self.verify_id))
+        db=self.connect()
+        try:
+            with db.transaction():
+                db.execute("CREATE SCHEMA aegis")
+                for sql in DDL:db.execute(sql)
+                db.execute("INSERT INTO aegis.runtime(slot,changed_ns,audit_head,audit_key_id,verify_key_id) VALUES(1,%s,%s,%s,%s)",
+                    (now_ns(db),audit_chain.ZERO,self.key_id,self.verify_id))
+        finally:self.pool.release(db)
 
     @contextmanager
     def transaction(self):
@@ -93,12 +149,17 @@ class PGState:
         if current is not None:
             yield current
             return
-        with self.connect() as db:
-            row=db.execute("SELECT audit_key_id,verify_key_id FROM aegis.runtime WHERE slot=1 FOR UPDATE").fetchone()
-            need(row is not None and hmac.compare_digest(row[0],self.key_id) and hmac.compare_digest(row[1],self.verify_id),"shared authority custody unavailable")
-            marker=self._db.set(db)
-            try:yield db
-            finally:self._db.reset(marker)
+        db=self.connect()
+        try:
+            with db.transaction():
+                row=db.execute("SELECT audit_key_id,verify_key_id FROM aegis.runtime WHERE slot=1 FOR UPDATE").fetchone()
+                need(row is not None and hmac.compare_digest(row[0],self.key_id) and hmac.compare_digest(row[1],self.verify_id),"shared authority custody unavailable")
+                marker=self._db.set(db)
+                try:yield db
+                finally:self._db.reset(marker)
+        except BaseException:
+            self.pool.release(db);raise
+        else:self.pool.release(db)
 
     def _status(self,db):
         row=db.execute("SELECT version,digest,paused,control_revision,reason,changed_ns FROM aegis.runtime WHERE slot=1").fetchone()

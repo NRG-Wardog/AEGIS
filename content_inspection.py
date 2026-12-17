@@ -17,10 +17,23 @@ def file_parts(parts):
         if isinstance(value,list):yield from value
         else:yield value
 
-async def scan_one(part,socket,timeout=60):
+def endpoint():
+    """Operator-configured clamd endpoint: local Unix socket or loopback TCP."""
+    host,port=os.environ.get("AEGIS_CLAMD_HOST",""),os.environ.get("AEGIS_CLAMD_PORT","")
+    if host or port:
+        need(host in ("127.0.0.1","::1","localhost") and port.isdigit() and 0<int(port)<65536,
+             "clamd TCP must be loopback with a valid port")
+        return ("tcp",(host,int(port)))
+    socket=os.environ.get("AEGIS_CLAMD_SOCKET","")
     need(Path(socket).is_absolute(),"absolute scanner socket required")
+    return ("unix",socket)
+
+async def scan_one(part,socket,timeout=60):
+    kind,address=("unix",socket) if isinstance(socket,str) else socket
+    if kind=="unix":need(Path(address).is_absolute(),"absolute scanner socket required")
     async with asyncio.timeout(timeout):
-        reader,writer=await asyncio.open_unix_connection(socket,limit=8192)
+        reader,writer=(await asyncio.open_unix_connection(address,limit=8192) if kind=="unix"
+                       else await asyncio.open_connection(*address,limit=8192))
         try:
             writer.write(b"zINSTREAM\0")
             for chunk in part.spool.chunks():
@@ -44,10 +57,9 @@ async def facts(parts,fields):
     if "files_clean" in fields:
         if not files:result["files_clean"]=True
         else:
-            socket=os.environ.get("AEGIS_CLAMD_SOCKET","")
-            need(socket,"configured ClamAV scanner required")
+            target=endpoint()
             for p in files:
-                if not await scan_one(p,socket):
+                if not await scan_one(p,target):
                     result["files_clean"]=False
                     break
             else:result["files_clean"]=True

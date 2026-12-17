@@ -79,6 +79,22 @@ class HTTPContracts(unittest.TestCase):
                       [("GET","/{route}")],[("POST","/mcp")]]:
             with self.assertRaises(ValueError): validate_routes(pairs)
         validate_routes([("GET","/v1/items/{id}"),("DELETE","/v1/items/{name}")])
+    def test_openapi_30_dialect_normalization(self):
+        doc=document();doc["openapi"]="3.0.3"
+        schema=doc["paths"]["/v1/items"]["post"]["requestBody"]["content"]["application/json"]["schema"]
+        schema["properties"]["amount"].update(exclusiveMinimum=True,example=3)
+        _,contracts=compile_contracts(doc,"http://127.0.0.1:8888")
+        spec=contracts["create"]["fields"]["amount"]["schema"]
+        self.assertEqual(spec["exclusiveMinimum"],1)
+        self.assertNotIn("minimum",spec)
+        self.assertNotIn("example",spec)
+        schema["properties"]["amount"]={"type":"integer","minimum":2,"exclusiveMinimum":False}
+        _,contracts=compile_contracts(doc,"http://127.0.0.1:8888")
+        spec=contracts["create"]["fields"]["amount"]["schema"]
+        self.assertEqual(spec["minimum"],2);self.assertNotIn("exclusiveMinimum",spec)
+        schema["properties"]["amount"]={"type":"integer","exclusiveMinimum":True}
+        with self.assertRaises(ValueError):compile_contracts(doc,"http://127.0.0.1:8888")
+
     def test_classifier(self):
         for path,expected in [("/mcp","mcp"),("/v1/items/a","http"),("/readyz","control")]:
             self.assertEqual(classify({"path":path,"raw_path":path.encode()},rest=True,all_paths=True),expected)

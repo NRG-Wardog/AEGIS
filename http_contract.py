@@ -121,9 +121,32 @@ def validate_contract(c):
     need(not c["body"] or c["method"] not in ("GET","HEAD"),"GET/HEAD body unsupported")
     return c
 
+def normalize_30(value):
+    """Rewrite OpenAPI 3.0 schema spellings into the shared 3.1-style subset."""
+    if isinstance(value,list):return [normalize_30(x) for x in value]
+    if not isinstance(value,dict):return value
+    out={k:normalize_30(v) for k,v in value.items()}
+    for key,base in (("exclusiveMinimum","minimum"),("exclusiveMaximum","maximum")):
+        if type(out.get(key)) is bool:
+            flag=out.pop(key)
+            if flag:
+                need(base in out and type(out[base]) in (int,float),"3.0 exclusive bound requires "+base)
+                out[key]=out.pop(base)
+    if "example" in out:
+        example=out.pop("example")
+        if out.get("type") in SCALARS and "examples" not in out:out["examples"]=[example]
+    if out.get("nullable") is True and ("oneOf" in out or "anyOf" in out):
+        key="oneOf" if "oneOf" in out else "anyOf"
+        branches=list(out[key])+[{"type":"null"}]
+        merged={k:v for k,v in out.items() if k not in ("nullable",key)}
+        merged[key]=branches
+        return merged
+    return out
+
 def compile_contracts(doc,backend,context=None):
     backend=origin(backend)
     need(isinstance(doc,dict) and doc.get("openapi") in ("3.0.0","3.0.1","3.0.2","3.0.3","3.1.0","3.1.1"),"unsupported OpenAPI")
+    if doc["openapi"].startswith("3.0"):doc=normalize_30(doc)
     need(set(doc)<={"openapi","info","paths","servers","components","tags","externalDocs","security"},"unsupported document feature")
     need(not doc.get("security"),"per-operation security schemes unsupported; use trusted target credential")
     if "servers" in doc: need(doc["servers"]==[{"url":backend}],"server override")

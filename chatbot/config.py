@@ -51,6 +51,8 @@ def parse_env_file(path: Path) -> dict[str, str]:
 
 def _check_base_url(url: str) -> None:
     parsed = urlparse(url)
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise ConfigError("LLM_BASE_URL cannot contain credentials, query or fragment")
     if parsed.scheme == "https" and parsed.hostname:
         return
     if parsed.scheme == "http" and parsed.hostname in LOCAL_HOSTS:
@@ -60,7 +62,10 @@ def _check_base_url(url: str) -> None:
 
 def load_settings(env_path: Path = ENV_PATH, environ=None) -> Settings:
     environ = os.environ if environ is None else environ
-    values = parse_env_file(env_path)
+    # The organizer's root .env is also supported. The chatbot .env and
+    # process environment take precedence. Explicit test paths stay isolated.
+    values = parse_env_file(ENV_PATH.parent.parent / ".env") if env_path == ENV_PATH else {}
+    values.update(parse_env_file(env_path))
     for key in KEYS:
         if environ.get(key) is not None:
             values[key] = environ[key]

@@ -10,6 +10,9 @@ import asyncio
 import json
 import os
 import sqlite3
+import time
+import uuid
+from contextlib import closing
 import sys
 from pathlib import Path
 
@@ -20,7 +23,7 @@ from mcp.server.stdio import stdio_server
 from mcp.types import Tool, TextContent, CallToolResult
 
 from action_registry import sha
-from generic_policy import load_registry, read_registry, decide, validate_values, need
+from generic_policy import load_registry, read_registry, decide, validate_values, need, strict_json
 from generic_store import GenericLive
 
 async def catalog_for(session):
@@ -44,19 +47,40 @@ def context_from_file(path, schema):
         return {}
     need(path is not None, "trusted context provider missing")
     with open(path, encoding="utf-8") as stream:
-        values = json.load(stream)
+        raw = stream.read(65537)
+        need(len(raw)<=65536,"trusted context size limit")
+        values = strict_json(raw)
     return validate_values(schema, values)
 
 def error(code, reason):
     return CallToolResult(isError=True, content=[TextContent(type="text",
         text=json.dumps({"status":code, "denied":reason}, sort_keys=True))])
 
+class Audit:
+    """Operator-owned local evidence. Arguments are identified by digest, not copied."""
+    def __init__(self,path):
+        self.path=path
+        with closing(sqlite3.connect(path,timeout=3)) as db,db:
+            db.execute("""CREATE TABLE IF NOT EXISTS decisions (
+                id TEXT PRIMARY KEY, time_ns INTEGER NOT NULL, policy_version INTEGER,
+                action TEXT NOT NULL, request_digest TEXT NOT NULL, outcome TEXT NOT NULL,
+                reason TEXT NOT NULL, dispatch TEXT NOT NULL)""")
+    def record(self,event,version,name,args,outcome,reason):
+        with closing(sqlite3.connect(self.path,timeout=3)) as db,db:
+            db.execute("INSERT INTO decisions VALUES(?,?,?,?,?,?,?,?)",
+                       (event,time.time_ns(),version,name,sha(args),outcome,reason,
+                        "admitted" if outcome=="ALLOW" else "not_dispatched"))
+    def finish(self,event,status):
+        with closing(sqlite3.connect(self.path,timeout=3)) as db,db:
+            db.execute("UPDATE decisions SET dispatch=? WHERE id=?",(status,event))
+
 class Proxy:
-    def __init__(self, upstream, registry, db, context_provider):
+    def __init__(self, upstream, registry, db, context_provider, audit=None):
         self.upstream = upstream
         self.registry = registry
         self.live = GenericLive(db)
         self.context_provider = context_provider
+        self.audit = audit
         self.lock = asyncio.Lock()
 
     async def checked_catalog(self):
@@ -89,10 +113,13 @@ class Proxy:
                 validate_values(self.registry["tools"][name]["args"], arguments)
             except Exception:
                 return error(503,"catalog_or_argument_validation_failed")
+            event = uuid.uuid4().hex
             try:
                 with self.live.admission(self.registry) as (version,rules):
                     context = self.context_provider()
                     allowed,reason = decide(self.registry,rules,name,arguments,context)
+                    if self.audit is not None:
+                        self.audit.record(event,version,name,arguments,"ALLOW" if allowed else "DENY",reason)
                     if not allowed:
                         return error(403,reason)
                     # Authorization linearization point. SQLite read transaction
@@ -101,9 +128,18 @@ class Proxy:
             except (OSError,sqlite3.Error,ValueError,TypeError,KeyError,AttributeError):
                 return error(503,"policy_or_context_unavailable")
             try:
-                return await self.upstream.call_tool(name,arguments)
+                result = await self.upstream.call_tool(name,arguments)
             except Exception:
+                if self.audit is not None:
+                    try: self.audit.finish(event,"unknown")
+                    except sqlite3.Error: pass
                 return error(503,"upstream_outcome_unknown")
+            if self.audit is not None:
+                try: self.audit.finish(event,"backend_error" if result.isError else "backend_returned")
+                except sqlite3.Error:
+                    # The action may already have executed. Never retry it here.
+                    return error(503,"upstream_completed_audit_unavailable")
+            return result
 
 def build_server(proxy):
     app = Server("aegis-generic-policy-gateway")
@@ -126,7 +162,8 @@ async def serve(args):
         async with ClientSession(up_read,up_write) as upstream:
             await upstream.initialize()
             proxy = Proxy(upstream,registry,args.db,
-                          lambda: context_from_file(args.context,registry["context"]))
+                          lambda: context_from_file(args.context,registry["context"]),
+                          Audit(args.audit) if args.audit else None)
             await proxy.checked_catalog()
             # Do not expose an apparently usable proxy without an approved policy.
             with proxy.live.admission(registry):
@@ -140,6 +177,7 @@ def main():
     parser.add_argument("--registry",required=True,type=Path)
     parser.add_argument("--db",required=True,type=Path)
     parser.add_argument("--context",type=Path)
+    parser.add_argument("--audit",type=Path,help="operator-owned decision audit SQLite path")
     parser.add_argument("--upstream-env",action="append",default=[])
     parser.add_argument("command",nargs=argparse.REMAINDER)
     args=parser.parse_args()

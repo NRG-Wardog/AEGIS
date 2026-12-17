@@ -16,6 +16,7 @@ from config import Settings
 
 TIMEOUT_SECONDS = 20
 MAX_REPLY_CHARS = 600
+MAX_API_REPLY_BYTES = 256 * 1024
 
 EVENTS = ("greeting", "ready", "incomplete", "confirmed")
 
@@ -106,15 +107,18 @@ class LLM:
         )
         try:
             with _OPENER.open(request, timeout=TIMEOUT_SECONDS) as response:
-                data = json.loads(response.read().decode("utf-8"))
+                raw = response.read(MAX_API_REPLY_BYTES + 1)
+                if len(raw) > MAX_API_REPLY_BYTES:
+                    raise ValueError("LLM response too large")
+                data = json.loads(raw.decode("utf-8"))
             content = data["choices"][0]["message"]["content"]
+            if not isinstance(content, str) or not content.strip():
+                raise ValueError("LLM response has no text content")
         except Exception as exc:
             with self._lock:
                 self._status = "unavailable"
                 self._retry_at = time.monotonic() + 30
             raise LLMError(f"LLM call failed ({type(exc).__name__})") from None
-        if not isinstance(content, str):
-            raise LLMError("LLM reply has no text content")
         with self._lock:
             self._status = "available"
             self._retry_at = 0.0

@@ -6,6 +6,10 @@
 **Challenge:** Challenge #4 — Policy Compiler ([GUIDE.md](GUIDE.md))  
 **Historical presentation:** [demo.pdf](demo.pdf) ([slides.html](slides.html)) · **Research Paper (4 pages):** [research-paper.pdf](research-paper.pdf) ([research-paper.html](research-paper.html)) · **Evidence:** [evidence/README.md](evidence/README.md)
 
+## Current hybrid/generic development path
+
+See [HYBRID_GUIDE.md](HYBRID_GUIDE.md) for the interactive banking path and [GENERIC_GUIDE.md](GENERIC_GUIDE.md) for arbitrary supported MCP catalogs, typed conditions, offline/LLM mode and live enforcement. Run [isolated tests](tests_sandbox/README.md). This branch's new code is not covered by the historical measured results below.
+
 ## Architecture
 
 A deterministic controlled-NL policy compiler (`policy_ir.py`) lowers banking clauses A–G, controlled paraphrases, and custom policies (`policies/aegis.txt`) into a SHA-256 source-bound typed IR and a single shared predicate algebra (`predicate_ir.py`). The gateway evaluates the lowered predicate IR; the candidate Z3 verifier additionally compares its translation with independently implemented typed-IR semantics, and retains the separate A–G source-policy reference. New proof and custom-policy receipt results require fresh execution. Policy H is compiled and enforced separately via a local capability broker (`sandbox_target.py`, documented in [SANDBOX_TARGET.md](SANDBOX_TARGET.md); native kernel/OpenShell sandboxing is not claimed).

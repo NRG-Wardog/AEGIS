@@ -32,6 +32,8 @@ async def discover(params):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--upstream-env", action="append", default=[],
+                        help="explicitly allowed environment variable for trusted upstream")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command = args.command
@@ -39,9 +41,9 @@ def main():
         command = command[1:]
     if not command:
         parser.error("a trusted MCP server command is required")
-    env = {key: os.environ[key] for key in
-           ("PATH", "SYSTEMROOT", "WINDIR", "HOME", "USERPROFILE", "AGENT_TOKEN", "MCP_GATEWAY_URL")
-           if key in os.environ}
+    keys = {"PATH", "SYSTEMROOT", "WINDIR", "HOME", "USERPROFILE", "TEMP", "TMP"}
+    keys.update(args.upstream_env)
+    env = {key: os.environ[key] for key in keys if key in os.environ}
     catalog = asyncio.run(discover(StdioServerParameters(command=command[0], args=command[1:], env=env)))
     args.output.write_text(json.dumps(catalog, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 

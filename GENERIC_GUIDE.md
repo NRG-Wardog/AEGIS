@@ -70,3 +70,10 @@ The generic MCP integration lane tests real discovery of a second domain,
 HTTP authoring, scenario confirmation, SQLite publication, MCP calls,
 backend receipts and policy reload without an LLM. It is not a live
 production external service test.
+
+## Audit and schema identity
+Pass --audit decisions.sqlite for a separate operator-owned audit database.
+The proxy records authorized/denied decisions and the approved version before dispatch,
+and records the backend result state afterwards. No argument plaintext is copied.
+A backend error or unknown outcome is not automatically retried. Input schema identity
+includes the raw schema metadata; changes require rediscovery and approval.

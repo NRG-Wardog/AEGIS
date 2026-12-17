@@ -3,7 +3,7 @@ import json
 import re
 from functools import lru_cache
 from action_registry import canonical,sha
-from generic_policy import validate_rule, field_types, summary, MAX_RULES
+from generic_policy import validate_rule, field_types, summary, MAX_RULES, strict_json
 from .types import ambiguous, document_result, needs_info, ok, rephrase
 
 @lru_cache(maxsize=8)
@@ -137,7 +137,7 @@ def model_parse(source,registry,client,answers):
         "term={field:'arg.NAME' or 'ctx.NAME'} or {value:primitive}. "
         "Never invent actions, fields, values, permissions or omit conditions. A rule must cover the entire clause. "
         "If one clause requires multiple rules, ask the author to split it by returning no candidates.")
-    data=json.loads(client.chat([{"role":"system","content":instruction},
+    data=strict_json(client.chat([{"role":"system","content":instruction},
          {"role":"user","content":canonical({"clause":source,"registry":registry,"clarifications":answers})}],max_tokens=1500))
     if not isinstance(data,dict) or set(data)!={"candidates"} or not isinstance(data["candidates"],list) or len(data["candidates"])>4:
         raise ValueError("invalid model response")

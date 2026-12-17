@@ -17,6 +17,17 @@ def need(test, message):
     if not test:
         raise ValueError(message)
 
+def strict_json(raw):
+    def pairs(items):
+        result={}
+        for key,value in items:
+            need(key not in result,"duplicate JSON key")
+            result[key]=value
+        return result
+    def constant(value):
+        raise ValueError("nonfinite JSON number")
+    return json.loads(raw,object_pairs_hook=pairs,parse_constant=constant)
+
 def numeric(value):
     return type(value) in (int, float) and (type(value) is int or math.isfinite(value)) and abs(value) <= 10**18
 
@@ -61,7 +72,7 @@ def object_schema(raw):
          and all(isinstance(k, str) for k in required) and set(required) == set(props)
          and len(required) == len(props), "only flat required primitive fields are supported")
     # Explicitly close the accepted request shape even if upstream accepts extra properties.
-    need(raw.get("additionalProperties", False) in (False, True), "unsupported additionalProperties")
+    need(type(raw.get("additionalProperties", False)) is bool, "unsupported additionalProperties")
     need(all(FIELD.fullmatch(k) for k in props), "unsupported field name")
     return {k: schema_field(v) for k, v in sorted(props.items())}
 
@@ -79,12 +90,15 @@ def load_registry(raw):
              "invalid tool specification")
         description = spec.get("description", "")
         need(isinstance(description, str) and len(description) <= 4000, "invalid tool description")
-        result[name] = {"description": description, "args": object_schema(spec["inputSchema"])}
+        result[name] = {"description": description, "args": object_schema(spec["inputSchema"]),
+                        "schema_sha256":sha(spec["inputSchema"])}
     return {"tools": result, "context": context}
 
 def read_registry(path):
     with open(path, encoding="utf-8") as file:
-        return load_registry(json.load(file))
+        raw=file.read(1024*1024+1)
+        need(len(raw)<=1024*1024,"registry size limit")
+        return load_registry(strict_json(raw))
 
 def validate_values(spec, values):
     need(isinstance(values, dict) and set(values) == set(spec), "missing or extra argument/context field")

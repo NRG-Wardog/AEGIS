@@ -57,7 +57,7 @@ class GenericMCP(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(publish(policy),1)
                         params=StdioServerParameters(command=sys.executable,args=[
                             str(ROOT/"generic_mcp_gateway.py"),"--registry",str(registry),"--db",str(db),
-                            "--context",str(context),"--",sys.executable,*backend])
+                            "--context",str(context),"--audit",str(base/"audit.sqlite"),"--",sys.executable,*backend])
                         async with stdio_client(params) as (read,write):
                             async with ClientSession(read,write) as session:
                                 await session.initialize()
@@ -77,6 +77,11 @@ class GenericMCP(unittest.IsolatedAsyncioTestCase):
                                 await call("export_data",{"destination":"external"},True)
                     with contextlib.closing(sqlite3.connect(receipts)) as conn:
                         rows=conn.execute("SELECT tool,args FROM receipts ORDER BY rowid").fetchall()
+                    with contextlib.closing(sqlite3.connect(base/"audit.sqlite")) as conn:
+                        audit=conn.execute("SELECT policy_version,outcome,dispatch FROM decisions ORDER BY time_ns").fetchall()
+                    self.assertEqual(audit,[(1,"ALLOW","backend_returned"),(1,"DENY","not_dispatched"),
+                        (1,"DENY","not_dispatched"),(1,"ALLOW","backend_returned"),(1,"DENY","not_dispatched"),
+                        (2,"DENY","not_dispatched"),(2,"ALLOW","backend_returned")])
                     self.assertEqual([(name,json.loads(args)) for name,args in rows],[
                         ("update_salary",{"employee_id":"e1","salary":29999}),
                         ("export_data",{"destination":"internal"}),

@@ -255,10 +255,11 @@ class Handler(BaseHTTPRequestHandler):
                 if len(self.server.reviews) >= 64:
                     self.server.reviews.pop(next(iter(self.server.reviews)))
                 self.server.reviews[token] = (now + 1800, document, result, scenarios)
+        message = self.server.llm.message(result["document_status"])
         self._send_json(200, {"result": result, "review_token": token, "scenarios": scenarios,
                               "llm_status": self.server.llm.availability,
                               "confirmation_required": self.server.settings.compiler_mode == "real",
-                              "message": self.server.llm.message(result["document_status"])})
+                              "message": message})
 
     def log_message(self, format, *args) -> None:
         # Request line and status only; bodies (policy text, answers) are never logged.

@@ -147,14 +147,8 @@ def model_parse(source,registry,client,answers,timeout=20):
 def compile_document(document,registry,answers=None,choices=None,client=None):
     from generic_smt import verify
     rules,ignored,findings,typed=[],[],[],[]
-    lines=[]
-    for raw in document.splitlines():
-        source=raw.strip()
-        if not source: continue
-        if re.fullmatch(r"#{1,6}\s+.+",source):
-            ignored.append({"text":source,"reason":"Markdown heading; review before confirming"})
-            continue
-        lines.append(re.sub(r"^(?:[-*•]|\d+[.)])\s+","",source))
+    from policy_source import partition
+    lines,ignored=partition(document)
     if len(lines)>MAX_RULES: raise ValueError("too many policy clauses")
     remote=client is not None and client.mode=="real"
     deadline=time.monotonic()+25

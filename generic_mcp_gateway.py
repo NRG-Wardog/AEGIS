@@ -222,7 +222,7 @@ def build_server(proxy):
         return await proxy.call(name,arguments)
     return app
 
-async def serve_http(app, args):
+async def serve_http(app, args, proxy):
     """Trusted HTTP boundary, with agent-only bearer credential."""
     from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
     from mcp.server.transport_security import TransportSecuritySettings
@@ -243,10 +243,29 @@ async def serve_http(app, args):
         auth=headers.get(b"authorization",[])
         if len(auth)!=1 or not hmac.compare_digest(auth[0],("Bearer "+token).encode()):
             return await Response("unauthorized",status_code=401)(scope,receive,send)
-        if scope.get("path")!="/mcp":
-            return await Response("not found",status_code=404)(scope,receive,send)
         if headers.get(b"origin"):
             return await Response("browser origins not accepted",status_code=403)(scope,receive,send)
+        if scope.get("path") in ("/healthz","/readyz") and scope.get("method")=="GET":
+            from starlette.responses import JSONResponse
+            host=headers.get(b"host",[])
+            def match_host(value):
+                return any(value==h or (h.endswith(":*") and value.startswith(h[:-1])) for h in hosts)
+            if len(host)!=1 or not match_host(host[0].decode("ascii",errors="replace")):
+                return await Response("invalid host",status_code=421)(scope,receive,send)
+            if scope["path"]=="/healthz":
+                return await JSONResponse({"healthy":True})(scope,receive,send)
+            try:
+                async with asyncio.timeout(6):
+                    async with proxy.lock:
+                        await proxy.checked_catalog()
+                        with proxy.live.admission(proxy.registry) as (version,_):
+                            paused=proxy.authority.status()["paused"] if isinstance(proxy.authority,Operations) else False
+                return await JSONResponse({"ready":not paused,"policy_version":version,"paused":paused},
+                    status_code=503 if paused else 200)(scope,receive,send)
+            except Exception:
+                return await JSONResponse({"ready":False},status_code=503)(scope,receive,send)
+        if scope.get("path")!="/mcp":
+            return await Response("not found",status_code=404)(scope,receive,send)
         if scope.get("method")=="POST":
             try:
                 lengths=headers.get(b"content-length",[])
@@ -299,7 +318,7 @@ async def serve(args):
                 pass
             app = build_server(proxy)
             if args.http:
-                await serve_http(app,args)
+                await serve_http(app,args,proxy)
             else:
                 async with stdio_server() as (read,write):
                     await app.run(read,write,app.create_initialization_options())

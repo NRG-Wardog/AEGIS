@@ -14,7 +14,9 @@ from policy_custody import active_revision, assert_revision, create_signature_ta
 def publish(path,document,result,registry,examples,expectations,*,expected_version=None,signer=None,author="local-operator"):
     from generic_smt import verify
     from policy_scenarios import check_expectations
+    from policy_source import check_coverage
     need(result["document_status"]=="ready" and result["rules"],"incomplete policy")
+    check_coverage(document,result)
     need(not any(f["severity"]=="error" for f in result["policy_findings"]),"unresolved findings")
     rules=[]
     for item in result["rules"]:

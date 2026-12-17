@@ -216,6 +216,16 @@ async function refreshOperations() {
       controls.replaceChildren();queue.replaceChildren();
       $("operator-status").textContent="Live operator control unavailable or not configured.";
     }
+    try {
+      const data=await api("/api/audit");
+      const rows=data.decisions.map(d=>el("div",{class:"operator-row"},
+        el("div",{},el("b",{text:d.outcome+" · "+d.action}),
+          el("p",{text:(d.subject || "unknown subject")+" · version "+(d.policy_version ?? "unknown")+" · "+d.dispatch}),
+          el("p",{text:d.reason})),
+        el("span",{text:new Date(Math.floor(d.time_ns/1000000)).toLocaleString()})));
+      $("operator-audit").replaceChildren(el("h3",{text:"Recent runtime decisions"}),
+        el("p",{text:data.note}),...rows);
+    } catch(_) { $("operator-audit").replaceChildren(); }
   } catch(error) {
     controls.replaceChildren();queue.replaceChildren();history.replaceChildren();
     $("operator-status").textContent="Operations unavailable: "+error.message;
@@ -657,11 +667,16 @@ async function confirmAll() {
     return;
   }
   if (state.confirmationRequired) {
+    const ignored = state.result.ignored;
+    if (ignored.length && !window.confirm("The following text is not enforced as rules:\n\n" +
+          ignored.map(item=>item.text).join("\n").slice(0,50000) +
+          "\n\nConfirm that none of these lines contains a policy requirement.")) return;
     if (!window.confirm("Activate this complete policy bundle? It replaces the previously approved version and denies ungranted actions.")) return;
     setBusy(true);
     ui.confirmAll.disabled = true;
     try {
       const data = await api("/api/confirm", {review_token: state.reviewToken,
+        acknowledged_ignored:true,
         expectations: [...state.expectations].map(([id, outcome]) => ({id, outcome}))});
       if (!Number.isInteger(data.policy_version) || data.policy_version < 1) throw new Error("Invalid confirmation receipt");
       state.policyVersion = data.policy_version;

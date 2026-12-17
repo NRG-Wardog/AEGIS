@@ -77,7 +77,8 @@ def studio(p,cfg,args):
         ACTION_REGISTRY=str(p/"policy"/"registry.json"),POLICY_DB=str(p/"policy"/"approved.sqlite"),
         AEGIS_SIGNING_KEY=str(p/"author"/"signing.pem"),AEGIS_AUTHOR_NAME=cfg["author"],
         AEGIS_AUTHOR_TOKEN=(p/"author"/"token").read_text().strip(),
-        AEGIS_AUTHORITY_DB=str(p/"runtime"/"operations.sqlite"))
+        AEGIS_AUTHORITY_DB=str(p/"runtime"/"operations.sqlite"),
+        AEGIS_AUDIT_DB=str(p/"runtime"/"audit.sqlite"))
     return subprocess.call([sys.executable,str(ROOT/"chatbot/server.py"),"--port",str(args.port)],env=env,cwd=ROOT)
 
 def gateway(p,cfg,args):

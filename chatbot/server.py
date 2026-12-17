@@ -247,6 +247,10 @@ class Handler(BaseHTTPRequestHandler):
             version=read_revision(self.server.policy_db)
             return self._send_json(200,{"control":self.server.operations.status(),
                 "pending":self.server.operations.pending(version),"policy_version":version})
+        if path == "/api/audit" and self.server.audit_db is not None:
+            from audit_view import recent_decisions
+            return self._send_json(200,{"decisions":recent_decisions(self.server.audit_db),
+                "verified":False,"note":"Read-only operational projection; use the separate HMAC verifier for integrity evidence."})
         if path == "/api/registry" and self.server.registry is not None:
             return self._send_json(200, self.server.registry)
         entry = STATIC_FILES.get(path)
@@ -276,6 +280,8 @@ class Handler(BaseHTTPRequestHandler):
                 entry = self.server.reviews.get(token)
                 if entry is None or entry[0] < time.monotonic():
                     raise BadRequest(409, "review expired; compile the policy again")
+                if entry[2]["ignored"] and body.get("acknowledged_ignored") is not True:
+                    raise BadRequest(400,"Review and explicitly acknowledge all non-rule text.")
                 try:
                     mismatches = check_expectations(entry[3], body.get("expectations"))
                 except ValueError as exc:
@@ -303,7 +309,10 @@ class Handler(BaseHTTPRequestHandler):
             if self.server.registry is not None:
                 from adapter import generic, check_response
                 from adapter.types import failure
-                result = check_response(generic.compile_document(document, self.server.registry, answers, choices, self.server.llm)) or failure(document)
+                try:
+                    result = check_response(generic.compile_document(document, self.server.registry, answers, choices, self.server.llm)) or failure(document)
+                except (ValueError,TypeError,KeyError,RuntimeError):
+                    result=failure(document)
             else:
                 result = compile_document(document, answers, choices)
             scenarios = []
@@ -427,11 +436,15 @@ def make_server(settings: Settings, port: int = DEFAULT_PORT, quiet: bool = Fals
     server.policy_signer = private_key(signing_path) if signing_path else None
     authority_path=os.environ.get("AEGIS_AUTHORITY_DB")
     server.operations=None
+    audit_path=os.environ.get("AEGIS_AUDIT_DB")
+    server.audit_db=Path(audit_path) if audit_path and server.policy_signer else None
     if authority_path:
         if server.policy_signer is None or Path(authority_path).resolve()==server.policy_db.resolve():
             server.server_close()
             raise ValueError("operator control requires signed authoring and distinct authority DB")
         from operations import Operations
+        from deployment_state import require_state
+        require_state(authority_path,{"operator_control","request_approvals","pending_requests","operator_events"},control=True)
         server.operations=Operations(authority_path)
     server.quiet = quiet
     return server

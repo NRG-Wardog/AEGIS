@@ -61,6 +61,7 @@ const state = {
   reviewToken: null,
   confirmationRequired: null,
   scenarios: [],
+  baselineVersion: null,
   expectations: new Map(),
   policyVersion: null,
   busy: false,
@@ -246,6 +247,7 @@ async function compile({ first = false, focusRule = null } = {}) {
     });
     state.result = data.result;
     state.scenarios = Array.isArray(data.scenarios) ? data.scenarios : [];
+    state.baselineVersion = Number.isInteger(data.baseline_version) ? data.baseline_version : null;
     state.reviewToken = data.review_token || null;
     state.confirmationRequired = data.confirmation_required === true ? true : data.confirmation_required === false ? false : null;
     render(data.message + (data.llm_status === "offline" || data.llm_status === "unavailable" ? " Offline compiler active." : ""), { first, focusRule });
@@ -326,6 +328,7 @@ function renderScenarios(numbers) {
   const section = el("section", { class: "notice", "aria-label": "Policy behavior review" },
     el("div", { class: "stack" },
       el("h3", { text: "What should the gateway do?" }),
+      state.baselineVersion !== null ? el("p", {text: "Review against active policy version " + state.baselineVersion + "."}) : null,
       el("p", { text: "These synthetic cases are derived from the complete compiled policy with Z3. Choose the intended decision. If it differs from the gateway, revise the rule." })));
   const container = section.firstElementChild;
   for (const scenario of state.scenarios) {
@@ -352,6 +355,8 @@ function renderScenarios(numbers) {
     });
     container.append(el("div", { class: "card stack" },
       el("b", { text: scenario.tool }),
+      scenario.previous_outcome ? el("p", {text:"Previous policy: " + scenario.previous_outcome}) : null,
+      scenario.labels?.length ? el("p", {class:"prompt",text:scenario.labels.join(" · ")}) : null,
       el("ul", {}, scenario.context.map(item => el("li", { text: item.label + ": " + item.value }))),
       field, feedback,
       el("div", { class: "refs" }, scenario.rules.map(id => el("button", {
@@ -563,6 +568,11 @@ function exportPolicy() {
     rules: rules.map(({ id, source, result }) => ({ id, source, ir: result.ir, summary: result.summary })),
     ignored,
     policy_findings,
+    policy_version: state.policyVersion,
+    baseline_version: state.baselineVersion,
+    scenario_review: state.scenarios.map(s => ({id:s.id,tool:s.tool,
+      expected:state.expectations.get(s.id),outcome:s.outcome,previous_outcome:s.previous_outcome,
+      context:s.context})),
   };
   const blob = new Blob([JSON.stringify(payload, null, 2) + "\n"], { type: "application/json" });
   const url = URL.createObjectURL(blob);

@@ -203,6 +203,12 @@ class Handler(BaseHTTPRequestHandler):
                 "modes": {"compiler": settings.compiler_mode, "llm": settings.llm_mode},
             })
             return
+        if path == "/api/status":
+            version=read_revision(self.server.policy_db) if self.server.settings.compiler_mode=="real" else 0
+            return self._send_json(200,{"active_version":version,
+                "signed_authoring":self.server.policy_signer is not None,
+                "llm_status":self.server.llm.availability,
+                "catalog_size":len(self.server.registry["tools"]) if self.server.registry else None})
         if path == "/api/registry" and self.server.registry is not None:
             return self._send_json(200, self.server.registry)
         entry = STATIC_FILES.get(path)
@@ -265,7 +271,14 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     if self.server.registry is not None:
                         from generic_smt import scenarios as generic_scenarios
-                        scenarios = generic_scenarios(self.server.registry, [(r["id"], r["result"]["ir"]["params"]) for r in result["rules"]])
+                        from generic_store import previous_rules
+                        verifier=self.server.policy_signer.public_key() if self.server.policy_signer else None
+                        previous=previous_rules(self.server.policy_db,self.server.registry,baseline,verifier)
+                        if previous is None:
+                            result["policy_findings"].append({"severity":"warning","kind":"schema_change",
+                                "rules":[r["id"] for r in result["rules"]],
+                                "message":"Previous catalog or policy format differs; exact privilege delta cannot be computed. Review every scenario."})
+                        scenarios = generic_scenarios(self.server.registry, [(r["id"], r["result"]["ir"]["params"]) for r in result["rules"]],previous=previous)
                     else:
                         scenarios = generate_scenarios([(r["id"], r["result"]["ir"]) for r in result["rules"]])
                     if not scenarios:
@@ -284,7 +297,12 @@ class Handler(BaseHTTPRequestHandler):
                 if len(self.server.reviews) >= 64:
                     self.server.reviews.pop(next(iter(self.server.reviews)))
                 self.server.reviews[token] = (now + 1800, document, result, scenarios, baseline)
-        message = self.server.llm.message(result["document_status"])
+        # Status is security-relevant; do not let model prose imply approval.
+        if self.server.settings.compiler_mode=="real":
+            from llm import FIXED_MESSAGES
+            message=FIXED_MESSAGES[result["document_status"]]
+        else:
+            message = self.server.llm.message(result["document_status"])
         self._send_json(200, {"result": result, "review_token": token, "scenarios": scenarios,
                               "llm_status": self.server.llm.availability,
                               "baseline_version": baseline,

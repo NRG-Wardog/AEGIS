@@ -1,5 +1,6 @@
 """Dynamic Z3 domains and witnesses for the generic policy AST."""
 import z3
+import time
 from generic_policy import decide, validate_rule, numeric, need, MAX_RULES
 from action_registry import sha
 
@@ -52,7 +53,12 @@ def model_for(registry, action, rules):
     solver.add(*constraints)
     return solver,symbols,permit,grants,restrictions,denials,local
 
-def solve(solver,*conditions):
+def solve(solver,*conditions,deadline=None):
+    if deadline is not None:
+        remaining=int((deadline-time.monotonic())*1000)
+        if remaining<=0:
+            raise ValueError('SMT verification budget exhausted')
+        solver.set(timeout=min(1000,remaining))
     solver.push()
     try:
         solver.add(*conditions)
@@ -66,34 +72,37 @@ def verify(registry,rules):
     need(0<len(rules)<=MAX_RULES,"policy rule limit")
     for _,r in rules: validate_rule(r,registry)
     findings=[]
+    deadline=time.monotonic()+20
     for action in sorted(registry["tools"]):
         solver,symbols,permit,grants,restrictions,denials,local=model_for(registry,action,rules)
         if not local: continue
         ids=[rid for rid,_,_ in local]
         def emit(severity,kind,rs,msg):
             findings.append({"severity":severity,"kind":kind,"rules":list(dict.fromkeys(rs)),"message":msg})
-        if solve(solver) is None:
+        if solve(solver,deadline=deadline) is None:
             emit("error","invalid_domain",ids,"No feasible arguments/context for "+action)
             continue
         for rid,g in grants:
-            if solve(solver,g,permit) is None:
+            if solve(solver,g,permit,deadline=deadline) is None:
                 emit("error","deadlock",[rid,*ids],"Grant "+rid+" can never authorize "+action+" under the combined policy.")
             for did,d in denials:
-                if solve(solver,g,d) is not None:
+                if solve(solver,g,d,deadline=deadline) is not None:
                     emit("error","contradiction",[rid,did],"Explicit allow and deny overlap for "+action+". Make the grant and denial disjoint.")
         for rid,r,p in local:
-            if solve(solver,p) is None:
+            if solve(solver,p,deadline=deadline) is None:
                 emit("warning","unreachable_condition",[rid],"Condition cannot hold in this action schema.")
     return findings
 
-def scenarios(registry,rules):
+def scenarios(registry,rules,previous=None):
     examples={}
-    # Bounded witnesses: both outcomes per action, then true/false per rule condition.
-    for action in sorted(registry["tools"]):
+    deadline=time.monotonic()+20
+    # First guarantee every feasible action outcome and every privilege delta,
+    # then spend the remaining review budget on per-rule conditions.
+    for phase in ('coverage','conditions'):
+      for action in sorted(registry['tools']):
         solver,symbols,permit,grants,restrictions,denials,local=model_for(registry,action,rules)
-        def add(target,label):
-            if len(examples)>=128: return
-            model=solve(solver,target)
+        def add(target,label,mandatory=False):
+            model=solve(solver,target,deadline=deadline)
             if model is None: return
             args,ctx={},{}
             for name,symbol in symbols.items():
@@ -108,7 +117,7 @@ def scenarios(registry,rules):
                 raise ValueError("symbolic/concrete decision mismatch")
             # A rational model must be representable by the runtime's JSON numbers.
             bindings=[s==literal((args if k.startswith("arg.") else ctx)[k[4:]]) for k,s in symbols.items()]
-            if solve(solver,target,*bindings) is None:
+            if solve(solver,target,*bindings,deadline=deadline) is None:
                 raise ValueError("SMT witness cannot be represented exactly as runtime JSON")
             outcome="ALLOW" if allowed else "DENY"
             fixture={"action":action,"args":args,"context":ctx}
@@ -116,13 +125,26 @@ def scenarios(registry,rules):
             if sid in examples:
                 if label not in examples[sid]["labels"]: examples[sid]["labels"].append(label)
                 return
-            examples[sid]={"id":sid,"tool":action,"outcome":outcome,"reason":reason,"reason_code":"generic",
+            if len(examples)>=256:
+                if mandatory: raise ValueError("mandatory scenario coverage exceeds limit")
+                return
+            prior=None
+            if previous is not None:
+                prior="ALLOW" if decide(registry,previous,action,args,ctx)[0] else "DENY"
+            examples[sid]={"id":sid,"previous_outcome":prior,"tool":action,"outcome":outcome,"reason":reason,"reason_code":"generic",
                 "context":[{"label":k,"value":str(v)} for k,v in sorted({**{"arg."+k:v for k,v in args.items()},
                                                                          **{"ctx."+k:v for k,v in ctx.items()}}.items())],
                 "fixture":fixture,"rules":[rid for rid,_,_ in local],"labels":[label]}
-        add(permit,"Allowed by full policy")
-        add(z3.Not(permit),"Denied by full policy")
-        for rid,r,p in local:
-            add(p,rid+" condition true")
-            add(z3.Not(p),rid+" condition false")
+        if phase=="coverage":
+            add(permit,"Allowed by full policy",mandatory=True)
+            add(z3.Not(permit),"Denied by full policy",mandatory=True)
+            if previous is not None:
+                _,_,old,_,_,_,_=model_for(registry,action,previous)
+                add(z3.And(permit,z3.Not(old)),"Privilege expansion: previously denied",mandatory=True)
+                add(z3.And(old,z3.Not(permit)),"Privilege reduction: previously allowed",mandatory=True)
+        elif len(examples)<256:
+            for rid,r,p in local:
+                if len(examples)>=256: break
+                add(p,rid+" condition true")
+                add(z3.Not(p),rid+" condition false")
     return list(examples.values())

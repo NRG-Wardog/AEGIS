@@ -75,6 +75,15 @@ class GenericTests(unittest.TestCase):
             def chat(self,*a,**k): return '{"candidates":[{"effect":"deny","action":"set_limit","condition":true}]}'
         r=generic.compile_document("ALLOW set_limit",reg,client=Other())
         self.assertEqual(r["rules"][0]["result"]["status"],"ambiguous")
+    def test_policy_delta(self):
+        reg=registry()
+        old=compiled(generic.compile_document("ALLOW set_limit only if limit < 10",reg))
+        new=compiled(generic.compile_document("ALLOW set_limit only if limit < 20",reg))
+        cases=scenarios(reg,new,previous=old)
+        self.assertTrue(any(e["previous_outcome"]=="DENY" and e["outcome"]=="ALLOW" and
+            10<=e["fixture"]["args"]["limit"]<20 for e in cases))
+        reverse=scenarios(reg,old,previous=new)
+        self.assertTrue(any(e["previous_outcome"]=="ALLOW" and e["outcome"]=="DENY" for e in reverse))
     def test_duplicate_json_and_unsupported_schema(self):
         for text in ['{"x":1,"x":2}','{"x":NaN}']:
             with self.assertRaises(ValueError): strict_json(text)

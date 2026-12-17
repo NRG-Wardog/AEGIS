@@ -90,7 +90,7 @@ class LLM:
         except Exception:
             return fallback
 
-    def chat(self, messages: list[dict], *, max_tokens: int = 200) -> str:
+    def chat(self, messages: list[dict], *, max_tokens: int = 200, timeout: float = TIMEOUT_SECONDS) -> str:
         """One chat-completions call. Raises LLMError without leaking details."""
         s = self._settings
         with self._lock:
@@ -106,7 +106,7 @@ class LLM:
                      "Authorization": "Bearer " + s.llm_api_key},
         )
         try:
-            with _OPENER.open(request, timeout=TIMEOUT_SECONDS) as response:
+            with _OPENER.open(request, timeout=max(0.1,min(timeout,TIMEOUT_SECONDS))) as response:
                 raw = response.read(MAX_API_REPLY_BYTES + 1)
                 if len(raw) > MAX_API_REPLY_BYTES:
                     raise ValueError("LLM response too large")

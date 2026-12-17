@@ -9,7 +9,7 @@ from pathlib import Path
 from action_registry import canonical, sha
 from generic_policy import validate_rule, need, decide
 from policy_store import active_snapshot
-from policy_custody import active_revision, assert_revision, create_signature_table, sign_revision, verify_revision
+from policy_custody import active_revision, assert_revision, create_signature_table, sign_revision, verify_revision, StaleReview
 
 def publish(path,document,result,registry,examples,expectations,*,expected_version=None,signer=None,author="local-operator"):
     from generic_smt import verify
@@ -53,6 +53,22 @@ def publish(path,document,result,registry,examples,expectations,*,expected_versi
             sign_revision(db,version,sha(payload),parent,signer)
             db.execute("INSERT INTO active_policy VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET version_id=excluded.version_id",(version,))
     return version
+
+def previous_rules(path, registry, expected_version, verifier=None):
+    if expected_version==0:
+        return []
+    with active_snapshot(path,signed=verifier is not None) as row:
+        if row[0]!=expected_version:
+            raise StaleReview("Policy changed during compilation; recompile.")
+        verify_revision(row,verifier)
+        payload=json.loads(row[1])
+        need(sha(payload)==row[2],"invalid previous policy")
+        if payload.get("schema")!=2 or payload.get("registry_sha256")!=sha(registry):
+            # Different schemas cannot be compared soundly in the current language.
+            return None
+        rules=payload["rules"]
+        for _,r in rules: validate_rule(r,registry)
+        return rules
 
 class GenericLive:
     def __init__(self,path,*,verifier=None,watermark=None):

@@ -24,6 +24,11 @@ def revision():
         return subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True,timeout=5).strip()
     except (OSError,subprocess.SubprocessError): return None
 
+def clean_tree():
+    try:
+        return not subprocess.check_output(["git","status","--porcelain"],cwd=ROOT,text=True,timeout=5).strip()
+    except (OSError,subprocess.SubprocessError): return None
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--lane",choices=LANES,action="append")
@@ -37,7 +42,8 @@ def main():
     lanes=tuple(dict.fromkeys(a.lane or LANES)); ids=list(range(a.shard_index,a.count,a.shards))
     report={"schema":1,"revision":revision(),"platform":platform.platform(),"python":sys.version,
         "started":dt.datetime.now(dt.timezone.utc).isoformat(),"count_per_lane":a.count,
-        "shards":a.shards,"shard_index":a.shard_index,"manifest_only":a.manifest,"cases":[]}
+        "shards":a.shards,"shard_index":a.shard_index,"manifest_only":a.manifest,
+        "clean_at_start":clean_tree(),"cases":[]}
     a.report.parent.mkdir(parents=True,exist_ok=True)
     def save():
         temp=a.report.with_suffix(a.report.suffix+".tmp")
@@ -68,9 +74,11 @@ def main():
             except Exception as exc: record(lane,i,"FAIL",time.monotonic()-start,type(exc).__name__+": "+str(exc))
             else: record(lane,i,"PASS",time.monotonic()-start)
     counts={s:sum(r["status"]==s for r in report["cases"]) for s in ("PASS","FAIL","BLOCKED","NOT_RUN","PLANNED")}
-    report.update(summary=counts,finished=dt.datetime.now(dt.timezone.utc).isoformat(),revision_after=revision())
+    report.update(summary=counts,finished=dt.datetime.now(dt.timezone.utc).isoformat(),
+                  revision_after=revision(),clean_at_end=clean_tree())
     report["full_matrix_passed"]=(not a.manifest and lanes==LANES and a.count==N and a.shards==1
-        and counts["PASS"]==N*len(LANES) and report["revision"] is not None and report["revision"]==report["revision_after"])
+        and counts["PASS"]==N*len(LANES) and report["revision"] is not None and report["revision"]==report["revision_after"]
+        and report["clean_at_start"] is True and report["clean_at_end"] is True)
     save(); print(json.dumps(counts),flush=True)
     return int(not a.manifest and any(counts[s] for s in ("FAIL","BLOCKED","NOT_RUN")))
 if __name__=="__main__": sys.exit(main())

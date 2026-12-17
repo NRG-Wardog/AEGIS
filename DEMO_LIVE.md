@@ -60,3 +60,24 @@ shard to test live reload. On an unexpected failure remaining E2E cases are
 NOT_RUN, not PASS. The hybrid stage uses scripted provider behavior; it is
 not a benchmark of a live model's semantic accuracy. Do not equate a
 generated matrix with a measured 10,000-pass result.
+
+
+### Windows launcher
+
+    powershell -File demo/start.ps1 -Install
+    powershell -File demo/start.ps1 -Guided
+
+The second command uses a fresh workspace and requires an actual human
+review in Studio. The install switch is optional if dependencies are ready.
+On Linux/macOS, use bash demo/start.sh --guided with dependencies installed.
+
+### Merge shard evidence
+
+After all shards complete, combine their JSON outputs:
+
+    python tests_sandbox/merge_scale_reports.py policy-state/shard-*.json --output policy-state/combined.json
+
+On Windows PowerShell, pass the actual report paths (expand with Get-ChildItem
+if the shell does not expand wildcards). The merger rejects duplicate IDs,
+missing IDs, planned-only reports, dirty/unverified source, and mixed commits.
+A complete matrix pass is not a deployment certification.

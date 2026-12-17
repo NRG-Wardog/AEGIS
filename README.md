@@ -28,6 +28,10 @@ recent decisions. Use the [production guide](PRODUCTION_GUIDE.md) for exact
 MCP smoke calls and deployment boundaries. No automatic permissions or
 synthetic author approval are installed by the launcher.
 
+## Live demo and 10,000-case acceptance
+
+See [DEMO_LIVE.md](DEMO_LIVE.md) for guided or automated real local MCP demos, the 10-stage reproducible matrix, and report aggregation. Each lane has 1,000 stable case IDs; full execution must be established from measured reports, not the manifest.
+
 ## Hardened deployment candidate
 
 [Production deployment and release gates](PRODUCTION_GUIDE.md) — signed policy custody, scoped request approval, authenticated local authoring, privilege delta review and integrity-protected audit. Current source is not yet fully runtime-qualified.

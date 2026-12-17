@@ -442,13 +442,13 @@ class Handler(BaseHTTPRequestHandler):
             need(set(body)=={"id","version","approve"},"invalid review")
             with active() as (v,reg,rules):
                 need(v==body["version"],"policy changed")
-                def check(subject,action,args):
+                def check(subject,action,args,snapshot):
                     fields=reg["context"]
-                    ctx={}
+                    ctx={k:v for k,v in snapshot.items() if k in fields}
                     if "subject" in fields: ctx["subject"]=subject
                     if "request_approved" in fields: ctx["request_approved"]=True
                     return decide(reg,rules,action,args,ctx)[0]
-                result=ops.review(body["id"],v,self.server.author_name,body["approve"],check)
+                result=ops.review(body["id"],v,self.server.author_name,body["approve"],check,with_context=True)
             return self._send_json(200,result)
         except (ValueError,TypeError,KeyError) as exc:
             raise BadRequest(409,"Operation rejected: "+str(exc)) from None

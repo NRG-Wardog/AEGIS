@@ -208,20 +208,31 @@ async def serve_http(app, args, proxy, *, rest_adapter=None):
     from starlette.responses import Response
     import uvicorn
     token = os.environ.get("AEGIS_AGENT_TOKEN","")
-    need(len(token)>=24 and token.isascii(),"set a strong AEGIS_AGENT_TOKEN")
+    auth_config=getattr(args,"auth_config",None)
+    from auth_providers import authenticate,CURRENT,auth_entries
+    if auth_config is not None: auth_entries(auth_config)
+    else: need(len(token)>=24 and token.isascii(),"set a strong AEGIS_AGENT_TOKEN")
     hosts = args.allowed_host or ["127.0.0.1:*","localhost:*"]
     manager = StreamableHTTPSessionManager(app=app,stateless=True,json_response=True,
         security_settings=TransportSecuritySettings(enable_dns_rebinding_protection=True,
             allowed_hosts=hosts,allowed_origins=[]))
     async def boundary(scope,receive,send):
+        if scope["type"]!="http": return
+        headers={}
+        for k,v in scope.get("headers",[]):headers.setdefault(k,[]).append(v)
+        try:
+            identity=authenticate(headers,scope,config=auth_config,legacy_token=token,legacy_subject=getattr(proxy,"subject","agent"))
+        except (ValueError,TypeError,OSError):
+            return await Response("unauthorized",status_code=401)(scope,receive,send)
+        handle=CURRENT.set(identity)
+        try: await authenticated(scope,receive,send)
+        finally:CURRENT.reset(handle)
+    async def authenticated(scope,receive,send):
         if scope["type"]!="http":
             return
         headers={}
         for k,v in scope.get("headers",[]):
             headers.setdefault(k,[]).append(v)
-        auth=headers.get(b"authorization",[])
-        if len(auth)!=1 or not hmac.compare_digest(auth[0],("Bearer "+token).encode()):
-            return await Response("unauthorized",status_code=401)(scope,receive,send)
         if headers.get(b"origin"):
             return await Response("browser origins not accepted",status_code=403)(scope,receive,send)
         from protocol_parser import classify
@@ -287,7 +298,21 @@ async def serve_http(app, args, proxy, *, rest_adapter=None):
         ssl_certfile=str(args.tls_cert) if args.tls_cert else None,
         ssl_keyfile=str(args.tls_key) if args.tls_key else None)
     async with manager.run():
-        await uvicorn.Server(config).serve()
+        if getattr(args,"http2",False):
+            from hypercorn.asyncio import serve
+            from hypercorn.config import Config
+            import ssl
+            h=Config();h.bind=[f"{args.http_host}:{args.http_port}"]
+            h.certfile=str(args.tls_cert);h.keyfile=str(args.tls_key)
+            h.alpn_protocols=["h2","http/1.1"];h.h2_max_concurrent_streams=32
+            if getattr(args,"client_ca",None):
+                h.ca_certs=str(args.client_ca);h.verify_mode=ssl.CERT_REQUIRED
+            await serve(boundary,h)
+        else:
+            if getattr(args,"client_ca",None):
+                import ssl
+                config.ssl_cert_reqs=ssl.CERT_REQUIRED;config.ssl_ca_certs=str(args.client_ca)
+            await uvicorn.Server(config).serve()
 
 async def serve(args):
     registry = read_registry(args.registry)

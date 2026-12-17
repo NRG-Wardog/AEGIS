@@ -1,0 +1,166 @@
+"""Trusted authentication providers. Credentials are never policy arguments."""
+import base64
+import contextvars
+import hmac
+import os
+import re
+import ssl
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlsplit
+from generic_policy import need,strict_json
+
+@dataclass(frozen=True)
+class Identity:
+    subject:str
+    role:str
+    method:str
+    source_ip:str
+    issued_at:int|None=None
+
+CURRENT=contextvars.ContextVar("aegis_identity",default=None)
+SECRET_ENV=re.compile(r"[A-Z_][A-Z0-9_]{0,127}")
+
+def secret_ref(s):
+    need(isinstance(s,dict) and set(s) in ({"token_env"},{"token_file"}),"invalid secret reference")
+    if "token_env" in s:need(isinstance(s["token_env"],str) and SECRET_ENV.fullmatch(s["token_env"]),"invalid secret environment reference")
+    else:need(isinstance(s["token_file"],str) and Path(s["token_file"]).is_absolute(),"absolute secret file required")
+    return s
+
+def read_secret(s):
+    secret_ref(s)
+    if "token_env" in s:value=os.environ.get(s["token_env"],"")
+    else:
+        with Path(s["token_file"]).open(encoding="utf-8") as f:value=f.read(16385).strip()
+    need(0<len(value)<=16384 and value.isascii() and all(32<ord(c)<127 for c in value),"secret missing or invalid")
+    return value
+
+def _text(v):
+    return isinstance(v,str) and 0<len(v)<=128 and all(32<=ord(c)<127 for c in v)
+
+def auth_entries(path):
+    with Path(path).open(encoding="utf-8") as f:raw=f.read(1024*1024+1)
+    need(len(raw)<=1024*1024,"authentication configuration too large")
+    doc=strict_json(raw)
+    need(isinstance(doc,dict) and set(doc)=={"format","providers"} and doc["format"]=="aegis-auth-v1","invalid auth config")
+    entries=doc["providers"]
+    need(isinstance(entries,list) and 0<len(entries)<=256,"invalid auth provider list")
+    for item in entries:
+        need(isinstance(item,dict),"invalid auth provider")
+        k=item.get("kind")
+        if k in ("bearer","basic","api_key"):
+            required={"kind","subject","role","secret"}|({"username"} if k=="basic" else set())
+            need(set(item)==required and _text(item["subject"]) and _text(item["role"]),"invalid principal")
+            secret_ref(item["secret"])
+            if k=="basic":need(_text(item["username"]) and ":" not in item["username"],"invalid basic username")
+        elif k=="jwt_rs256":
+            need(set(item)=={"kind","issuer","audience","public_key","principals"},"invalid JWT provider")
+            need(_text(item["issuer"]) and _text(item["audience"]) and isinstance(item["public_key"],str) and Path(item["public_key"]).is_absolute(),"invalid JWT verifier")
+            need(isinstance(item["principals"],dict) and item["principals"] and all(_text(k) and isinstance(v,dict) and set(v)=={"subject","role"} and _text(v["subject"]) and _text(v["role"]) for k,v in item["principals"].items()),"invalid JWT principal mapping")
+        else:raise ValueError("unsupported authentication provider")
+    return entries
+
+def _jwt(token,item):
+    import jwt
+    # Reject duplicate JSON fields and untrusted key-location metadata.
+    parts=token.split(".")
+    need(len(parts)==3 and len(token)<=16384,"invalid JWT")
+    def decode(s):
+        need(re.fullmatch(r"[A-Za-z0-9_-]+",s),"invalid JWT encoding")
+        return strict_json(base64.urlsafe_b64decode(s+"="*((-len(s))%4)).decode("utf-8"))
+    header=decode(parts[0]);decode(parts[1])
+    need(isinstance(header,dict) and header.get("alg")=="RS256" and set(header)<={"alg","typ","kid"},"unsupported JWT header")
+    with Path(item["public_key"]).open("rb") as f:key=f.read(65537)
+    need(len(key)<=65536,"JWT verifier key too large")
+    claims=jwt.decode(token,key,algorithms=["RS256"],issuer=item["issuer"],audience=item["audience"],
+                      options={"require":["exp","iat","iss","aud","sub"]})
+    need(type(claims["iat"]) is int and 0<=claims["iat"]<=int(time.time()),"invalid issue time")
+    p=item["principals"].get(claims["sub"])
+    need(p is not None,"unmapped JWT principal")
+    return p,claims["iat"]
+
+def authenticate(headers,scope,*,config=None,legacy_token="",legacy_subject="agent"):
+    auth=headers.get(b"authorization",[])
+    keys=headers.get(b"x-api-key",[])
+    need(len(auth)<=1 and len(keys)<=1 and not (auth and keys),"ambiguous credentials")
+    ip=(scope.get("client") or ("unknown",0))[0]
+    if config is None:
+        need(not keys and len(auth)==1 and hmac.compare_digest(auth[0],("Bearer "+legacy_token).encode()),"unauthorized")
+        return Identity(legacy_subject,"agent","bearer",ip)
+    entries=auth_entries(config)
+    matches=[]
+    for item in entries:
+        kind=item["kind"]
+        try:
+            issued=None
+            if kind=="jwt_rs256":
+                if not auth or not auth[0].startswith(b"Bearer "):continue
+                principal,issued=_jwt(auth[0][7:].decode("ascii"),item)
+            else:
+                if kind=="api_key":
+                    if not keys:continue
+                    candidate=keys[0]
+                elif kind=="bearer":
+                    if not auth or not auth[0].startswith(b"Bearer "):continue
+                    candidate=auth[0][7:]
+                else:
+                    if not auth or not auth[0].startswith(b"Basic "):continue
+                    candidate=base64.b64decode(auth[0][6:],validate=True)
+                expected=read_secret(item["secret"])
+                if kind=="basic":expected=item["username"]+":"+expected
+                if not hmac.compare_digest(candidate,expected.encode("ascii")):continue
+                principal=item
+            matches.append(Identity(principal["subject"],principal["role"],kind,ip,issued))
+        except Exception:
+            continue
+    need(len(matches)==1,"unauthorized or ambiguous identity")
+    return matches[0]
+
+def validate_backend_auth(a):
+    need(isinstance(a,dict),"invalid backend auth")
+    kind=a.get("kind")
+    if kind=="none":need(set(a)=={"kind"},"invalid anonymous auth")
+    elif kind in ("bearer","basic","api_key"):
+        expected={"kind","secret"}|({"username"} if kind=="basic" else {"header"} if kind=="api_key" else set())
+        need(set(a)==expected,"invalid backend credential")
+        secret_ref(a["secret"])
+        if kind=="basic":need(_text(a["username"]) and ":" not in a["username"],"invalid username")
+        if kind=="api_key":need(a["header"] in ("x-api-key","api-key"),"unsupported API-key header")
+    elif kind=="oauth2_client_credentials":
+        need(set(a)=={"kind","token_url","client_id","secret","scope"} and _text(a["client_id"]) and isinstance(a["scope"],str) and len(a["scope"])<=1024,"invalid OAuth client")
+        secret_ref(a["secret"])
+        from rest_registry import origin
+        u=urlsplit(a["token_url"])
+        origin(u.scheme+"://"+u.netloc)
+        need(bool(u.path) and not u.query and not u.fragment,"invalid token endpoint")
+    elif kind=="mtls":
+        need(set(a)=={"kind","cert_file","key_file","ca_file"} and all(isinstance(a[k],str) and Path(a[k]).is_absolute() for k in ("cert_file","key_file","ca_file")),"invalid mTLS files")
+    else:raise ValueError("unsupported backend auth")
+    return a
+
+async def backend_options(target):
+    import httpx
+    a=target.get("auth")
+    if a is None:a={"kind":"bearer","secret":{k:target[k] for k in ("token_env","token_file") if k in target}}
+    validate_backend_auth(a)
+    kind=a["kind"]
+    if kind=="none":return {}
+    if kind=="mtls":
+        ctx=ssl.create_default_context(cafile=a["ca_file"]);ctx.load_cert_chain(a["cert_file"],a["key_file"])
+        return {"verify":ctx}
+    secret=read_secret(a["secret"])
+    if kind=="bearer":return {"headers":{"Authorization":"Bearer "+secret}}
+    if kind=="basic":return {"auth":httpx.BasicAuth(a["username"],secret)}
+    if kind=="api_key":return {"headers":{a["header"]:secret}}
+    async with httpx.AsyncClient(timeout=15,trust_env=False,follow_redirects=False,auth=httpx.BasicAuth(a["client_id"],secret)) as client:
+        async with client.stream("POST",a["token_url"],data={"grant_type":"client_credentials","scope":a["scope"]},headers={"Accept":"application/json"}) as r:
+            need(r.status_code==200,"OAuth token request failed")
+            data=bytearray()
+            async for chunk in r.aiter_bytes():
+                data.extend(chunk);need(len(data)<=65536,"OAuth token response too large")
+            token=strict_json(data.decode("utf-8"))
+            need(isinstance(token,dict) and str(token.get("token_type","")).lower()=="bearer","invalid OAuth response")
+            value=token.get("access_token")
+            need(isinstance(value,str) and 0<len(value)<=16384 and value.isascii() and all(32<ord(c)<127 for c in value),"invalid access token")
+            return {"headers":{"Authorization":"Bearer "+value}}

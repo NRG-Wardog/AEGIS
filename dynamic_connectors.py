@@ -20,11 +20,9 @@ from dynamic_catalog import targets,build_manifest
 
 @asynccontextmanager
 async def connect(target):
-    if "token_file" in target:
-        with Path(target["token_file"]).open(encoding="utf-8") as f: key=f.read(4097).strip()
-    else: key=os.environ.get(target["token_env"],"")
-    need(0<len(key)<=4096 and key.isascii() and not any(c.isspace() for c in key),"backend credential missing or invalid")
-    async with httpx.AsyncClient(headers={"Authorization":"Bearer "+key},
+    from auth_providers import backend_options
+    options=await backend_options(target)
+    async with httpx.AsyncClient(**options,http2=True,
                   timeout=httpx.Timeout(BACKEND_IDLE_SECONDS,connect=10),trust_env=False,follow_redirects=False) as http:
         if target["kind"]=="rest":
             raw,contracts=read_contracts(target["spec"],target["origin"])
@@ -35,7 +33,7 @@ async def connect(target):
                     await asyncio.wait_for(session.initialize(),timeout=10)
                     yield session,await catalog_for(session),{}
 
-async def discover_manifest(inventory_path,subject):
+async def discover_manifest(inventory_path,subject,context_schema=None):
     inventory=targets(inventory_path)
     discovered={}
     for name,target in sorted(inventory.items()):
@@ -44,4 +42,4 @@ async def discover_manifest(inventory_path,subject):
                 discovered[name]=(catalog,paths)
     ctx={"type":"object","properties":{"subject":{"type":"string","enum":[subject]},
          "request_approved":{"type":"boolean"}},"required":["subject","request_approved"],"additionalProperties":False}
-    return build_manifest(inventory,discovered,ctx)
+    return build_manifest(inventory,discovered,context_schema if context_schema is not None else ctx)

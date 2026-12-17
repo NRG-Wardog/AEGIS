@@ -21,6 +21,8 @@ from dynamic_store import DynamicLive
 from dynamic_catalog import targets
 from dynamic_connectors import connect
 from enforcement_core import authorize
+from auth_providers import CURRENT
+from trusted_context import resolve
 from policy_custody import public_key,HighWater
 from operations import Operations
 from deployment_state import require_runtime
@@ -31,6 +33,7 @@ class DynamicProxy:
         self.live,self.inventory,self.subject=live,inventory,subject
         self.authority,self.audit,self.connector=authority,audit,connector
         self.lock=asyncio.Lock()
+        self.require_identity=False
 
     def target(self,binding):
         t=targets(self.inventory).get(binding["target"])
@@ -57,14 +60,17 @@ class DynamicProxy:
     async def call(self,name,arguments):
         return await self.process(parse_mcp(name,arguments))
 
-    def denied_event(self,event,action,version,reason):
+    def denied_event(self,event,action,version,reason,subject):
         try:
-            self.audit.record(event,version,action,{},"DENY",reason,subject=self.subject)
+            self.audit.record(event,version,action,{},"DENY",reason,subject=subject)
         except (ValueError,TypeError,sqlite3.Error,OSError):
             pass
 
     async def process(self,request,respond=None):
         http=isinstance(request,HTTPRequest)
+        identity=CURRENT.get()
+        if self.require_identity and identity is None: return error(401,"authenticated identity unavailable")
+        subject=identity.subject if identity else self.subject
         event=uuid.uuid4().hex
         version=None
         action="<unknown>"
@@ -91,8 +97,8 @@ class DynamicProxy:
                     with self.live.admission() as (current,registry,rules,active):
                         need(current==version and active["bindings"].get(action)==binding,"deployment changed; retry request")
                         need(self.target(binding)==target,"target changed during admission")
-                        allowed,reason,pending=authorize(registry,rules,current,self.subject,action,args,
-                            self.authority,self.audit,event)
+                        allowed,reason,pending=authorize(registry,rules,current,subject,action,args,
+                            self.authority,self.audit,event,context=lambda:resolve(registry["context"],subject,action,args,self.audit,"http" if http else "mcp"))
                         recorded=True
                         if not allowed: return reject(403,reason,**({"request_id":pending} if pending else {}))
                         admitted=True
@@ -122,13 +128,14 @@ class DynamicProxy:
                 except (ValueError,sqlite3.Error,OSError): pass
                 return reject(503,"upstream_outcome_unknown")
             if not recorded:
-                self.denied_event(event,action or "<unknown>",version,"catalog_or_policy_unavailable")
+                self.denied_event(event,action or "<unknown>",version,"catalog_or_policy_unavailable",subject)
             return reject(503,"catalog_or_policy_unavailable")
 
 async def run(a):
     require_runtime(a.authority_db,a.watermark,a.audit)
     live=DynamicLive(a.db,public_key(a.verify_key),HighWater(a.watermark))
     proxy=DynamicProxy(live,a.targets,a.subject,Operations(a.authority_db),Audit(a.audit,read_key(a.audit_key)))
+    proxy.require_identity=bool(a.auth_config)
     # A new gateway may start before the first publication, but /readyz and all
     # tool calls remain fail-closed until a valid signed revision is available.
     await serve_http(build_server(proxy),a,proxy,rest_adapter=HTTPIngress())
@@ -143,8 +150,12 @@ def main():
     p.add_argument("--http-host",default="127.0.0.1")
     p.add_argument("--tls-cert",type=Path)
     p.add_argument("--tls-key",type=Path)
+    p.add_argument("--auth-config",type=Path)
+    p.add_argument("--client-ca",type=Path)
+    p.add_argument("--http2",action="store_true")
     a=p.parse_args()
     need(bool(a.tls_cert)==bool(a.tls_key),"TLS cert/key must be paired")
+    need(not (a.http2 or a.client_ca) or bool(a.tls_cert),"HTTP/2 and mutual TLS require TLS")
     need(a.http_host in ("127.0.0.1","::1","localhost") or bool(a.tls_cert) and bool(a.allowed_host),"nonloopback listener requires TLS and explicit allowed hosts")
     need(0<len(a.subject)<=128,"invalid subject")
     paths=[x.resolve() for x in (a.db,a.audit,a.watermark,a.authority_db)]

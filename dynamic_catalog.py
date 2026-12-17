@@ -27,7 +27,7 @@ def targets(path):
     for ident,t in raw.items():
         need(ID.fullmatch(ident) and isinstance(t,dict),"invalid target ID")
         kind=t.get("kind")
-        credential=set(t)&{"token_env","token_file"}
+        credential=set(t)&{"token_env","token_file","auth"}
         optional=set(t)&{"ingress_prefix"}
         if optional:
             prefix=t["ingress_prefix"]
@@ -44,7 +44,10 @@ def targets(path):
             need(u.path=="/mcp" and not u.query and not u.fragment,"MCP endpoint must be /mcp")
             origin(u.scheme+"://"+u.netloc)
         else: raise ValueError("unsupported target kind")
-        if "token_env" in credential:
+        if "auth" in credential:
+            from auth_providers import validate_backend_auth
+            validate_backend_auth(t["auth"])
+        elif "token_env" in credential:
             need(isinstance(t["token_env"],str) and ENV.fullmatch(t["token_env"]),"invalid backend credential reference")
         else:
             need(isinstance(t["token_file"],str) and Path(t["token_file"]).is_absolute(),"absolute trusted credential path required")
@@ -86,10 +89,8 @@ def validate_manifest(manifest):
             method="POST"
         ingress.append((method,b["ingress"]))
     validate_routes(ingress)
-    fields=registry["context"]
-    need(set(fields)<={"subject","request_approved"},"unsupported trusted context")
-    if "subject" in fields: need(fields["subject"]["type"]=="string","invalid subject type")
-    if "request_approved" in fields: need(fields["request_approved"]["type"]=="boolean","invalid approval type")
+    from trusted_context import validate_context_schema
+    validate_context_schema(registry["context"])
     return registry
 
 def build_manifest(inventory,discovered,context):

@@ -3,3 +3,7 @@ cryptography>=44,<47
 
 python-multipart>=0.0.20,<0.1
 defusedxml>=0.7,<0.8
+
+PyJWT[crypto]>=2.10,<3
+httpx[http2]>=0.28,<0.29
+hypercorn>=0.17,<0.19

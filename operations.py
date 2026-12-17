@@ -25,6 +25,8 @@ class Operations(Authority):
                 created REAL NOT NULL, expires REAL NOT NULL,
                 state TEXT NOT NULL CHECK(state IN ('pending','approved','rejected','expired')),
                 reviewer TEXT, ticket TEXT)""")
+            if "review_context" not in {r[1] for r in db.execute("PRAGMA table_info(pending_requests)")}:
+                db.execute("ALTER TABLE pending_requests ADD COLUMN review_context TEXT NOT NULL DEFAULT '{}'")
             db.execute("CREATE INDEX IF NOT EXISTS pending_lookup ON pending_requests(fingerprint,state,expires)")
             db.execute("""CREATE TABLE IF NOT EXISTS operator_events(
                 seq INTEGER PRIMARY KEY, at REAL NOT NULL, actor TEXT NOT NULL,
@@ -34,7 +36,7 @@ class Operations(Authority):
         need(row is not None and row[0] in (0,1),"control state unavailable")
         return {"paused":bool(row[0]),"revision":row[1],"reason":row[2],"changed":row[3]}
     def _expire(self,db,now):
-        db.execute("UPDATE pending_requests SET state='expired',args='{}' WHERE state='pending' AND expires<=?",(now,))
+        db.execute("UPDATE pending_requests SET state='expired',args='{}',review_context='{}' WHERE state='pending' AND expires<=?",(now,))
         db.execute("UPDATE request_approvals SET state='revoked' WHERE state='issued' AND expires<=?",(now,))
     def _event(self,db,actor,event,target,reason):
         db.execute("INSERT INTO operator_events(at,actor,event,target,reason) VALUES(?,?,?,?,?)",
@@ -56,7 +58,7 @@ class Operations(Authority):
                        (int(paused),reason.strip(),now))
             # Revoke on either transition; no approval may cross a stop/resume boundary.
             db.execute("UPDATE request_approvals SET state='revoked' WHERE state='issued'")
-            db.execute("UPDATE pending_requests SET state='rejected',reviewer=?,args='{}' WHERE state='pending'",(actor,))
+            db.execute("UPDATE pending_requests SET state='rejected',reviewer=?,args='{}',review_context='{}' WHERE state='pending'",(actor,))
             self._event(db,actor,"pause" if paused else "resume","gateway",reason.strip())
             return self._control(db)
     @contextmanager
@@ -68,7 +70,7 @@ class Operations(Authority):
             control=self._control(db)
             now=self.clock()
             self._expire(db,now)
-            db.execute("UPDATE pending_requests SET state='expired',args='{}' WHERE state='pending' AND version<?",(version,))
+            db.execute("UPDATE pending_requests SET state='expired',args='{}',review_context='{}' WHERE state='pending' AND version<?",(version,))
             row=None if control["paused"] else db.execute("""SELECT id FROM request_approvals
                 WHERE fingerprint=? AND state='issued' AND created<=? AND expires>?
                 ORDER BY created DESC LIMIT 1""",(key,now,now)).fetchone()
@@ -77,7 +79,7 @@ class Operations(Authority):
                 at=self.clock()
                 need(ticket is not None and db.execute("""UPDATE request_approvals SET state='consumed',consumed=?
                     WHERE id=? AND state='issued' AND expires>?""",(at,ticket,at)).rowcount==1,"approval expired or used")
-            def enqueue():
+            def enqueue(context=None):
                 need(not control["paused"],"gateway paused")
                 existing=db.execute("""SELECT id FROM pending_requests WHERE fingerprint=? AND state='pending'
                     AND expires>?""",(key,now)).fetchone()
@@ -88,18 +90,20 @@ class Operations(Authority):
                 raw=canonical(args)
                 need(len(raw.encode())<=128*1024,"request exceeds review limit")
                 rid=uuid.uuid4().hex
-                db.execute("""INSERT INTO pending_requests VALUES(?,?,?,?,?,?,?,?, 'pending',NULL,NULL)""",
-                           (rid,key,subject,version,action,raw,now,now+300))
+                ctx=canonical(context or {})
+                need(len(ctx.encode())<=128*1024,"review context too large")
+                db.execute("""INSERT INTO pending_requests(id,fingerprint,subject,version,action,args,created,expires,state,reviewer,ticket,review_context)
+                    VALUES(?,?,?,?,?,?,?,?, 'pending',NULL,NULL,?)""",(rid,key,subject,version,action,raw,now,now+300,ctx))
                 return rid
             yield control,ticket,consume,enqueue
     def pending(self,version):
         with closing(sqlite3.connect(self.path,timeout=3)) as db:
-            rows=db.execute("""SELECT id,subject,version,action,args,created,expires FROM pending_requests
+            rows=db.execute("""SELECT id,subject,version,action,args,created,expires,review_context FROM pending_requests
                 WHERE state='pending' AND version=? AND expires>? ORDER BY created,id LIMIT 256""",
                 (version,self.clock())).fetchall()
             return [{"id":r[0],"subject":r[1],"version":r[2],"action":r[3],"args":strict_json(r[4]),
-                     "created":r[5],"expires":r[6]} for r in rows]
-    def review(self,rid,version,actor,approve,check,ttl=60):
+                     "created":r[5],"expires":r[6],"context":strict_json(r[7])} for r in rows]
+    def review(self,rid,version,actor,approve,check,ttl=60,*,with_context=False):
         need(type(approve) is bool and type(version) is int and type(ttl) is int and 1<=ttl<=300
              and isinstance(rid,str) and len(rid)==32 and isinstance(actor,str) and 0<len(actor)<=128,"invalid review")
         with closing(sqlite3.connect(self.path,timeout=3)) as db,db:
@@ -107,20 +111,20 @@ class Operations(Authority):
             db.execute("BEGIN IMMEDIATE")
             now=self.clock()
             self._expire(db,now)
-            row=db.execute("""SELECT fingerprint,subject,version,action,args FROM pending_requests
+            row=db.execute("""SELECT fingerprint,subject,version,action,args,review_context FROM pending_requests
                     WHERE id=? AND state='pending' AND expires>?""",(rid,now)).fetchone()
             need(row is not None and row[2]==version,"request expired or policy changed")
-            key,subject,_,action,raw=row
+            key,subject,_,action,raw,raw_ctx=row
             ticket=None
             if approve:
                 need(not self._control(db)["paused"],"gateway paused")
                 args=strict_json(raw)
                 need(key==fingerprint(subject,version,action,args),"request integrity failure")
-                need(check(subject,action,args),"request not permitted even with approval")
+                need(check(subject,action,args,strict_json(raw_ctx)) if with_context else check(subject,action,args),"request not permitted even with approval")
                 ticket=uuid.uuid4().hex
                 db.execute("UPDATE request_approvals SET state='revoked' WHERE fingerprint=? AND state='issued'",(key,))
                 db.execute("INSERT INTO request_approvals VALUES(?,?,?,'issued',?,NULL)",(ticket,key,now+ttl,now))
-            db.execute("UPDATE pending_requests SET state=?,reviewer=?,ticket=?,args='{}' WHERE id=?",
+            db.execute("UPDATE pending_requests SET state=?,reviewer=?,ticket=?,args='{}',review_context='{}' WHERE id=?",
                        ("approved" if approve else "rejected",actor,ticket,rid))
             self._event(db,actor,"approve" if approve else "reject",rid,"exact request review")
             return {"id":rid,"approved":approve,"expires":now+ttl if approve else None}

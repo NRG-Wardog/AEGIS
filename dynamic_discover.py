@@ -8,7 +8,8 @@ from pathlib import Path
 from dynamic_connectors import discover_manifest
 
 async def run(a):
-    m=await discover_manifest(a.targets,a.subject)
+    from dynamic_catalog import read_json
+    m=await discover_manifest(a.targets,a.subject,read_json(a.context_schema) if a.context_schema else None)
     dest=a.output.resolve()
     with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",dir=dest.parent,delete=False) as f:
         tmp=Path(f.name)
@@ -24,4 +25,5 @@ if __name__=="__main__":
     p.add_argument("--targets",required=True,type=Path)
     p.add_argument("--subject",required=True)
     p.add_argument("--output",required=True,type=Path)
+    p.add_argument("--context-schema",type=Path)
     asyncio.run(run(p.parse_args()))

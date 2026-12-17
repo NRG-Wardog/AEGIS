@@ -10,7 +10,7 @@ def authorize(registry,rules,version,subject,action,args,authority,audit,event,*
                  if isinstance(authority,Operations)
                  else nullcontext(({"paused":False},None,None,None)))
     with reservation as (control,ticket,consume,enqueue):
-        ctx=dict(context or {})
+        ctx=dict(context() if callable(context) else context or {})
         if "subject" in fields: ctx["subject"]=subject
         if "request_approved" in fields: ctx["request_approved"]=ticket is not None
         allowed,reason=decide(registry,rules,action,args,ctx)
@@ -19,7 +19,7 @@ def authorize(registry,rules,version,subject,action,args,authority,audit,event,*
             allowed,reason=False,"gateway_paused"
         elif not allowed and enqueue is not None and "request_approved" in fields and not ticket:
             if decide(registry,rules,action,args,{**ctx,"request_approved":True})[0]:
-                pending=enqueue()
+                pending=enqueue(ctx)
                 reason="human_approval_required"
         if allowed and ticket is not None and "request_approved" in fields:
             consume()

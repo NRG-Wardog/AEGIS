@@ -55,6 +55,10 @@
         "ingress_prefix": {
           "type": "string",
           "pattern": "^/(?:[A-Za-z0-9._~-]{1,128}(?:/[A-Za-z0-9._~-]{1,128})*)?$"
+        },
+        "auth": {
+          "type": "object",
+          "description": "Validated backend auth provider; see auth_providers.py and ADAPTERS.md"
         }
       },
       "allOf": [
@@ -65,8 +69,17 @@
                 "token_env"
               ],
               "not": {
-                "required": [
-                  "token_file"
+                "anyOf": [
+                  {
+                    "required": [
+                      "token_file"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "auth"
+                    ]
+                  }
                 ]
               }
             },
@@ -75,8 +88,36 @@
                 "token_file"
               ],
               "not": {
-                "required": [
-                  "token_env"
+                "anyOf": [
+                  {
+                    "required": [
+                      "token_env"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "auth"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "required": [
+                "auth"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "token_env"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "token_file"
+                    ]
+                  }
                 ]
               }
             }

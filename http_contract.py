@@ -25,7 +25,7 @@ FORBIDDEN_HEADERS={"host","authorization","proxy-authorization","cookie","conten
     "te","trailer","expect","origin","referer","forwarded","range","if-match",
     "if-none-match","if-modified-since","if-unmodified-since","if-range",
     "x-http-method","x-http-method-override","x-method-override","x-original-url","x-rewrite-url",
-    "x-original-uri","x-real-ip","x-remote-user","x-auth-user","x-user-id","x-accel-redirect"}
+    "x-api-key","api-key","x-original-uri","x-real-ip","x-remote-user","x-auth-user","x-user-id","x-accel-redirect"}
 
 def segments(path,template=False):
     need(isinstance(path,str) and path.startswith("/") and len(path)<=2048,"invalid HTTP path")

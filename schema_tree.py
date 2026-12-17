@@ -9,6 +9,12 @@ OPTIONAL="x-aegis-optional"
 RESERVED={"__present","__null","__count"}
 SCALARS={"boolean","integer","number","string"}
 
+def is_map(s):
+    return s.get("type")=="object" and isinstance(s.get("additionalProperties"),dict)
+
+def map_items(s):
+    return {"type":"object","properties":{"key":s["propertyNames"],"value":s["additionalProperties"]},"required":["key","value"],"additionalProperties":False}
+
 def require(ok,msg):
     if not ok: raise ValueError(msg)
 
@@ -21,7 +27,7 @@ def fields(raw,depth=0):
     require(isinstance(props,dict) and len(props)<=MAX_SCHEMA_FIELDS and isinstance(required,list)
         and all(isinstance(k,str) for k in required) and len(set(required))==len(required)
         and set(required)<=set(props),"invalid object properties")
-    require(type(raw.get("additionalProperties",False)) is bool,"open dictionary schema unsupported")
+    require(raw.get("additionalProperties",False) is False,"top-level or mixed open object requires an explicit bounded dictionary field")
     out={}
     for name,s in sorted(props.items()):
         require(isinstance(name,str) and FIELD.fullmatch(name) and name not in RESERVED,"unsupported property name")
@@ -56,6 +62,17 @@ def normalize(raw,depth=0):
     if kind in SCALARS:
         from schema_composition import normalize as scalar_composition
         result=scalar_composition(data,depth)
+    elif is_map(data):
+        require(set(data)<={"type","properties","required","additionalProperties","propertyNames","minProperties","maxProperties","description","title"},"unsupported map schema")
+        require(not data.get("properties") and not data.get("required"),"mixed fixed/open properties unsupported")
+        lo,hi=data.get("minProperties",0),data.get("maxProperties",DEFAULT_ARRAY_ITEMS)
+        require(type(lo) is int and type(hi) is int and 0<=lo<=hi<=MAX_SYMBOLS,"map bound")
+        key=data.get("propertyNames",{})
+        require(isinstance(key,dict) and key.get("type","string")=="string","invalid dictionary key schema")
+        key=scalar_schema({"type":"string",**key})
+        result={"type":"object","additionalProperties":normalize(data["additionalProperties"],depth+1),
+                "propertyNames":key,"minProperties":lo,"maxProperties":hi}
+        require(not result["additionalProperties"].get(OPTIONAL),"map values cannot be absent")
     elif kind=="object":
         result=to_object(fields(data,depth))
     elif kind=="array":
@@ -87,6 +104,9 @@ def validate_node(s,v):
         return
     kind=s["type"]
     if kind in SCALARS: validate_scalar(s,v)
+    elif is_map(s):
+        require(isinstance(v,dict) and s["minProperties"]<=len(v)<=s["maxProperties"],"dictionary bound/type mismatch")
+        for k,x in v.items():validate_node(s["propertyNames"],k);validate_node(s["additionalProperties"],x)
     elif kind=="object": validate(fields(strip_nullable(s)),v)
     elif kind=="array":
         require(isinstance(v,list) and s["minItems"]<=len(v)<=s["maxItems"],"array bound/type mismatch")
@@ -104,6 +124,7 @@ class Layout:
     def __init__(self,registry,action):
         self.slots={}
         self.nodes={}
+        self.maps={}
         self.roots={"arg":registry["tools"][action]["args"],"ctx":registry["context"]}
         for prefix,specs in self.roots.items():
             for name,s in specs.items(): self.walk(prefix+"."+name,s,(),0)
@@ -120,6 +141,9 @@ class Layout:
         if s.get("nullable"):
             self.slot(path+".__null",{"type":"boolean"},guards)
             guards=guards+((path+".__null","eq",False),)
+        if is_map(s):
+            self.maps[path]=s
+            s={"type":"array","items":map_items(s),"minItems":s["minProperties"],"maxItems":s["maxProperties"]}
         self.nodes[path]=(s,exists,guards)
         kind=s["type"]
         if kind in SCALARS: self.slot(path,strip_nullable(s),guards)
@@ -144,6 +168,10 @@ class Layout:
                 if value is None: return
             kind=s["type"]
             if kind in SCALARS: out[p]=value
+            elif is_map(s):
+                out[p+".__count"]=len(value)
+                item=map_items(s)
+                for i,(k,v) in enumerate(sorted(value.items())):walk(p+"."+str(i),item,{"key":k,"value":v},True)
             elif kind=="object":
                 for k,child in fields(strip_nullable(s)).items(): walk(p+"."+k,child,value.get(k),k in value)
             elif kind=="array":
@@ -157,6 +185,10 @@ class Layout:
             if s.get("nullable") and vals[p+".__null"]: return None
             if s["type"] in SCALARS: return vals[p]
             if s["type"]=="null": return None
+            if is_map(s):
+                items=[node(p+"."+str(i),map_items(s)) for i in range(vals[p+".__count"])]
+                require(len({x["key"] for x in items})==len(items),"duplicate symbolic dictionary key")
+                return {x["key"]:x["value"] for x in items}
             if s["type"]=="array": return [node(p+"."+str(i),s["items"]) for i in range(vals[p+".__count"])]
             return obj(p,fields(strip_nullable(s)))
         def obj(prefix,specs):

@@ -188,7 +188,7 @@ def compile_contracts(doc,backend,context=None):
                 if kind=="binary":
                     need(schema=={"type":"string","format":"binary"},"explicit binary schema required")
                     add("body","file",file_schema());files=["file"];root=True
-                elif kind=="json" and schema.get("type")!="object":
+                elif kind=="json" and (schema.get("type")!="object" or isinstance(schema.get("additionalProperties"),dict)):
                     add("body","body",schema);root=True
                 elif kind=="xml" and schema.get("type")!="object":
                     add("body","body",schema);root=True

@@ -47,6 +47,12 @@ def model_for(registry, action, rules):
         if any(k in spec for k in KEYS):bounds.append(schema_symbolic(spec,s,literal))
         constraints.append(z3.Implies(active,z3.And(*bounds)))
         constraints.append(z3.Implies(z3.Not(active),s==literal(dummy(spec))))
+    for path,spec in plan.maps.items():
+        count=symbols[path+".__count"]
+        for i in range(1,spec["maxProperties"]):
+            # Python's canonical key order is lexicographic over strings.
+            # Active keys are strictly increasing, hence unique.
+            constraints.append(z3.Implies(count>i,symbols[path+"."+str(i-1)+".key"]<symbols[path+"."+str(i)+".key"]))
     grants, restrictions, denials, local = [], [], [], []
     for rid,r in rules:
         if r["action"]!=action: continue

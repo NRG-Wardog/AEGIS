@@ -28,6 +28,9 @@ class AuthTests(unittest.TestCase):
             ({b"authorization":[b"Basic "+base64.b64encode(b"bob:"+secret)]},"b"),
             ({b"x-api-key":[secret]},"c")]:
             self.assertEqual(self.check({**headers,b"x-user-id":[b"admin"]}).subject,subject)
+        # RFC 7235 schemes are case-insensitive.
+        self.assertEqual(self.check({b"authorization":[b"bearer "+secret]}).subject,"a")
+        self.assertEqual(self.check({b"authorization":[b"basic "+base64.b64encode(b"bob:"+secret)]}).subject,"b")
         for headers in [{},{b"authorization":[b"Bearer wrong"]},
             {b"authorization":[b"Bearer "+secret],b"x-api-key":[secret]}]:
             with self.assertRaises(ValueError):self.check(headers)
@@ -46,6 +49,21 @@ class AuthTests(unittest.TestCase):
             with self.assertRaises(ValueError):self.check(header({**claims,**extra}))
         other=rsa.generate_private_key(public_exponent=65537,key_size=2048)
         with self.assertRaises(ValueError):self.check(header(claims,other))
+    def test_remote_introspection_is_not_amplified(self):
+        # A presented credential must not fan out to every configured remote
+        # verifier; introspection runs only when no local verifier matched.
+        self.entries.append({"kind":"oauth2_introspection","issuer":"trusted","audience":"aegis",
+            "introspection_url":"https://id.example.invalid/introspect","client_id":"client",
+            "secret":self.ref,"principals":{"alice":{"subject":"a","role":"operator"}}})
+        self.save()
+        secret=self.secret.read_text().encode()
+        with patch("auth_providers.introspect") as spy:
+            self.assertEqual(self.check({b"x-api-key":[secret]}).subject,"c")
+            self.assertEqual(self.check({b"authorization":[b"Bearer "+secret]}).subject,"a")
+            spy.assert_not_called()
+            spy.return_value=({"subject":"a","role":"operator"},0)
+            self.check({b"authorization":[b"Bearer opaque-token"]})
+            self.assertEqual(spy.call_count,1)
     def test_trusted_context(self):
         ident=self.check({b"x-api-key":[self.secret.read_text().encode()]})
         t=CURRENT.set(ident)

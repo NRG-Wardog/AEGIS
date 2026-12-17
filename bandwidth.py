@@ -6,6 +6,12 @@ message size. Disabled when zero. Never bypass the policy boundary.
 import asyncio
 import time
 
+class TransportLimited(Exception):
+    """Retryable transport budget exhaustion; map to 429, never to a grant."""
+
+class TransportUnavailable(Exception):
+    """The shared pacing authority cannot be consulted; fail closed."""
+
 class Pacer:
     def __init__(self,rate,clock=time.monotonic,sleep=asyncio.sleep):
         self.rate=rate;self.clock=clock;self.sleep=sleep;self.next_at=0.0

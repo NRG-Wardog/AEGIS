@@ -9,9 +9,13 @@ from generic_policy import need
 @unittest.skipUnless(os.environ.get("AEGIS_TEST_DISPOSABLE_PG_DSN"),"requires an empty disposable PostgreSQL database")
 class PGStateTests(unittest.TestCase):
     def test_shared_audit_and_pause(self):
+        import psycopg
         dsn=os.environ["AEGIS_TEST_DISPOSABLE_PG_DSN"]
         key=b"x"*32;verifier=Ed25519PrivateKey.generate().public_key()
         a,b=PGState(dsn,verifier,key),PGState(dsn,verifier,key)
+        # The configured database is disposable and may be shared with other
+        # opt-in tests in the same process; never reuse an existing schema.
+        with psycopg.connect(dsn,autocommit=True) as db: db.execute("DROP SCHEMA IF EXISTS aegis CASCADE")
         a.provision()
         with ThreadPoolExecutor(max_workers=4) as pool:
             list(pool.map(lambda n:(a if n%2 else b).record(str(n),None,"test",{},"DENY","fixture",subject="s"),range(20)))

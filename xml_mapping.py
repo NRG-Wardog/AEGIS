@@ -77,7 +77,12 @@ def decode(mapping,payload):
     from schema_tree import OPTIONAL
     need(isinstance(payload,Spool) and payload.sealed,"sealed XML payload required")
     root=tree(payload.read(MAX_JSON_BYTES))
-    validator(mapping["xsd"]).assertValid(root)
+    try:
+        validator(mapping["xsd"]).assertValid(root)
+    except etree.DocumentInvalid as exc:
+        # lxml raises DocumentInvalid (not ValueError); callers and the HTTP
+        # layer must see this as invalid caller input, not a service outage.
+        raise ValueError("XML does not satisfy the signed XSD") from exc
     result={}
     for name,f in mapping["fields"].items():
         s=f["schema"]

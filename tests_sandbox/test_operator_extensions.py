@@ -1,0 +1,121 @@
+"""Extended operator algebra: NONE, MIN/MAX/AVG, ordered strings, membership, keys.
+
+Runtime expectations are plain Python; the symbolic side is exercised through
+scenario generation, which cross-checks every witness against the concrete
+evaluator and raises on disagreement.
+"""
+import unittest
+from generic_policy import load_registry, decide, validate_rule
+from schema_tree import layout
+
+
+def registry():
+    return load_registry({"ops": {"inputSchema": {"type": "object", "properties": {
+        "scores": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 100},
+                   "maxItems": 3},
+        "opt_scores": {"type": "array", "items": {"type": "integer"}, "maxItems": 2},
+        "labels": {"type": "object", "additionalProperties": {"type": "string", "maxLength": 8},
+                   "maxProperties": 2, "propertyNames": {"maxLength": 8}},
+        "name": {"type": "string", "enum": ["alpha", "beta"]},
+        "threshold": {"type": "integer", "minimum": 0, "maximum": 100}},
+        "required": ["scores", "labels", "name", "threshold"], "additionalProperties": False}}})
+
+
+def field(path): return {"field": path}
+def value(v): return {"value": v}
+def cmp(op, left, right): return {"op": op, "left": left, "right": right}
+
+
+class ExtendedOperatorTests(unittest.TestCase):
+    def setUp(self): self.registry = registry()
+    def decide(self, condition, args):
+        rule = validate_rule({"action": "ops", "effect": "allow_only", "condition": condition}, self.registry)
+        return decide(self.registry, [("r1", rule)], "ops", args, {})[0]
+    def base(self, **overrides):
+        return {"scores": [10, 20], "labels": {"a": "x"}, "name": "alpha", "threshold": 10, **overrides}
+
+    def test_none_quantifier(self):
+        condition = {"op": "none", "field": "arg.scores", "condition": cmp("gt", field("item"), value(50))}
+        for scores, expected in [([], True), ([10, 20], True), ([10, 51], False), ([60], False)]:
+            self.assertEqual(self.decide(condition, self.base(scores=scores)), expected)
+    def test_none_missing_optional_array_is_unknown(self):
+        condition = {"op": "none", "field": "arg.opt_scores", "condition": cmp("gt", field("item"), value(5))}
+        self.assertFalse(self.decide(condition, self.base()))  # missing is not empty
+        self.assertTrue(self.decide(condition, self.base(opt_scores=[])))
+        self.assertFalse(self.decide(condition, self.base(opt_scores=[9])))
+
+    def test_min_max_avg(self):
+        for scores in ([], [10, 20], [5, 50, 95], [100]):
+            args = self.base(scores=scores)
+            expected = bool(scores)
+            self.assertEqual(self.decide(cmp("ge", {"min": "arg.scores"}, value(5)), args), expected and min(scores) >= 5)
+            self.assertEqual(self.decide(cmp("le", {"max": "arg.scores"}, value(95)), args), expected and max(scores) <= 95)
+            average = sum(scores) / len(scores) if scores else None
+            self.assertEqual(self.decide(cmp("le", {"avg": "arg.scores"}, value(40)), args), expected and average <= 40)
+
+    def test_ordered_string_comparison(self):
+        self.assertTrue(self.decide(cmp("lt", field("arg.name"), value("beta")), self.base(name="alpha")))
+        self.assertFalse(self.decide(cmp("lt", field("arg.name"), value("beta")), self.base(name="beta")))
+        self.assertTrue(self.decide(cmp("ge", field("arg.name"), value("alpha")), self.base(name="alpha")))
+
+    def test_membership_in_collection_field(self):
+        condition = {"op": "in", "left": field("arg.threshold"), "right": field("arg.scores")}
+        self.assertTrue(self.decide(condition, self.base(scores=[1, 10, 3], threshold=10)))
+        self.assertFalse(self.decide(condition, self.base(scores=[1, 11, 3], threshold=10)))
+        self.assertFalse(self.decide(condition, self.base(scores=[], threshold=10)))
+
+    def test_has_key(self):
+        condition = {"op": "has_key", "field": "arg.labels", "key": "a"}
+        self.assertTrue(self.decide(condition, self.base(labels={"a": "x", "b": "y"})))
+        self.assertFalse(self.decide(condition, self.base(labels={"b": "y"})))
+        self.assertFalse(self.decide(condition, self.base(labels={})))
+
+    def test_symbolic_and_concrete_agree(self):
+        from generic_smt import verify, scenarios
+        conditions = [
+            {"op": "none", "field": "arg.scores", "condition": cmp("gt", field("item"), value(50))},
+            cmp("ge", {"min": "arg.scores"}, value(5)),
+            cmp("le", {"max": "arg.scores"}, value(95)),
+            cmp("le", {"avg": "arg.scores"}, value(40)),
+            cmp("lt", field("arg.name"), value("beta")),
+            {"op": "in", "left": field("arg.threshold"), "right": field("arg.scores")},
+            {"op": "has_key", "field": "arg.labels", "key": "a"}]
+        for condition in conditions:
+            rule = validate_rule({"action": "ops", "effect": "allow_only", "condition": condition}, self.registry)
+            self.assertFalse([f for f in verify(self.registry, [("r1", rule)]) if f["severity"] == "error"], condition)
+            examples = scenarios(self.registry, [("r1", rule)])
+            self.assertTrue(examples, condition)
+            for example in examples:
+                fixture = example["fixture"]
+                self.assertEqual(self.decide(condition, fixture["args"]), example["outcome"] == "ALLOW",
+                                 (condition, fixture))
+
+    def test_offline_grammar(self):
+        from chatbot.adapter.generic import local_parse
+        cases = [
+            ("ALLOW ops only if none(scores, item > 50)", self.base(scores=[10]), True),
+            ("ALLOW ops only if none(scores, item > 50)", self.base(scores=[90]), False),
+            ("ALLOW ops only if min(scores) >= 10", self.base(scores=[10, 20]), True),
+            ("ALLOW ops only if min(scores) >= 10", self.base(scores=[5, 20]), False),
+            ("ALLOW ops only if max(scores) <= 20", self.base(scores=[5, 20]), True),
+            ("ALLOW ops only if avg(scores) < 20", self.base(scores=[10, 20]), True),
+            ('ALLOW ops only if has_key(labels, "a")', self.base(labels={"a": "x"}), True),
+            ('ALLOW ops only if has_key(labels, "a")', self.base(labels={"b": "x"}), False),
+            ("ALLOW ops only if threshold in scores", self.base(scores=[1, 10], threshold=10), True),
+            ("ALLOW ops only if threshold in [1, 2]", self.base(threshold=2), True),
+            ('ALLOW ops only if name < "beta"', self.base(name="alpha"), True),
+            ('ALLOW ops only if name < "beta"', self.base(name="beta"), False),
+        ]
+        for source, args, expected in cases:
+            rule = local_parse(source, self.registry)
+            self.assertIsNotNone(rule, source)
+            self.assertEqual(decide(self.registry, [("r1", rule)], "ops", args, {})[0], expected, source)
+
+    def test_layout_roundtrip(self):
+        plan = layout(self.registry, "ops")
+        for args in (self.base(), self.base(scores=[], labels={"z": "q"}, opt_scores=[1, 2])):
+            self.assertEqual(plan.rebuild(plan.project(args, {})), (args, {}))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

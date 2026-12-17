@@ -1,0 +1,227 @@
+"""Cross-instance shared-authority qualification on a real disposable PostgreSQL.
+
+Requires AEGIS_TEST_DISPOSABLE_PG_DSN (see tests_sandbox/pg_local.py). Every
+test provisions a fresh `aegis` schema; none touches a real deployment.
+"""
+import hashlib
+import os
+import sqlite3
+import tempfile
+import threading
+import unittest
+from contextlib import closing
+from pathlib import Path
+from action_registry import canonical, sha
+from dynamic_catalog import build_manifest, validate_manifest
+from control_catalog import export_active
+from generic_policy import validate_rule
+from generic_smt import verify, scenarios
+from pg_state import PGState
+
+DSN = os.environ.get("AEGIS_TEST_DISPOSABLE_PG_DSN", "")
+CONTEXT = {"type": "object", "properties": {
+    "subject": {"type": "string"}, "request_approved": {"type": "boolean"}},
+    "required": ["subject", "request_approved"], "additionalProperties": False}
+
+
+def catalog():
+    return {
+        "read": {"description": "read", "inputSchema": {"type": "object",
+            "properties": {"amount": {"type": "integer", "minimum": 0}},
+            "required": ["amount"], "additionalProperties": False}},
+        "write": {"description": "write", "inputSchema": {"type": "object",
+            "properties": {"note": {"type": "string", "maxLength": 16}},
+            "required": ["note"], "additionalProperties": False}},
+    }
+
+
+def manifest():
+    inventory = {"target": {"kind": "mcp", "url": "http://127.0.0.1:9/mcp", "token_env": "AEGIS_TEST_TOKEN"}}
+    return build_manifest(inventory, {"target": (catalog(), {})}, CONTEXT)
+
+
+@unittest.skipUnless(DSN, "requires AEGIS_TEST_DISPOSABLE_PG_DSN")
+class SharedAuthorityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import psycopg
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        cls.key = Ed25519PrivateKey.generate()
+        cls.audit_key = hashlib.sha256(b"disposable-audit-key").digest()
+        cls.manifest = manifest()
+        cls.registry = validate_manifest(cls.manifest)
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.base = Path(cls.temp.name)
+        cls.policy_db = cls.base / "studio-policy.sqlite"
+        cls.bundle1 = cls.publish(1, 'ALLOW target__read only if amount < 5\nALLOW target__write only if ctx.request_approved == true')
+        cls.bundle2 = cls.publish(2, 'ALLOW target__read only if amount < 10\nALLOW target__write only if ctx.request_approved == true')
+        cls.psycopg = psycopg
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    @classmethod
+    def publish(cls, version, document):
+        from policy_custody import create_signature_table, sign_revision
+        rules = []
+        for index, clause in enumerate(document.splitlines(), 1):
+            action = "target__read" if "__read" in clause else "target__write"
+            condition = ({"op": "lt", "left": {"field": "arg.amount"}, "right": {"value": 5 if version == 1 else 10}}
+                         if action.endswith("read")
+                         else {"op": "eq", "left": {"field": "ctx.request_approved"}, "right": {"value": True}})
+            rules.append(("r" + str(index), validate_rule(
+                {"effect": "allow_only", "action": action, "condition": condition}, cls.registry)))
+        findings = verify(cls.registry, rules)
+        examples = scenarios(cls.registry, rules)
+        assert examples and not [f for f in findings if f["severity"] == "error"], findings
+        payload = {"schema": 2, "author": "test", "registry_sha256": sha(cls.registry),
+                   "source_sha256": hashlib.sha256(document.encode()).hexdigest(),
+                   "document": document, "rules": rules, "findings": findings, "ignored": [],
+                   "scenario_review": {"examples": examples,
+                                       "expectations": [{"id": e["id"], "outcome": e["outcome"]} for e in examples]},
+                   "deployment": cls.manifest}
+        with closing(sqlite3.connect(cls.policy_db)) as db, db:
+            if version == 1:
+                db.executescript("""CREATE TABLE policy_versions(id INTEGER PRIMARY KEY,payload TEXT,digest TEXT,confirmed_at TEXT);
+                    CREATE TABLE active_policy(slot INTEGER PRIMARY KEY,version_id INTEGER);""")
+            create_signature_table(db)
+            db.execute("INSERT INTO policy_versions VALUES(?,?,?,?)",
+                       (version, canonical(payload), sha(payload), "test"))
+            sign_revision(db, version, sha(payload), version - 1, cls.key)
+            db.execute("INSERT INTO active_policy VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET version_id=excluded.version_id",
+                       (version,))
+        return export_active(cls.policy_db, cls.registry, cls.key.public_key())
+
+    def setUp(self):
+        with self.psycopg.connect(DSN, autocommit=True) as db:
+            db.execute("DROP SCHEMA IF EXISTS aegis CASCADE")
+        self.a = PGState(DSN, self.key.public_key(), self.audit_key)
+        self.a.provision()
+        self.b = PGState(DSN, self.key.public_key(), self.audit_key)
+
+    def activate(self, bundle=None):
+        self.a.install(bundle or self.bundle1)
+
+    def test_publication_is_shared_and_linear(self):
+        self.activate()
+        self.assertEqual(self.b.status()["version"], 1)
+        with self.b.admission() as (version, registry, rules, deployment):
+            self.assertEqual(version, 1)
+            self.assertEqual(registry, self.registry)
+            self.assertEqual([r["action"] for _, r in rules], ["target__read", "target__write"])
+            self.assertEqual(validate_manifest(deployment), self.registry)
+        self.a.install(self.bundle2)
+        self.assertEqual(self.b.status()["version"], 2)
+        with self.assertRaises(ValueError):
+            self.a.install(self.bundle1)  # never activate an older revision
+        history = self.b.history()
+        self.assertEqual([(h["version"], h["active"]) for h in history], [(2, True), (1, False)])
+
+    def test_approval_is_consumed_exactly_once_across_instances(self):
+        self.activate()
+        action, args = "target__write", {"note": "reviewed"}
+        with self.a.admission() as (version, _, _, _):
+            with self.a.admission("alice", version, action, args) as (_, ticket, _, enqueue):
+                self.assertIsNone(ticket)
+                request_id = enqueue({"subject": "alice", "request_approved": False})
+        self.assertEqual(self.b.pending()[0]["id"], request_id)
+        self.b.review(request_id, 1, "operator", True, ttl=60)
+        outcomes = []
+
+        def consume(state):
+            try:
+                with state.admission() as (version, _, _, _):
+                    with state.admission("alice", version, action, args) as (_, ticket, consume_ticket, _):
+                        if ticket is None:
+                            raise ValueError("approval already consumed")
+                        consume_ticket()
+                outcomes.append("consumed")
+            except Exception as exc:
+                outcomes.append(type(exc).__name__)
+        threads = [threading.Thread(target=consume, args=(s,)) for s in (self.a, self.b)]
+        for t in threads: t.start()
+        for t in threads: t.join(timeout=20)
+        self.assertEqual(sorted(outcomes), ["ValueError", "consumed"])
+        with self.a.admission() as (version, _, _, _):
+            with self.a.admission("alice", version, action, args) as (_, ticket, _, _):
+                self.assertIsNone(ticket)  # a consumed approval is never reissued
+
+    def test_pause_is_shared_and_blocks_consumption(self):
+        self.activate()
+        state = self.a.set_pause(True, 0, "operator", "incident drill")
+        self.assertTrue(state["paused"])
+        self.assertTrue(self.b.status()["paused"])
+        with self.b.admission() as (version, _, _, _):
+            with self.b.admission("alice", version, "target__read", {"amount": 1}) as (control, ticket, _, _):
+                self.assertTrue(control["paused"])
+                self.assertIsNone(ticket)
+        with self.assertRaises(ValueError):
+            self.a.set_pause(False, 0, "operator", "stale revision")
+        self.assertFalse(self.b.set_pause(False, 1, "operator", "resolved")["paused"])
+
+    def test_temporal_counts_and_audit_are_shared(self):
+        self.activate()
+        self.a.record("event-1", 1, "target__read", {"amount": 1}, "ALLOW", "allowed", subject="alice")
+        self.a.record("event-2", 1, "target__read", {"amount": 2}, "DENY", "denied", subject="alice")
+        with self.b.admission() as (_, _, _, _):
+            self.assertEqual(self.b.recent("alice", "target__read", 60), 1)
+            self.assertEqual(self.b.recent("alice", None, 60), 1)
+        self.assertEqual(self.b.recent_decisions()[0]["id"], "event-2")
+        self.assertEqual(self.a.verify_audit()["events"], self.b.verify_audit()["events"])
+
+    def test_audit_tampering_is_detected(self):
+        self.activate()
+        with self.psycopg.connect(DSN) as db, db:
+            db.execute("UPDATE aegis.audit_events SET payload = '{}' WHERE seq = 1")
+        with self.assertRaises(ValueError):
+            self.b.verify_audit()
+
+    def test_interrupted_publication_rolls_back(self):
+        self.activate()
+        original = self.a._append
+        self.a._append = lambda db, event: (_ for _ in ()).throw(RuntimeError("injected interruption"))
+        try:
+            with self.assertRaises(RuntimeError):
+                self.a.install(self.bundle2)
+        finally:
+            self.a._append = original
+        self.assertEqual(self.b.status()["version"], 1)
+        with self.a.transaction() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM aegis.revisions").fetchone()[0], 1)
+
+    def test_connection_loss_never_persists_partial_admission(self):
+        self.activate()
+        killer = self.psycopg.connect(DSN, autocommit=True)
+        try:
+            with self.assertRaises(self.psycopg.Error):
+                with self.a.transaction() as db:
+                    self.a.record("lost-event", 1, "target__read", {"amount": 1}, "ALLOW", "allowed", subject="alice")
+                    killer.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                                   "WHERE datname = current_database() AND pid <> pg_backend_pid()")
+                    db.execute("SELECT 1")
+        finally:
+            killer.close()
+        with self.a.transaction() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM aegis.decisions").fetchone()[0], 0)
+        # Only the publication event survives; the lost admission left no trace.
+        self.assertGreaterEqual(self.a.verify_audit()["events"], 1)
+
+    def test_revocation_is_explicit_and_audited(self):
+        self.activate()
+        action, args = "target__write", {"note": "x"}
+        with self.a.admission() as (version, _, _, _):
+            with self.a.admission("alice", version, action, args) as (_, _, _, enqueue):
+                request_id = enqueue({"subject": "alice", "request_approved": False})
+        self.a.review(request_id, 1, "operator", True, ttl=60)
+        with self.a.transaction() as db:
+            ticket = db.execute("SELECT id FROM aegis.approvals WHERE state='issued'").fetchone()[0]
+        self.assertTrue(self.b.revoke(ticket))
+        self.assertFalse(self.b.revoke(ticket))
+        with self.a.admission() as (version, _, _, _):
+            with self.a.admission("alice", version, action, args) as (_, consumed, _, _):
+                self.assertIsNone(consumed)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -18,9 +18,9 @@ def substitute(node,prefix):
     # Nested quantifiers use an inner item binding only in their own predicate.
     result={}
     for k,v in node.items():
-        if k in ("field","count","sum") and isinstance(v,str) and (v=="item" or v.startswith("item.")):
+        if k in ("field","count","sum","min","max","avg") and isinstance(v,str) and (v=="item" or v.startswith("item.")):
             result[k]=prefix+v[4:]
-        elif node.get("op") in ("all","any") and k=="condition": result[k]=v
+        elif node.get("op") in ("all","any","none") and k=="condition": result[k]=v
         else: result[k]=substitute(v,prefix)
     return result
 
@@ -32,22 +32,24 @@ def expand(expr,plan):
         if type(e) is bool: return e
         require(isinstance(e,dict),"invalid predicate")
         op=e.get("op")
-        if op in ("all","any"):
+        if op in ("all","any","none"):
             require(set(e)=={"op","field","condition"} and e["field"] in plan.nodes,"invalid quantifier")
             path=e["field"];s,_,_=plan.nodes[path]
             require(s["type"]=="array","quantifier requires array")
-            n=s["maxItems"]
+            n=s["maxItems"];quant="any" if op=="none" else op
             # Empty but nullable/missing array still gives unknown.
             if n==0:
-                return {"op":"eq" if op=="all" else "ne","left":{"field":path+".__count"},"right":{"value":0}}
+                out={"op":"eq" if quant=="all" else "ne","left":{"field":path+".__count"},"right":{"value":0}}
+                return {"op":"not","arg":out} if op=="none" else out
             result=[]
             for i in range(n):
                 present={"op":"gt","left":{"field":path+".__count"},"right":{"value":i}}
                 p=rec(substitute(e["condition"],path+"."+str(i)),depth+1)
-                result.append({"op":"or","args":[{"op":"not","arg":present},p]} if op=="all"
+                result.append({"op":"or","args":[{"op":"not","arg":present},p]} if quant=="all"
                     else {"op":"and","args":[present,p]})
-            combined={"op":"and" if op=="all" else "or","args":result} if len(result)>1 else result[0]
-            return {"op":"when_known","field":path+".__count","condition":combined}
+            combined={"op":"and" if quant=="all" else "or","args":result} if len(result)>1 else result[0]
+            out={"op":"when_known","field":path+".__count","condition":combined}
+            return {"op":"not","arg":out} if op=="none" else out
         if op=="exists":
             require(set(e)=={"op","field"} and e["field"] in plan.nodes,"invalid exists")
             _,guards,_=plan.nodes[e["field"]]
@@ -77,15 +79,16 @@ def term_type(t,plan):
     if "length" in t:
         require(term_type(t["length"],plan)=="string","length requires string")
         return "integer"
-    if "count" in t or "sum" in t:
-        op=next(iter(t));path=t[op]
+    op=next(iter(t))
+    if op in ("count","sum","min","max","avg"):
+        path=t[op]
         require(isinstance(path,str) and path in plan.nodes,"unknown collection")
         spec=plan.nodes[path][0]
         require(spec["type"]=="array","expected array")
         if op=="count": return "integer"
         child=spec["items"]
-        require(child["type"] in ("integer","number") and not child.get("nullable"),"sum requires nonnullable numeric elements")
-        return child["type"]
+        require(child["type"] in ("integer","number") and not child.get("nullable"),"numeric aggregate requires nonnullable numeric elements")
+        return "number" if op=="avg" else child["type"]
     raise ValueError("unknown term operator")
 
 def validate(e,plan):
@@ -103,9 +106,20 @@ def validate(e,plan):
         elif op=="present":
             require(set(p)=={"op","field"} and p["field"] in plan.nodes,"invalid presence")
         elif op=="in":
-            require(set(p)=={"op","left","values"} and isinstance(p["values"],list) and 0<len(p["values"])<=MAX_SYMBOLS,"invalid membership")
+            require(set(p) in ({"op","left","values"},{"op","left","right"}),"invalid membership")
             a=term_type(p["left"],plan)
-            require(all(compatible(a,term_type({"value":v},plan)) for v in p["values"]),"membership type mismatch")
+            if "values" in p:
+                require(isinstance(p["values"],list) and 0<len(p["values"])<=MAX_SYMBOLS,"invalid membership")
+                require(all(compatible(a,term_type({"value":v},plan)) for v in p["values"]),"membership type mismatch")
+            else:
+                r=p["right"]
+                require(isinstance(r,dict) and set(r)=={"field"} and r["field"] in plan.nodes
+                        and plan.nodes[r["field"]][0]["type"]=="array","membership requires an array field")
+                require(compatible(a,plan.nodes[r["field"]][0]["items"]["type"]),"membership type mismatch")
+        elif op=="has_key":
+            require(set(p)=={"op","field","key"} and p["field"] in plan.maps,"invalid key predicate")
+            from schema_tree import validate_node
+            validate_node(plan.maps[p["field"]]["propertyNames"],p["key"])
         elif op=="matches":
             require(set(p)=={"op","left","right"} and term_type(p["left"],plan)=="string"
                     and isinstance(p["right"],dict) and set(p["right"])=={"value"},"regex requires a string and constant pattern")
@@ -118,7 +132,10 @@ def validate(e,plan):
             a,b=term_type(p["left"],plan),term_type(p["right"],plan)
             require(compatible(a,b),"comparison type mismatch")
             if op in STRING_OPS: require(a==b=="string","string operator requires strings")
-            elif op not in ("eq","ne"):require({a,b}<={"integer","number"},"ordered comparison requires numbers")
+            elif op not in ("eq","ne"):
+                # Ordered strings are code-point order: exact for ISO-8601
+                # timestamps and Z3's str.<, but not locale-aware collation.
+                require({a,b}<={"integer","number"} or a==b=="string","ordered comparison requires numbers or strings")
         else: raise ValueError("unsupported operator")
     visit(e)
     return e
@@ -140,7 +157,13 @@ def concrete(e,plan,values):
         count=term({"field":path+".__count"})
         if count is None:return None
         if op=="count":return count
-        return sum((term({"field":path+"."+str(i)}) for i in range(int(count))),Decimal(0))
+        items=[term({"field":path+"."+str(i)}) for i in range(int(count))]
+        if any(v is None for v in items):return None
+        if op=="sum":return sum(items,Decimal(0))
+        if op=="min":return min(items) if items else None
+        if op=="max":return max(items) if items else None
+        from fractions import Fraction
+        return sum((Fraction(v) for v in items),Fraction(0))/int(count) if count else None
     def visit(p):
         if type(p) is bool:return p
         op=p["op"]
@@ -157,9 +180,17 @@ def concrete(e,plan,values):
             v=[visit(x) for x in p["args"]]
             if op=="and":return False if False in v else None if None in v else True
             return True if True in v else None if None in v else False
+        if op=="has_key":
+            path=p["field"];count_path=path+".__count"
+            if not plan.known(count_path,values):return None
+            return any(values[path+"."+str(i)+".key"]==p["key"] for i in range(int(values[count_path])))
         a=term(p["left"])
         if a is None:return None
-        if op=="in":return any(a==term({"value":v}) for v in p["values"])
+        if op=="in":
+            if "values" in p:return any(a==term({"value":v}) for v in p["values"])
+            path=p["right"]["field"];count_path=path+".__count"
+            if not plan.known(count_path,values):return None
+            return any(term({"field":path+"."+str(i)})==a for i in range(int(values[count_path])))
         if op=="matches":
             from formal_regex import matches
             return matches(a,p["right"]["value"])
@@ -183,7 +214,18 @@ def symbolic(e,plan,symbols,literal):
         count,known=term({"field":path+".__count"})
         if op=="count":return count,known
         n=plan.nodes[path][0]["maxItems"]
-        return z3.Sum(*[z3.If(count>i,symbols[path+"."+str(i)],0) for i in range(n)]) if n else z3.IntVal(0),known
+        items=[symbols[path+"."+str(i)] for i in range(n)]
+        if op=="sum":
+            return (z3.Sum(*[z3.If(count>i,items[i],0) for i in range(n)]) if n else z3.IntVal(0)),known
+        if op=="avg":
+            total=z3.Sum(*[z3.If(count>i,items[i],0) for i in range(n)]) if n else z3.IntVal(0)
+            return z3.ToReal(total)/z3.ToReal(count),z3.And(known,count>0)
+        # min/max fold over active items only; count>0 makes it defined.
+        expr=items[0]
+        for i in range(1,n):
+            better=items[i]<expr if op=="min" else items[i]>expr
+            expr=z3.If(count>i,z3.If(better,items[i],expr),expr)
+        return expr,z3.And(known,count>0)
     def visit(p):
         if type(p) is bool:return z3.BoolVal(p),z3.BoolVal(not p)
         op=p["op"]
@@ -205,10 +247,20 @@ def symbolic(e,plan,symbols,literal):
             pairs=[visit(x) for x in p["args"]]
             ts,fs=zip(*pairs)
             return (z3.And(*ts),z3.Or(*fs)) if op=="and" else (z3.Or(*ts),z3.And(*fs))
+        if op=="has_key":
+            path=p["field"];count=symbols[path+".__count"];known=guards(plan.slots[path+".__count"][1])
+            result=z3.Or(*[z3.And(count>i,symbols[path+"."+str(i)+".key"]==literal(p["key"]))
+                           for i in range(plan.maps[path]["maxProperties"])])
+            return z3.And(known,result),z3.And(known,z3.Not(result))
         a,known=term(p["left"])
         if op=="matches":
             from formal_regex import symbolic as regex_symbolic
             result=z3.InRe(a,regex_symbolic(p["right"]["value"]))
+        elif op=="in" and "right" in p:
+            path=p["right"]["field"];count=symbols[path+".__count"]
+            known=z3.And(known,guards(plan.slots[path+".__count"][1]))
+            result=z3.Or(*[z3.And(count>i,a==symbols[path+"."+str(i)])
+                           for i in range(plan.nodes[path][0]["maxItems"])])
         elif op=="in":result=z3.Or(*[a==literal(v) for v in p["values"]])
         else:
             b,g=term(p["right"]);known=z3.And(known,g)
@@ -231,5 +283,6 @@ def render(e):
         if "field" in x:return x["field"]
         if "value" in x:return canonical(x["value"])
         k,v=next(iter(x.items()));return k.upper()+"("+(t(v) if isinstance(v,dict) else v)+")"
-    if op=="in":return t(e["left"])+" IN "+canonical(e["values"])
+    if op=="has_key":return "HAS_KEY("+e["field"]+", "+canonical(e["key"])+")"
+    if op=="in":return t(e["left"])+" IN "+(canonical(e["values"]) if "values" in e else t(e["right"]))
     return t(e["left"])+" "+{"eq":"==","ne":"!=","lt":"<","le":"<=","gt":">","ge":">="}.get(op,op.upper())+" "+t(e["right"])

@@ -66,12 +66,15 @@ class RestIngress:
             need(len(types)==1 and types[0].split(b";")[0].strip().lower()==b"application/json","JSON required")
             need(not headers.get(b"content-encoding"),"encoded requests unsupported")
             data=bytearray()
-            while True:
-                event=await asyncio.wait_for(receive(),timeout=5)
-                need(event.get("type")=="http.request","request disconnected")
-                data.extend(event.get("body",b""))
-                need(len(data)<=length,"body exceeds declared length")
-                if not event.get("more_body",False): break
+            # Per-read timeout alone permits an endless trickle. Bound the
+            # whole legacy 128 KiB read with a total deadline.
+            async with asyncio.timeout(30):
+                while True:
+                    event=await asyncio.wait_for(receive(),timeout=5)
+                    need(event.get("type")=="http.request","request disconnected")
+                    data.extend(event.get("body",b""))
+                    need(len(data)<=length,"body exceeds declared length")
+                    if not event.get("more_body",False): break
             need(len(data)==length,"body length mismatch")
             args=strict_json(data.decode("utf-8"))
             need(isinstance(args,dict),"JSON object required")

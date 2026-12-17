@@ -119,7 +119,13 @@ def validate_values(spec,values):
 def field_types(registry,action):
     from schema_tree import layout
     need(action in registry["tools"],"unknown action")
-    return layout(registry,action).types()
+    plan=layout(registry,action)
+    types=plan.types()
+    # Collection fields are terms for membership/in tests even though they
+    # own no scalar slot of their own.
+    for path,(spec,_,_) in plan.nodes.items():
+        if spec["type"]=="array":types.setdefault(path,"array")
+    return types
 
 def compatible(a, b):
     return a == b or {a,b} <= {"integer", "number"}

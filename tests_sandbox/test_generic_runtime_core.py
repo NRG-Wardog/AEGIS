@@ -46,8 +46,12 @@ class RuntimeCore(unittest.TestCase):
     def test_type_checker_rejects_unknown_and_mismatched_fields(self):
         for condition in [{"op":"eq","left":{"field":"arg.missing"},"right":{"value":1}},
                           {"op":"eq","left":{"field":"arg.amount"},"right":{"value":"1"}},
-                          {"op":"lt","left":{"field":"arg.destination"},"right":{"value":"internal"}},
+                          {"op":"lt","left":{"field":"arg.destination"},"right":{"value":1}},
                           {"op":"execute","args":[]}]:
             with self.assertRaises(ValueError):
                 validate_rule({"effect":"allow","action":"change_limit","condition":condition},self.registry)
+        # Ordered string comparison is supported (code-point order, exact for
+        # ISO-8601); a mixed string/number ordering stays rejected.
+        validate_rule({"effect":"allow","action":"change_limit",
+                       "condition":{"op":"lt","left":{"field":"arg.destination"},"right":{"value":"internal"}}},self.registry)
 if __name__=="__main__": unittest.main()

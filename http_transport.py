@@ -45,7 +45,10 @@ class HTTPUpstream:
         async with self.client.stream(c["method"],self.origin+path,**kwargs) as r:
             need(200<=r.status_code<=599 and not 300<=r.status_code<400,"unsupported upstream status")
             need(r.headers.get("content-encoding","identity").lower()=="identity","encoded response unsupported")
-            safe={k:v for k,v in r.headers.items() if k in SAFE_RESPONSE_HEADERS}
+            # HEAD must describe the GET representation; the body is still
+            # suppressed by the ingress.
+            allowed=SAFE_RESPONSE_HEADERS|({"content-length","content-range"} if c["method"]=="HEAD" else set())
+            safe={k:v for k,v in r.headers.items() if k in allowed}
             limit=MAX_RESPONSE_BYTES if respond else MAX_BUFFERED_RESPONSE_BYTES
             declared=r.headers.get("content-length")
             if declared is not None and limit and c["method"]!="HEAD":
@@ -80,25 +83,47 @@ class HTTPIngress:
         method=scope.get("method","")
         if method not in METHODS:
             return await JSONResponse({"error":"unsupported HTTP method"},status_code=405)(scope,receive,send)
+        from bandwidth import TransportLimited,TransportUnavailable
         try:
             payload=await stage(receive,headers)
         except PayloadLimit:
             return await JSONResponse({"error":"request exceeds configured resource budget"},status_code=413)(scope,receive,send)
+        except TransportLimited:
+            return await JSONResponse({"error":"transport rate limited"},status_code=429,
+                headers={"Retry-After":"1"})(scope,receive,send)
+        except TransportUnavailable:
+            return await JSONResponse({"error":"transport pacing unavailable"},status_code=503)(scope,receive,send)
         except (ValueError,TypeError,UnicodeError,TimeoutError,OSError):
             return await JSONResponse({"error":"invalid HTTP request"},status_code=400)(scope,receive,send)
-        started=False
+        started=False;aborted=False
         async def respond(status,headers,chunks):
-            nonlocal started
+            nonlocal started,aborted
             raw=[(k.lower().encode("ascii"),v.encode("latin-1")) for k,v in response_headers(headers,"allow").items()]
             started=True
             await send({"type":"http.response.start","status":status,"headers":raw})
-            if method!="HEAD" and status not in (204,205):
+            if method=="HEAD" or status in (204,205):return
+            disconnected=asyncio.Event()
+            async def watch():
+                # The request body is fully staged, so this is the only reader.
+                while True:
+                    message=await receive()
+                    if message["type"]=="http.disconnect":
+                        disconnected.set();return
+            watcher=asyncio.create_task(watch())
+            try:
                 async for chunk in chunks:
+                    if disconnected.is_set():break
                     await send({"type":"http.response.body","body":chunk,"more_body":True})
+            finally:
+                watcher.cancel()
+                try:await watcher
+                except asyncio.CancelledError:pass
+                if disconnected.is_set():aborted=True
         with payload:
             request=HTTPRequest(method,scope["path"],scope.get("query_string",b""),headers,payload)
             result=await proxy.call_http(request,respond=respond)
             if started:
+                if aborted:return
                 if not isinstance(result,HTTPResult):
                     # Status already committed. Abort; never emit a false success
                     # or a second response after a partial downstream stream.

@@ -54,7 +54,7 @@ class ConditionParser:
         if kind in ("string","number"): return {"value":json.loads(v)}
         if v.lower() in ("true","false"): return {"value":v.lower()=="true"}
         if kind!="word": raise ValueError("invalid term")
-        if v.lower() in ("count","sum","length") and self.accept("("):
+        if v.lower() in ("count","sum","length","min","max","avg") and self.accept("("):
             if v.lower()=="length": result={"length":self.term()}
             else:
                 k,path=self.take()
@@ -75,7 +75,7 @@ class ConditionParser:
             out=self.disjunction(depth+1)
             self.expect(")")
             return out
-        if self.peek() in ("all","any","exists","is_null"):
+        if self.peek() in ("all","any","none","exists","is_null"):
             _,op=self.take();op=op.lower()
             self.expect("(");kind,path=self.take()
             if kind!="word":raise ValueError("expected path")
@@ -88,13 +88,23 @@ class ConditionParser:
             finally: self.item_scope-=1
             self.expect(")")
             return {"op":op,"field":path,"condition":condition}
+        if self.accept("has_key"):
+            self.expect("(")
+            kind,path=self.take()
+            if kind!="word":raise ValueError("expected path")
+            path=path if path.startswith(("arg.","ctx.","item.")) else "arg."+path
+            self.expect(",");key=self.term()
+            if "value" not in key:raise ValueError("literal dictionary key required")
+            self.expect(")")
+            return {"op":"has_key","field":path,"key":key["value"]}
         left=self.term()
         op=self.peek()
         if op in ("contains","starts_with","ends_with","matches"):
             self.take();return {"op":op,"left":left,"right":self.term()}
         if op=="in":
             self.take()
-            self.expect("[")
+            if not self.accept("["):
+                return {"op":"in","left":left,"right":self.term()}
             values=[]
             while True:
                 v=self.term()
@@ -164,8 +174,8 @@ def model_parse(source,registry,client,answers,timeout=20):
         "allow_only both grants and restricts all other grants for the action; require never grants. "
         "condition=boolean or {op:and|or,args:[conditions]} or {op:not,arg:condition} or "
         "{op:eq|ne|lt|le|gt|ge,left:term,right:term} or {op:in,left:term,values:[literals]}. "
-        "term={field:\'arg.NAME\' or \'ctx.NAME\'} or {value:primitive}; nested paths allowed; heterogeneous alternatives use as_string/as_integer/as_object etc. and exists(path.as_TYPE) to test the branch; {count:arrayPath}, {sum:numericArrayPath}, {length:term}. "
-        "Additional predicates: {op:exists,field:path}; {op:all|any,field:arrayPath,condition:predicate using item or item.field}; contains|starts_with|ends_with|matches with left/right terms; matches requires a constant regular-language pattern; {op:is_null,field:path}. "
+        "term={field:\'arg.NAME\' or \'ctx.NAME\'} or {value:primitive}; nested paths allowed; heterogeneous alternatives use as_string/as_integer/as_object etc. and exists(path.as_TYPE) to test the branch; {count:arrayPath}, {sum|min|max|avg:numericArrayPath}, {length:term}. "
+        "Additional predicates: {op:exists,field:path}; {op:all|any|none,field:arrayPath,condition:predicate using item or item.field}; contains|starts_with|ends_with|matches with left/right terms; matches requires a constant regular-language pattern; {op:is_null,field:path}; {op:in,left:term,right:{field:arrayPath}} for collection membership; {op:has_key,field:mapPath,key:literal} for dictionary keys. Ordered comparisons work on numbers and strings. "
         "Never invent actions, fields, values, permissions or omit conditions. A rule must cover the entire clause. "
         "If one clause requires multiple rules, ask the author to split it by returning no candidates.")
     data=strict_json(client.chat([{"role":"system","content":instruction},

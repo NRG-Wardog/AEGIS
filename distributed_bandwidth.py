@@ -6,6 +6,7 @@ This controls transport throughput, not policy approval state.
 """
 import asyncio
 import re
+from pathlib import Path
 from generic_policy import need
 SCRIPT="""
 local rate = tonumber(ARGV[1])
@@ -30,10 +31,13 @@ class RedisPacer:
         self.client,self.key,self.rate,self.sleep=client,key,rate,sleep
         self.max_wait=max_wait_seconds*1000000
     async def charge(self,n):
+        from bandwidth import TransportLimited,TransportUnavailable
         if not self.rate or not n:return
         need(type(n) is int and 0<n<=10**9,"invalid transport chunk")
         try:wait=await self.client.eval(SCRIPT,1,self.key,self.rate,n,self.max_wait)
-        except Exception as exc:raise ValueError("shared bandwidth authority unavailable") from exc
+        except Exception as exc:raise TransportUnavailable("shared bandwidth authority unavailable") from exc
+        if wait==-1:raise TransportLimited("shared bandwidth budget exhausted")
+        need(wait!=-2,"shared bandwidth rate mismatch")
         need(type(wait) is int and 0<=wait<=self.max_wait,"shared bandwidth reservation rejected")
         if wait:await self.sleep(wait/1000000)
 
@@ -48,8 +52,10 @@ async def configured(ingress,egress):
     need(u.scheme=="rediss" and bool(u.hostname) and not u.query and not u.fragment,"shared Redis requires TLS")
     ns=os.environ.get("AEGIS_BANDWIDTH_NAMESPACE","aegis")
     need(re.fullmatch(r"[A-Za-z0-9_-]{1,64}",ns),"invalid bandwidth namespace")
+    ca=os.environ.get("AEGIS_BANDWIDTH_CA_FILE","")
+    need(not ca or Path(ca).is_file(),"configured bandwidth CA file missing")
     client=Redis.from_url(url,socket_connect_timeout=3,socket_timeout=3,ssl_cert_reqs="required",
-                          ssl_check_hostname=True,decode_responses=False)
+                          ssl_check_hostname=True,ssl_ca_certs=ca or None,decode_responses=False)
     try:await client.ping()
     except BaseException:
         await client.aclose();raise

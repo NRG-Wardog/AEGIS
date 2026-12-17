@@ -14,7 +14,7 @@ CORE=["-m","unittest","tests_sandbox.test_custody","tests_sandbox.test_authority
       "tests_sandbox.test_audit_chain","tests_sandbox.test_operations","tests_sandbox.test_deployment_state",
       "tests_sandbox.test_source_coverage","tests_sandbox.test_audit_view","tests_sandbox.test_generic_runtime_core",
       "tests_sandbox.test_dynamic_adapters","tests_sandbox.test_rest_registry","tests_sandbox.test_http_contract",
-      "tests_sandbox.test_structured_policy","tests_sandbox.test_payload_codecs","tests_sandbox.test_auth_providers","tests_sandbox.test_formal_regex","tests_sandbox.test_schema_composition","tests_sandbox.test_provider_extensions","tests_sandbox.test_bounded_maps","tests_sandbox.test_websocket_transport","tests_sandbox.test_structured_composition","tests_sandbox.test_xml_mapping","tests_sandbox.test_distributed_bandwidth","tests_sandbox.test_schema_union","-v"]
+      "tests_sandbox.test_structured_policy","tests_sandbox.test_payload_codecs","tests_sandbox.test_auth_providers","tests_sandbox.test_formal_regex","tests_sandbox.test_schema_composition","tests_sandbox.test_provider_extensions","tests_sandbox.test_bounded_maps","tests_sandbox.test_websocket_transport","tests_sandbox.test_structured_composition","tests_sandbox.test_xml_mapping","tests_sandbox.test_distributed_bandwidth","tests_sandbox.test_schema_union","tests_sandbox.test_operator_extensions","-v"]
 LANES=[
     ("security_core",CORE,120),
     ("chatbot_compiler",["-m","unittest","discover","-s","chatbot/tests","-v"],240),
@@ -29,6 +29,10 @@ LANES=[
     ("mcp_portable_catalog",["-m","unittest","tests_sandbox.test_control_catalog","-v"],120),
     ("mcp_http_live",["-m","unittest","tests_sandbox.test_http_live","-v"],240),
     ("mcp_dynamic_showcase",["-m","unittest","tests_sandbox.test_dynamic_showcase","-v"],360),
+    # These skip themselves unless disposable PostgreSQL/Redis are provisioned
+    # (tests_sandbox/pg_local.py, redis_local.py); a skip is recorded, not hidden.
+    ("shared_postgres",["-m","unittest","tests_sandbox.test_pg_state","tests_sandbox.test_pg_distributed","-v"],300),
+    ("shared_redis",["-m","unittest","tests_sandbox.test_redis_live","-v"],120),
 ]
 
 def git_info():
@@ -63,6 +67,7 @@ def main():
             continue
         print("RUN:",name,flush=True)
         start=time.monotonic()
+        skipped=0
         try:
             result=subprocess.run([sys.executable,*command],cwd=ROOT,timeout=limit,
                                   capture_output=True,text=True,encoding="utf-8",errors="replace")
@@ -70,12 +75,14 @@ def main():
             print(output,end="",flush=True)
             status="PASS" if result.returncode==0 else "FAIL"
             code=result.returncode
+            skipped=sum(int(n) for n in __import__("re").findall(r"skipped=(\d+)",output))
+
         except subprocess.TimeoutExpired as exc:
             status,code,output="TIMEOUT",None,str(exc)
         except OSError as exc:
             status,code,output="BLOCKED",None,type(exc).__name__
         report["lanes"].append({"name":name,"status":status,"command":command,
-            "returncode":code,"seconds":round(time.monotonic()-start,3),"output_tail":output[-16000:]})
+            "returncode":code,"seconds":round(time.monotonic()-start,3),"skipped":skipped,"output_tail":output[-16000:]})
     report["finished_at"]=dt.datetime.now(dt.timezone.utc).isoformat()
     after,dirty_after=git_info()
     report["revision_after"]=after

@@ -15,7 +15,7 @@ from mcp.types import Tool
 from action_registry import sha
 from generic_policy import need,validate_values
 from generic_mcp_gateway import Audit,error,build_server,serve_http
-from protocol_parser import parse_mcp, normalized, HTTPRequest
+from protocol_parser import parse_mcp, normalized, HTTPRequest, ClientError
 from http_transport import HTTPIngress, HTTPResult
 from dynamic_store import DynamicLive
 from dynamic_catalog import targets
@@ -131,6 +131,12 @@ class DynamicProxy:
                 try: self.audit.finish(event,"unknown")
                 except Exception: pass
             raise
+        except ClientError:
+            # Malformed or unmappable caller input is a 4xx, never a service
+            # outage. Nothing has been admitted at this point.
+            if not recorded:
+                self.denied_event(event,action or "<unknown>",version,"invalid_request",subject)
+            return reject(400,"invalid_request")
         except Exception:
             if admitted:
                 try: self.audit.finish(event,"unknown")

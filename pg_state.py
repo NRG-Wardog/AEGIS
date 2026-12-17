@@ -203,6 +203,28 @@ class PGState:
             return [{"id":r[0],"subject":r[1],"version":r[2],"action":r[3],"args":strict_json(r[4]),
                      "context":strict_json(r[5]),"created_ns":r[6],"expires_ns":r[7]} for r in rows]
 
+    def revoke(self,ticket):
+        need(isinstance(ticket,str) and len(ticket)==32,"invalid approval ticket")
+        with self.transaction() as db:
+            t=now_ns(db)
+            changed=db.execute("UPDATE aegis.approvals SET state='revoked' WHERE id=%s AND state='issued'",(ticket,)).rowcount
+            if changed:self._append(db,{"type":"revoke","approval":ticket,"time_ns":t})
+            return changed==1
+
+    def history(self,limit=50):
+        need(type(limit) is int and 1<=limit<=100,"invalid history limit")
+        with self.transaction() as db:
+            st=self._status(db)
+            rows=db.execute("SELECT version,parent,digest,installed_ns FROM aegis.revisions ORDER BY version DESC LIMIT %s",(limit,)).fetchall()
+            return [{"version":r[0],"parent":r[1],"digest":r[2],"installed_ns":r[3],"active":r[0]==st["version"]} for r in rows]
+
+    def recent_decisions(self,limit=50):
+        need(type(limit) is int and 1<=limit<=100,"invalid decision limit")
+        with self.transaction() as db:
+            rows=db.execute("""SELECT id,time_ns,version,action,outcome,reason,dispatch,subject,approval
+                FROM aegis.decisions ORDER BY time_ns DESC,id DESC LIMIT %s""",(limit,)).fetchall()
+            return [dict(zip(("id","time_ns","version","action","outcome","reason","dispatch","subject","approval"),r)) for r in rows]
+
     def review(self,rid,version,actor,approve,ttl=60):
         need(isinstance(rid,str) and len(rid)==32 and type(version) is int and type(approve) is bool
              and isinstance(actor,str) and 0<len(actor)<=128 and type(ttl) is int and 1<=ttl<=300,"invalid review")
@@ -281,7 +303,8 @@ def main():
     p.add_argument("--verify-key",required=True,type=Path)
     p.add_argument("--audit-key",required=True,type=Path)
     sub=p.add_subparsers(dest="command",required=True)
-    for k in ("init","status","pending","verify-audit"):sub.add_parser(k)
+    for k in ("init","status","pending","verify-audit","history","decisions"):sub.add_parser(k)
+    revoke=sub.add_parser("revoke");revoke.add_argument("ticket")
     install=sub.add_parser("install");install.add_argument("bundle",type=Path)
     review=sub.add_parser("review");review.add_argument("id");review.add_argument("--version",required=True,type=int)
     review.add_argument("--actor",required=True);review.add_argument("--decision",required=True,choices=("approve","reject"));review.add_argument("--ttl",type=int,default=60)
@@ -296,6 +319,9 @@ def main():
     elif a.command=="status":out=state.status()
     elif a.command=="pending":out=state.pending()
     elif a.command=="verify-audit":out=state.verify_audit()
+    elif a.command=="history":out=state.history()
+    elif a.command=="decisions":out=state.recent_decisions()
+    elif a.command=="revoke":out={"revoked":state.revoke(a.ticket)}
     elif a.command=="review":out=state.review(a.id,a.version,a.actor,a.decision=="approve",a.ttl)
     else:out=state.set_pause(a.command=="pause",a.expected,a.actor,a.reason)
     print(json.dumps(out,ensure_ascii=False))

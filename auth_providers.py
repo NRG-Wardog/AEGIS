@@ -120,43 +120,59 @@ def introspect(token,item):
     need(p is not None,"unmapped introspected principal")
     return p,claims["iat"]
 
+def _scheme(raw):
+    # RFC 7235 auth schemes are case-insensitive.
+    if not raw:return None,b""
+    head,_,rest=raw.partition(b" ")
+    return head.lower(),rest
+
 def authenticate(headers,scope,*,config=None,legacy_token="",legacy_subject="agent"):
     auth=headers.get(b"authorization",[])
     keys=headers.get(b"x-api-key",[])
     need(len(auth)<=1 and len(keys)<=1 and not (auth and keys),"ambiguous credentials")
     ip=(scope.get("client") or ("unknown",0))[0]
+    scheme,candidate=_scheme(auth[0] if auth else None)
+    if keys:scheme,candidate=b"x-api-key",keys[0]
     if config is None:
-        need(not keys and len(auth)==1 and hmac.compare_digest(auth[0],("Bearer "+legacy_token).encode()),"unauthorized")
+        need(not keys and scheme==b"bearer" and hmac.compare_digest(candidate,legacy_token.encode()),"unauthorized")
         return Identity(legacy_subject,"agent","bearer",ip)
     entries=auth_entries(config)
-    matches=[]
+    # Only verifiers compatible with the presented credential run. Remote
+    # introspection is attempted at most once, and only after no local
+    # verifier matched, so a bogus token cannot fan out to every provider.
+    local,remote=[],[]
     for item in entries:
+        kind=item["kind"]
+        if kind=="api_key":compatible=scheme==b"x-api-key"
+        elif kind=="basic":compatible=scheme==b"basic"
+        else:compatible=scheme==b"bearer"
+        if not compatible:continue
+        (remote if kind=="oauth2_introspection" else local).append(item)
+    matches=[]
+    for item in local:
         kind=item["kind"]
         try:
             issued=None
-            if kind in ("jwt_rs256","jwt_jwks","oauth2_introspection"):
-                if not auth or not auth[0].startswith(b"Bearer "):continue
-                verifier=introspect if kind=="oauth2_introspection" else _jwt
-                principal,issued=verifier(auth[0][7:].decode("ascii"),item)
+            if kind in ("jwt_rs256","jwt_jwks"):
+                principal,issued=_jwt(candidate.decode("ascii"),item)
             else:
-                if kind=="api_key":
-                    if not keys:continue
-                    candidate=keys[0]
-                elif kind=="bearer":
-                    if not auth or not auth[0].startswith(b"Bearer "):continue
-                    candidate=auth[0][7:]
-                else:
-                    if not auth or not auth[0].startswith(b"Basic "):continue
-                    candidate=base64.b64decode(auth[0][6:],validate=True)
+                raw=candidate if kind!="basic" else base64.b64decode(candidate,validate=True)
                 expected=read_secret(item["secret"])
                 if kind=="basic":expected=item["username"]+":"+expected
-                if not hmac.compare_digest(candidate,expected.encode("ascii")):continue
+                if not hmac.compare_digest(raw,expected.encode("ascii")):continue
                 principal=item
             matches.append(Identity(principal["subject"],principal["role"],kind,ip,issued))
         except Exception:
             continue
-    need(len(matches)==1,"unauthorized or ambiguous identity")
-    return matches[0]
+    need(len(matches)<=1,"ambiguous identity")
+    if matches:return matches[0]
+    for item in remote[:1]:
+        try:
+            principal,issued=introspect(candidate.decode("ascii"),item)
+            return Identity(principal["subject"],principal["role"],item["kind"],ip,issued)
+        except Exception:
+            continue
+    raise ValueError("unauthorized")
 
 def validate_backend_auth(a):
     need(isinstance(a,dict),"invalid backend auth")

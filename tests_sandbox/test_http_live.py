@@ -105,7 +105,7 @@ class LiveHTTP(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual([c[0] for c in calls],["GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS"])
                     for method,path,kw,status in [
                         ("GET","/v1/items/a?limit=10",{},403),
-                        ("GET","/v1/items/a?limit=1&limit=2",{},503),
+                        ("GET","/v1/items/a?limit=1&limit=2",{},400),
                         ("PUT","/v1/items/a",{"json":{"amount":100}},403),
                         ("PATCH","/v1/items/a",{"json":{"amount":1},"headers":{"x-tenant":"wrong"}},403),
                         ("DELETE","/v1/items/permanent",{},403),

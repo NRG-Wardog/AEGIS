@@ -43,7 +43,20 @@ def legacy_body(raw):
     need(isinstance(result,dict),"JSON object required")
     return result
 
+class ClientError(ValueError):
+    """Malformed or unmappable caller input, never an authority outage."""
+
 def normalized(request,registry,manifest):
+    # Any validation failure while decoding caller input is a client error;
+    # only catalog/authority failures may surface as service-unavailable.
+    try:
+        return _normalized(request,registry,manifest)
+    except ClientError:
+        raise
+    except ValueError as exc:
+        raise ClientError(str(exc)) from exc
+
+def _normalized(request,registry,manifest):
     parts=None
     if isinstance(request,MCPRequest):
         action,args=request.action,request.arguments

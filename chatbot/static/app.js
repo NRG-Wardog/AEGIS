@@ -132,6 +132,17 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 // ---------------------------------------------------------------- API
 
+async function refreshStatus() {
+  const target=$("deployment-status");
+  try {
+    const s=await api("/api/status");
+    target.replaceChildren(
+      el("span",{text:"Active policy: "+(s.active_version || "none")}),
+      el("span",{text:s.signed_authoring?"Signed authoring":"Unsigned development mode"}),
+      el("span",{text:"LLM: "+s.llm_status}),
+      s.catalog_size!==null ? el("span",{text:s.catalog_size+" registered actions"}) : null);
+  } catch (_) {target.textContent="Policy status unavailable";}
+}
 async function api(path, body) {
   const options = body === undefined ? {} : {
     method: "POST",
@@ -331,6 +342,24 @@ function renderScenarios(numbers) {
       state.baselineVersion !== null ? el("p", {text: "Review against active policy version " + state.baselineVersion + "."}) : null,
       el("p", { text: "These synthetic cases are derived from the complete compiled policy with Z3. Choose the intended decision. If it differs from the gateway, revise the rule." })));
   const container = section.firstElementChild;
+  const progress=el("p", {class:"scenario-progress","aria-live":"polite"});
+  const filter=el("select", {"aria-label":"Filter scenarios"},
+    el("option",{value:"all",text:"All scenarios"}),
+    el("option",{value:"pending",text:"Unanswered"}),
+    el("option",{value:"mismatch",text:"Disagreements"}));
+  const rows=[];
+  function updateReview() {
+    const count=state.scenarios.filter(s=>state.expectations.has(s.id)).length;
+    const matches=state.scenarios.filter(s=>state.expectations.get(s.id)===s.outcome).length;
+    progress.textContent=count+" / "+state.scenarios.length+" reviewed · "+matches+" matching";
+    for(const [scenario,row] of rows) {
+      const value=state.expectations.get(scenario.id);
+      row.hidden=(filter.value==="pending" && value!==undefined) ||
+        (filter.value==="mismatch" && (value===undefined || value===scenario.outcome));
+    }
+  }
+  filter.addEventListener("change",updateReview);
+  container.append(el("div",{class:"review-toolbar"},progress,filter));
   for (const scenario of state.scenarios) {
     const answer = state.expectations.get(scenario.id);
     const feedback = el("p", { class: answer ? (answer === scenario.outcome ? "s-ok" : "s-bad") : "",
@@ -352,18 +381,22 @@ function renderScenarios(numbers) {
         (picked === scenario.outcome ? " Matches your intention." : " Does not match your intention.") :
         "Choose ALLOW or DENY to reveal the compiled decision.";
       renderActionBar(state.result.rules, state.result.policy_findings);
+      updateReview();
     });
-    container.append(el("div", { class: "card stack" },
+    const row=el("div", { class: "card stack" },
       el("b", { text: scenario.tool }),
       scenario.previous_outcome ? el("p", {text:"Previous policy: " + scenario.previous_outcome}) : null,
-      scenario.labels?.length ? el("p", {class:"prompt",text:scenario.labels.join(" · ")}) : null,
+      // The new decision and its diagnostic labels stay hidden until an answer is selected.
       el("ul", {}, scenario.context.map(item => el("li", { text: item.label + ": " + item.value }))),
       field, feedback,
       el("div", { class: "refs" }, scenario.rules.map(id => el("button", {
         type: "button", class: "ref", onclick: () => flashRule(id)
       }, "Rule " + numbers.get(id)))),
-      el("button", { type: "button", class: "btn btn-ghost", onclick: editDocument }, "Revise policy")));
+      el("button", { type: "button", class: "btn btn-ghost", onclick: editDocument }, "Revise policy"));
+    rows.push([scenario,row]);
+    container.append(row);
   }
+  updateReview();
   ui.findings.append(section);
 }
 
@@ -554,6 +587,7 @@ async function confirmAll() {
   render(CONFIRMED_MESSAGE);
   if (state.policyVersion !== null) ui.statusMessage.textContent =
     "Approved policy version " + state.policyVersion + " saved. The DB-backed gateway checks the active version on the next admission.";
+  refreshStatus();
   ui.exportButton.focus();
 }
 
@@ -607,6 +641,7 @@ async function init() {
       ui.compose.prepend(info);
     } catch (_) { /* legacy banking mode */ }
     $("greeting").textContent = data.message;
+    refreshStatus();
     $("modes").append(...Object.entries(data.modes).map(([name, mode]) =>
       el("span", { class: "mode" },
         el("span", { class: mode === "real" ? "dot real" : "dot" }),

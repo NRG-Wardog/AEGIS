@@ -175,8 +175,16 @@ class Proxy:
                     # admitted, an effect may finish after a policy update.
             except (OSError,sqlite3.Error,ValueError,TypeError,KeyError,AttributeError):
                 if self.audit is not None:
-                    try: self.audit.finish(event,"admission_failed")
-                    except sqlite3.Error: pass
+                    try:
+                        self.audit.finish(event,"admission_failed")
+                        # If admission failed before the normal decision event,
+                        # preserve a denied incident rather than silently dropping it.
+                        with closing(sqlite3.connect(self.audit.path,timeout=3)) as conn:
+                            exists=conn.execute("SELECT 1 FROM decisions WHERE id=?",(event,)).fetchone()
+                        if not exists:
+                            self.audit.record(event,None,name,{},"DENY","policy_or_context_unavailable",subject=self.subject)
+                    except (sqlite3.Error,ValueError,TypeError):
+                        pass
                 return error(503,"policy_or_context_unavailable")
             try:
                 result = await asyncio.wait_for(self.upstream.call_tool(name,arguments),timeout=15)
@@ -304,6 +312,9 @@ def main():
     args=parser.parse_args()
     if args.command and args.command[0]=="--": args.command=args.command[1:]
     if not args.command: parser.error("trusted backend command required")
+    state_paths=[p.resolve() for p in (args.db,args.watermark,args.audit,args.authority_db) if p is not None]
+    if len(state_paths)!=len(set(state_paths)):
+        parser.error("policy, audit, watermark and approval databases must be distinct")
     if args.production and not (args.verify_key and args.watermark and args.audit and args.audit_key):
         parser.error("production requires --verify-key, --watermark, --audit and --audit-key")
     if not 0<len(args.subject)<=128:

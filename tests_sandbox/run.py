@@ -16,9 +16,10 @@ def main():
         ["compiler_semantics_test.py"],
         ["sandbox_target_test.py"],
         ["formal_causality_test.py"],
+        ["-m","unittest","tests_sandbox.test_custody","tests_sandbox.test_authority","tests_sandbox.test_audit_chain","-v"],
     ]
     if not args.skip_mcp:
-        groups.append(["-m", "unittest", "discover", "-s", "tests_sandbox", "-p", "test_*.py", "-v"])
+        groups.append(["-m","unittest","tests_sandbox.test_mcp_e2e","tests_sandbox.test_generic_mcp","tests_sandbox.test_signed_mcp","-v"])
     failures = 0
     for group in groups:
         print("RUN:", " ".join(group), flush=True)

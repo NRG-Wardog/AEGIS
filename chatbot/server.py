@@ -102,7 +102,36 @@ def _check_choices(body: dict) -> list[dict]:
     return choices
 
 
+class LocalServer(ThreadingHTTPServer):
+    daemon_threads=True
+    request_queue_size=16
+    def __init__(self,*args,**kwargs):
+        self.slots=threading.BoundedSemaphore(12)
+        super().__init__(*args,**kwargs)
+    def process_request(self,request,address):
+        if not self.slots.acquire(False):
+            try:
+                request.settimeout(0.5)
+                request.sendall(b'HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request,address)
+        except BaseException:
+            self.slots.release()
+            raise
+    def process_request_thread(self,request,address):
+        try:
+            super().process_request_thread(request,address)
+        finally:
+            self.slots.release()
+
 class Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(8)
     server_version = "PolicyChatbot"
     sys_version = ""
 
@@ -317,7 +346,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def make_server(settings: Settings, port: int = DEFAULT_PORT, quiet: bool = False):
     os.environ["COMPILER_MODE"] = settings.compiler_mode  # read by adapter.compile_document
-    server = ThreadingHTTPServer((HOST, port), Handler)
+    server = LocalServer((HOST, port), Handler)
     server.settings = settings
     server.llm = LLM(settings)
     server.registry = None

@@ -61,6 +61,15 @@ class PayloadTests(unittest.TestCase):
         encoded=encode(r.binding["http_contract"],r.arguments,r.payload)
         self.assertEqual({k for k,_ in encoded["files"]},{"category","attachment"})
         with self.assertRaises(ValueError):self.decode("multipart/form-data; boundary="+boundary,schema,raw[:-8])
+    def test_file_array(self):
+        schema=object_schema({"attachments":{"type":"array","minItems":1,"maxItems":2,"items":{"type":"string","format":"binary"}}})
+        part=lambda name,data:(b'--abc123\r\nContent-Disposition: form-data; name="attachments"; filename="'+name+b'"\r\nContent-Type: application/octet-stream\r\n\r\n'+data+b'\r\n')
+        raw=part(b"a.zip",b"PK\x03\x04")+part(b"b.txt",b"hello")+b"--abc123--\r\n"
+        _,_,r=self.decode("multipart/form-data; boundary=abc123",schema,raw)
+        self.assertEqual([p["size_bytes"] for p in r.arguments["attachments"]],[4,5])
+        self.assertEqual(len(encode(r.binding["http_contract"],r.arguments,r.payload)["files"]),2)
+        with self.assertRaises(ValueError):
+            self.decode("multipart/form-data; boundary=abc123",schema,part(b"a",b"a")*3+b"--abc123--\r\n")
     def test_form_and_nested_json(self):
         schema=object_schema({"amounts":{"type":"array","items":{"type":"integer"},"maxItems":4},"memo":{"type":"string"}},["amounts"])
         _,_,r=self.decode("application/x-www-form-urlencoded",schema,b"amounts=1&amounts=2")

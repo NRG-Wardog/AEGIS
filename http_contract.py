@@ -89,7 +89,9 @@ def validate_contract(c):
     need(not root or len([f for f in fields.values() if f["in"]=="body"])==1,"root body field required")
     need(kind!="binary" or root and files==["file"],"invalid binary contract")
     for name in files:
-        need(strip_optional(fields[name]["schema"])==schema_field(file_schema()) and fields[name]["in"]=="body","invalid file metadata schema")
+        spec=strip_optional(fields[name]["schema"])
+        valid=spec==schema_field(file_schema()) or (kind=="multipart" and spec.get("type")=="array" and not spec.get("nullable") and spec["items"]==schema_field(file_schema()) and spec["minItems"]>=1)
+        need(valid and fields[name]["in"]=="body","invalid file metadata schema")
     need(isinstance(fields,dict) and len(fields)<=MAX_SCHEMA_FIELDS and type(c["body"]) is bool,"invalid HTTP fields")
     seen=set()
     for alias,f in fields.items():
@@ -198,6 +200,11 @@ def compile_contracts(doc,backend,context=None):
                         for field,fs in props.items():
                             if fs=={"type":"string","format":"binary"}:
                                 props[field]=file_schema();files.append(field)
+                            elif isinstance(fs,dict) and fs.get("type")=="array" and fs.get("items")=={"type":"string","format":"binary"}:
+                                need(set(fs)<={"type","items","minItems","maxItems","description","title"},"unsupported file array schema")
+                                # Repeated multipart fields cannot represent a present empty array.
+                                need(fs.get("minItems",1)>=1,"file array must have minItems >= 1")
+                                props[field]={**fs,"minItems":fs.get("minItems",1),"items":file_schema()};files.append(field)
                         schema["properties"]=props
                     for wire,field in object_schema(schema).items():
                         if kind in ("form","multipart") and wire not in files:

@@ -89,6 +89,8 @@ class DynamicProxy:
                 action,args,binding=req.action,req.arguments,req.binding
                 target=self.target(binding)
                 expected=manifest["registry"]["tools"][action]
+            from content_inspection import facts
+            measured=await facts(req.payload,reg["context"])
             async with asyncio.timeout(None if http else 35):
                 async with self.connector(target) as (upstream,catalog,paths):
                     need(catalog.get(binding["operation"])==expected,"upstream action schema changed")
@@ -99,7 +101,7 @@ class DynamicProxy:
                         need(current==version and active["bindings"].get(action)==binding,"deployment changed; retry request")
                         need(self.target(binding)==target,"target changed during admission")
                         allowed,reason,pending=authorize(registry,rules,current,subject,action,args,
-                            self.authority,self.audit,event,context=lambda:resolve(registry["context"],subject,action,args,self.audit,"http" if http else "mcp"))
+                            self.authority,self.audit,event,context=lambda:resolve(registry["context"],subject,action,args,self.audit,"http" if http else "mcp",measured=measured))
                         recorded=True
                         if not allowed: return reject(403,reason,**({"request_id":pending} if pending else {}))
                         admitted=True

@@ -128,7 +128,12 @@ def multipart(payload,boundary,specs,file_names):
         disposition,opts=parse_options_header(hdrs.get(b"content-disposition",b""))
         need(disposition==b"form-data" and set(opts) in ({b"name"},{b"name",b"filename"}),"invalid multipart disposition")
         name=opts[b"name"].decode("utf-8","strict")
-        need(name in specs and name not in output and len(output)<MAX_SCHEMA_FIELDS,"unknown or duplicate multipart field")
+        need(name in specs,"unknown multipart field")
+        repeated=name in file_names and specs[name]["type"]=="array"
+        if repeated:
+            need(len(output.get(name,[]))<specs[name]["maxItems"],"file array bound exceeded")
+        else:need(name not in output,"duplicate multipart field")
+        need(name in output or len(output)<MAX_SCHEMA_FIELDS,"multipart field budget exceeded")
         if name in file_names:
             need(b"filename" in opts,"file part requires filename")
             filename=opts[b"filename"].decode("utf-8","strict")
@@ -145,7 +150,10 @@ def multipart(payload,boundary,specs,file_names):
         need(current is not None and name is not None,"invalid part")
         current.seal()
         if name in file_names:
-            part=FilePart(current,filename,content_type);parts[name]=part;output[name]=part.facts()
+            part=FilePart(current,filename,content_type)
+            if specs[name]["type"]=="array":
+                parts.setdefault(name,[]).append(part);output.setdefault(name,[]).append(part.facts())
+            else:parts[name]=part;output[name]=part.facts()
         else:
             output[name]=scalar(current.read().decode("utf-8","strict"),specs[name]);current.close()
     def finish():
@@ -193,8 +201,14 @@ def encode(c,body,parts):
         items=[]
         for k,v in sorted(body.items()):
             if k in c.get("files",[]):
-                p=parts[k];need(p.facts()==v,"file payload identity mismatch")
-                p.spool.file.seek(0);items.append((k,(p.filename,p.spool.file,p.content_type)))
+                part=parts[k]
+                if isinstance(part,list):
+                    need(isinstance(v,list) and len(v)==len(part) and [p.facts() for p in part]==v,"file array identity mismatch")
+                    for p in part:
+                        p.spool.file.seek(0);items.append((k,(p.filename,p.spool.file,p.content_type)))
+                else:
+                    need(part.facts()==v,"file payload identity mismatch")
+                    part.spool.file.seek(0);items.append((k,(part.filename,part.spool.file,part.content_type)))
             else:items.append((k,(None,wire_scalar(v))))
         return {"files":items}
     if kind=="form":

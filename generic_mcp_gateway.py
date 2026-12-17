@@ -305,6 +305,9 @@ async def serve_http(app, args, proxy, *, rest_adapter=None):
                 return await original_receive()
             receive=replay
         await manager.handle_request(scope,receive,send)
+    from aegis_limits import INGRESS_BYTES_PER_SECOND,EGRESS_BYTES_PER_SECOND
+    from bandwidth import Pacer,middleware
+    boundary=middleware(boundary,Pacer(INGRESS_BYTES_PER_SECOND),Pacer(EGRESS_BYTES_PER_SECOND))
     config=uvicorn.Config(boundary,host=args.http_host,port=args.http_port,
         lifespan="off",access_log=False,limit_concurrency=MAX_CONNECTIONS,
         timeout_keep_alive=5,log_level="warning",proxy_headers=False,

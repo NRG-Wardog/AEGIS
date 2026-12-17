@@ -11,7 +11,7 @@ from generic_policy import validate_rule, need, decide
 from policy_store import active_snapshot
 from policy_custody import active_revision, assert_revision, create_signature_table, sign_revision, verify_revision
 
-def publish(path,document,result,registry,examples,expectations,*,expected_version=None,signer=None):
+def publish(path,document,result,registry,examples,expectations,*,expected_version=None,signer=None,author="local-operator"):
     from generic_smt import verify
     from policy_scenarios import check_expectations
     need(result["document_status"]=="ready" and result["rules"],"incomplete policy")
@@ -30,7 +30,8 @@ def publish(path,document,result,registry,examples,expectations,*,expected_versi
         f=e["fixture"]
         allowed,_=decide(registry,rules,f["action"],f["args"],f["context"])
         need(e["outcome"]==("ALLOW" if allowed else "DENY"),"scenario mismatch")
-    payload={"schema":2,"registry_sha256":sha(registry),"source_sha256":hashlib.sha256(document.encode()).hexdigest(),
+    need(isinstance(author,str) and 0<len(author)<=128,"invalid author")
+    payload={"schema":2,"author":author,"registry_sha256":sha(registry),"source_sha256":hashlib.sha256(document.encode()).hexdigest(),
              "document":document,"rules":rules,"findings":findings,"ignored":result["ignored"],
              "scenario_review":{"examples":examples,"expectations":expectations}}
     path=Path(path).resolve()
@@ -80,11 +81,11 @@ class GenericLive:
                     need(bool(rules) and len({rid for rid,_ in rules})==len(rules),"invalid rules")
                     need(not any(f["severity"]=="error" for f in payload["findings"]),"unverified bundle")
                     for _,r in rules: validate_rule(r,registry)
-                    if self.watermark is not None:
-                        self.watermark.observe(version,digest)
                     self._rules=rules
                     self._row=row
                     self._registry_digest=payload["registry_sha256"]
                 need(self._registry_digest==sha(registry),"registry mismatch")
+                if self.watermark is not None:
+                    self.watermark.observe(version,digest)
                 rules=self._rules
             yield version,rules

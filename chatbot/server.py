@@ -10,6 +10,9 @@ API (interface v2: the whole policy document goes to the compiler):
 """
 
 import argparse
+import base64
+import hmac
+import socket
 import json
 import os
 import sys
@@ -122,12 +125,29 @@ class Handler(BaseHTTPRequestHandler):
     def _send_json(self, status: int, payload: dict) -> None:
         self._send(status, json.dumps(payload).encode("utf-8"), "application/json")
 
+    def _check_author(self) -> bool:
+        token = self.server.author_token
+        if not token:
+            return True
+        headers=self.headers.get_all("Authorization",[])
+        expected="Basic "+base64.b64encode((self.server.author_name+":"+token).encode()).decode()
+        if len(headers)==1 and hmac.compare_digest(headers[0].encode(),expected.encode()):
+            return True
+        self.send_response(401)
+        self.send_header("WWW-Authenticate",'Basic realm="AEGIS Policy Studio"')
+        self.send_header("Content-Length","0")
+        self.send_header("Cache-Control","no-store")
+        self.end_headers()
+        return False
+
     def _check_host(self) -> None:
         # Blocks DNS-rebinding: only requests addressed to this local server are served.
         if self.headers.get("Host", "") not in self._origins():
             raise BadRequest(403, "forbidden host")
 
     def _read_json(self) -> dict:
+        if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length",[]))!=1:
+            raise BadRequest(400,"ambiguous request framing")
         origin = self.headers.get("Origin")
         if origin is not None and origin.removeprefix("http://") not in self._origins():
             raise BadRequest(403, "forbidden origin")
@@ -151,6 +171,10 @@ class Handler(BaseHTTPRequestHandler):
     def _handle(self, route) -> None:
         try:
             self._check_host()
+            if not self._check_author():
+                return
+            if self.headers.get("Sec-Fetch-Site") == "cross-site":
+                raise BadRequest(403,"cross-site request")
             route()
         except BadRequest as exc:
             self._send_json(exc.status, {"error": str(exc)})
@@ -217,7 +241,7 @@ class Handler(BaseHTTPRequestHandler):
                     from generic_store import publish
                     version = publish(self.server.policy_db, entry[1], entry[2], self.server.registry,
                                       entry[3], body["expectations"], expected_version=entry[4],
-                                      signer=self.server.policy_signer)
+                                      signer=self.server.policy_signer,author=self.server.author_name)
                 else:
                     from policy_store import publish
                     version = publish(self.server.policy_db, entry[1], entry[2],
@@ -295,6 +319,14 @@ def make_server(settings: Settings, port: int = DEFAULT_PORT, quiet: bool = Fals
     if signing_path and server.registry is None:
         server.server_close()
         raise ValueError("signed policy mode requires a generic registry")
+    server.author_name = os.environ.get("AEGIS_AUTHOR_NAME","operator")
+    server.author_token = os.environ.get("AEGIS_AUTHOR_TOKEN","")
+    if signing_path and (len(server.author_token)<24 or not server.author_token.isascii()):
+        server.server_close()
+        raise ValueError("signed authoring requires a strong AEGIS_AUTHOR_TOKEN")
+    if not server.author_name or ":" in server.author_name or len(server.author_name)>128:
+        server.server_close()
+        raise ValueError("invalid author identity")
     server.policy_signer = private_key(signing_path) if signing_path else None
     server.quiet = quiet
     return server

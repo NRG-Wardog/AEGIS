@@ -28,6 +28,7 @@ from generic_policy import load_registry, read_registry, decide, validate_values
 from generic_store import GenericLive
 from policy_custody import public_key, HighWater
 from request_authority import Authority
+import audit_chain
 
 async def catalog_for(session):
     from mcp.types import PaginatedRequestParams
@@ -61,9 +62,13 @@ def error(code, reason):
 
 class Audit:
     """Operator-owned local evidence. Arguments are identified by digest, not copied."""
-    def __init__(self,path):
+    def __init__(self,path,key=None):
         self.path=path
+        self.key=key
         with closing(sqlite3.connect(path,timeout=3)) as db,db:
+            if key is not None:
+                audit_chain.initialize(db)
+                audit_chain.verify(db,key)
             db.execute("""CREATE TABLE IF NOT EXISTS decisions (
                 id TEXT PRIMARY KEY, time_ns INTEGER NOT NULL, policy_version INTEGER,
                 action TEXT NOT NULL, request_digest TEXT NOT NULL, outcome TEXT NOT NULL,
@@ -75,13 +80,25 @@ class Audit:
                 db.execute("ALTER TABLE decisions ADD COLUMN approval TEXT")
     def record(self,event,version,name,args,outcome,reason,*,subject=None,approval=None):
         with closing(sqlite3.connect(self.path,timeout=3)) as db,db:
+            db.execute("BEGIN IMMEDIATE")
+            request_digest=(audit_chain.request_tag(self.key,subject,name,args) if self.key is not None
+                            else sha({"subject":subject,"action":name,"args":args}))
+            at=time.time_ns()
+            dispatch="admitted" if outcome=="ALLOW" else "not_dispatched"
             db.execute("""INSERT INTO decisions(id,time_ns,policy_version,action,request_digest,outcome,reason,dispatch,subject,approval)
                        VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                       (event,time.time_ns(),version,name,sha({"subject":subject,"action":name,"args":args}),outcome,reason,
-                        "admitted" if outcome=="ALLOW" else "not_dispatched",subject,approval))
+                       (event,at,version,name,request_digest,outcome,reason,dispatch,subject,approval))
+            if self.key is not None:
+                audit_chain.append(db,self.key,{"type":"decision","id":event,"time_ns":at,
+                    "version":version,"action":name,"request_digest":request_digest,"outcome":outcome,
+                    "reason":reason,"dispatch":dispatch,"subject":subject,"approval":approval})
     def finish(self,event,status):
         with closing(sqlite3.connect(self.path,timeout=3)) as db,db:
-            db.execute("UPDATE decisions SET dispatch=? WHERE id=?",(status,event))
+            db.execute("BEGIN IMMEDIATE")
+            changed=db.execute("UPDATE decisions SET dispatch=? WHERE id=?",(status,event)).rowcount
+            if changed and self.key is not None:
+                audit_chain.append(db,self.key,{"type":"dispatch","id":event,
+                    "time_ns":time.time_ns(),"status":status})
 
 class Proxy:
     def __init__(self, upstream, registry, db, context_provider, audit=None, *, verifier=None, watermark=None,
@@ -115,18 +132,24 @@ class Proxy:
 
     async def call(self, name, arguments):
         async with self.lock:
+            event = uuid.uuid4().hex
             try:
                 # Check the actual backend on every new call, including when
                 # the current policy was compiled against a different schema.
                 await self.checked_catalog()
                 if name not in self.registry["tools"]:
-                    return error(403,"unknown_action")
+                    raise ValueError("unknown action")
                 if arguments is None:
                     arguments = {}
                 validate_values(self.registry["tools"][name]["args"], arguments)
             except Exception:
+                if self.audit is not None:
+                    try:
+                        self.audit.record(event,None,name if name in self.registry["tools"] else "<unknown>",{},
+                                          "DENY","catalog_or_argument_validation_failed",subject=self.subject)
+                    except (sqlite3.Error,ValueError,TypeError):
+                        pass
                 return error(503,"catalog_or_argument_validation_failed")
-            event = uuid.uuid4().hex
             try:
                 with self.live.admission(self.registry) as (version,rules):
                     fields=self.registry["context"]
@@ -244,7 +267,7 @@ async def serve(args):
             await upstream.initialize()
             proxy = Proxy(upstream,registry,args.db,
                           lambda: context_from_file(args.context,registry["context"]),
-                          Audit(args.audit) if args.audit else None,
+                          Audit(args.audit,audit_chain.read_key(args.audit_key) if args.audit_key else None) if args.audit else None,
                           verifier=public_key(args.verify_key) if args.verify_key else None,
                           watermark=HighWater(args.watermark) if args.watermark else None,
                           subject=args.subject,authority=Authority(args.authority_db) if args.authority_db else None,
@@ -270,6 +293,7 @@ def main():
     parser.add_argument("--watermark",type=Path)
     parser.add_argument("--subject",default="local-agent")
     parser.add_argument("--authority-db",type=Path)
+    parser.add_argument("--audit-key",type=Path)
     parser.add_argument("--production",action="store_true",help="require signed policy, rollback state and audit")
     parser.add_argument("--upstream-env",action="append",default=[])
     parser.add_argument("--http",action="store_true",help="authenticated Streamable HTTP transport")
@@ -280,8 +304,8 @@ def main():
     args=parser.parse_args()
     if args.command and args.command[0]=="--": args.command=args.command[1:]
     if not args.command: parser.error("trusted backend command required")
-    if args.production and not (args.verify_key and args.watermark and args.audit):
-        parser.error("production requires --verify-key, --watermark and --audit")
+    if args.production and not (args.verify_key and args.watermark and args.audit and args.audit_key):
+        parser.error("production requires --verify-key, --watermark, --audit and --audit-key")
     if not 0<len(args.subject)<=128:
         parser.error("invalid trusted subject")
     if args.verify_key and not args.watermark:

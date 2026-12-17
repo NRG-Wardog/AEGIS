@@ -14,6 +14,7 @@ import base64
 import hmac
 import socket
 import json
+import sqlite3
 import os
 import sys
 import secrets
@@ -251,6 +252,13 @@ class Handler(BaseHTTPRequestHandler):
             from audit_view import recent_decisions
             return self._send_json(200,{"decisions":recent_decisions(self.server.audit_db),
                 "verified":False,"note":"Read-only operational projection; use the separate HMAC verifier for integrity evidence."})
+        if path == "/api/control-catalog" and self.server.registry is not None and self.server.policy_signer is not None:
+            from control_catalog import export_active
+            try:
+                bundle=export_active(self.server.policy_db,self.server.registry,self.server.policy_signer.public_key())
+            except (ValueError,OSError,sqlite3.Error,KeyError,TypeError) as exc:
+                raise BadRequest(409,"No valid signed catalog available") from exc
+            return self._send_json(200,bundle)
         if path == "/api/registry" and self.server.registry is not None:
             return self._send_json(200, self.server.registry)
         entry = STATIC_FILES.get(path)

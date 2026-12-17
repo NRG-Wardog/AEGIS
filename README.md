@@ -6,6 +6,10 @@
 **Challenge:** Challenge #4 — Policy Compiler ([GUIDE.md](GUIDE.md))  
 **Historical presentation:** [demo.pdf](demo.pdf) ([slides.html](slides.html)) · **Research Paper (4 pages):** [research-paper.pdf](research-paper.pdf) ([research-paper.html](research-paper.html)) · **Evidence:** [evidence/README.md](evidence/README.md)
 
+## Compiler output: portable control catalog
+
+See [CONTROL_CATALOG.md](CONTROL_CATALOG.md) for signed export, independent verification and deployment of the exact approved runtime IR. Banking is an example; the compiler is registry-driven.
+
 ## Product quickstart — local release candidate
 
 Install Python 3.12 dependencies:

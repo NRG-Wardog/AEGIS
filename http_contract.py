@@ -108,7 +108,7 @@ def validate_contract(c):
         if loc=="query":
             s=f["schema"]
             need(not s.get("nullable") and (s["type"] in SCALARS or s["type"]=="array" and s["items"]["type"] in SCALARS and not s["items"].get("nullable")),"unsupported query schema")
-        else: need(FIELD.fullmatch(name),"unsupported parameter name")
+        if loc!="header": need(FIELD.fullmatch(name),"unsupported parameter name")
         if loc=="body": need(c["body"],"undeclared request body")
     need({n for l,n in seen if l=="path"}==set(names),"path parameter mismatch")
     need(not c["body"] or c["method"] not in ("GET","HEAD"),"GET/HEAD body unsupported")
@@ -161,7 +161,9 @@ def compile_contracts(doc,backend,context=None):
                 item=resolve(value["items"],stack)
                 if item is impossible:
                     if value.get("minItems",0)>0:return impossible
-                    return {**value,"items":{"type":"string"},"maxItems":0}
+                    out={k:resolve(v,stack) for k,v in value.items() if k!="items"}
+                    if any(v is impossible for v in out.values()):return impossible
+                    return {**out,"items":{"type":"string"},"maxItems":0}
                 result={}
                 for k,v in value.items():
                     r=item if k=="items" else resolve(v,stack)

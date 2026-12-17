@@ -42,3 +42,10 @@ class StructuredTests(unittest.TestCase):
         examples=scenarios(self.registry,[("r1",r)])
         self.assertEqual({e["outcome"] for e in examples},{"ALLOW","DENY"})
         for e in examples:self.assertEqual(all(x<5 for x in e["fixture"]["args"]["amounts"]),e["outcome"]=="ALLOW")
+
+class OptionalCollectionGuard(unittest.TestCase):
+    def test_missing_array_is_unknown_even_with_constant_predicate(self):
+        reg=load_registry({"f":{"inputSchema":{"type":"object","properties":{"xs":{"type":"array","items":{"type":"integer"},"maxItems":2}},"required":[],"additionalProperties":False}}})
+        r={"effect":"allow_only","action":"f","condition":{"op":"all","field":"arg.xs","condition":True}}
+        self.assertFalse(decide(reg,[("r1",r)],"f",{}, {})[0])
+        self.assertTrue(decide(reg,[("r1",r)],"f",{"xs":[]}, {})[0])

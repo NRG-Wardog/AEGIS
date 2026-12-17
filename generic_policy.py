@@ -35,7 +35,7 @@ def primitive(value, kind):
     return (type(value) is bool if kind == "boolean" else
             type(value) is int and numeric(value) if kind == "integer" else
             numeric(value) if kind == "number" else
-            isinstance(value, str) and len(value) <= 4096)
+            isinstance(value, str) and len(value) <= 4096 and all(not 0xD800<=ord(c)<=0xDFFF for c in value))
 
 def number(value):
     return Decimal(str(value))

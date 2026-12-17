@@ -141,10 +141,12 @@ class Layout:
         if s.get("nullable"):
             self.slot(path+".__null",{"type":"boolean"},guards)
             guards=guards+((path+".__null","eq",False),)
+        original=s
         if is_map(s):
             self.maps[path]=s
             s={"type":"array","items":map_items(s),"minItems":s["minProperties"],"maxItems":s["maxProperties"]}
         self.nodes[path]=(s,exists,guards)
+        if original.get("nullable") and is_map(original):s["nullable"]=True
         kind=s["type"]
         if kind in SCALARS: self.slot(path,strip_nullable(s),guards)
         elif kind=="object":

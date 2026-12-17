@@ -46,7 +46,8 @@ def expand(expr,plan):
                 p=rec(substitute(e["condition"],path+"."+str(i)),depth+1)
                 result.append({"op":"or","args":[{"op":"not","arg":present},p]} if op=="all"
                     else {"op":"and","args":[present,p]})
-            return {"op":"and" if op=="all" else "or","args":result} if len(result)>1 else result[0]
+            combined={"op":"and" if op=="all" else "or","args":result} if len(result)>1 else result[0]
+            return {"op":"when_known","field":path+".__count","condition":combined}
         if op=="exists":
             require(set(e)=={"op","field"} and e["field"] in plan.nodes,"invalid exists")
             _,guards,_=plan.nodes[e["field"]]
@@ -59,6 +60,7 @@ def expand(expr,plan):
         if op=="not":
             require(set(e)=={"op","arg"},"invalid negation")
             return {"op":op,"arg":rec(e["arg"],depth+1)}
+        require(op not in ("when_known","present"),"internal predicate")
         return e
     return rec(expr)
 
@@ -95,6 +97,9 @@ def validate(e,plan):
         if op in ("and","or"):
             for x in p["args"]:visit(x)
         elif op=="not": visit(p["arg"])
+        elif op=="when_known":
+            require(set(p)=={"op","field","condition"} and p["field"] in plan.slots,"invalid guard")
+            visit(p["condition"])
         elif op=="present":
             require(set(p)=={"op","field"} and p["field"] in plan.nodes,"invalid presence")
         elif op=="in":
@@ -139,6 +144,7 @@ def concrete(e,plan,values):
     def visit(p):
         if type(p) is bool:return p
         op=p["op"]
+        if op=="when_known":return visit(p["condition"]) if plan.known(p["field"],values) else None
         if op=="present":return guards(plan.nodes[p["field"]][1])
         if op=="is_null":
             path=p["field"];s,exists,_=plan.nodes[path]
@@ -180,6 +186,9 @@ def symbolic(e,plan,symbols,literal):
     def visit(p):
         if type(p) is bool:return z3.BoolVal(p),z3.BoolVal(not p)
         op=p["op"]
+        if op=="when_known":
+            known=guards(plan.slots[p["field"]][1]);t,f=visit(p["condition"])
+            return z3.And(known,t),z3.And(known,f)
         if op=="present":
             g=guards(plan.nodes[p["field"]][1]);return g,z3.Not(g)
         if op=="is_null":

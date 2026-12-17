@@ -26,6 +26,7 @@ LANES=[
     ("mcp_signed_operations",["-m","unittest","tests_sandbox.test_signed_mcp","-v"],240),
     ("mcp_http_transport",["-m","unittest","tests_sandbox.test_http_transport","-v"],120),
     ("mcp_portable_catalog",["-m","unittest","tests_sandbox.test_control_catalog","-v"],120),
+    ("mcp_http_live",["-m","unittest","tests_sandbox.test_http_live","-v"],240),
     ("mcp_dynamic_showcase",["-m","unittest","tests_sandbox.test_dynamic_showcase","-v"],360),
 ]
 

@@ -9,8 +9,8 @@ as a fully working product.
 
 - jsonschema Draft202012Validator validates same-type scalar composition
   (allOf/anyOf/oneOf), including exactly-one semantics. Z3 receives the same
-  branch constraints. Arbitrary heterogeneous or object-composed schemas
-  remain unsupported.
+  branch constraints. Structured object/array composition and disjoint heterogeneous
+  unions are additionally implemented (see the scope below).
 - Bounded homogeneous dictionaries use typed additionalProperties, optional
   propertyNames scalar constraints, minProperties/maxProperties and sorted
   key/value projection. ALL/ANY and COUNT operate on map entries. Mixed fixed
@@ -66,9 +66,9 @@ as a fully working product.
 
 ## Remaining integration boundaries
 
-Arbitrary XML binding still needs a signed XSD/field mapping or equivalent
-explicit semantic contract. XML transport is currently the restricted
-body/object/array grammar in payload_codecs.py, not arbitrary XML.
+Native XML now also supports a signed XSD plus explicit XPath field mapping
+through xml_mapping.py. Arbitrary XML without a semantic contract is not
+interpreted. The legacy restricted XML grammar remains available.
 Distributed enforcement is NOT completed: shared policy revisions,
 single-use approvals, rate reservations, audit sequencing, clock semantics
 and rollback custody must be coordinated transactionally across replicas.
@@ -84,3 +84,43 @@ formal_regex.py runtime checks are separate from Z3 equivalence and E2E.
 Run the full acceptance runner and live backend receipts before claiming
 success. No production certification, full arbitrary protocol support,
 or complete JSON Schema coverage is claimed.
+
+## Subsequent source completion (CI deliberately deferred)
+
+- structured_composition.py supports allOf/anyOf/oneOf for closed objects
+  and bounded arrays with an explicit base layout. Branches cannot add
+  unmodeled fields. Object branches must be explicitly closed. The concrete
+  and symbolic checks use the same branches. It is not unrestricted
+  JSON Schema composition.
+- schema_union.py supports anyOf/oneOf with disjoint JSON kinds. The
+  actual value selects the guarded as_string/as_integer/as_object/etc.
+  projection; no caller-supplied discriminator is trusted. Integer/number
+  overlap, same-kind heterogeneous alternatives without an explicit
+  base layout, and arbitrary nested branch refinements are not supported.
+- xml_mapping.py uses lxml XMLSchema and restricted absolute XPath.
+  Signed OpenAPI media extension x-aegis-xml contains xsd, namespaces,
+  and fields (each select + schema). The media schema must describe exactly
+  the projected fields plus xml_sha256 and xml_size_bytes. XML is
+  validated, hashed and forwarded from the same sealed spool. Attributes,
+  namespaces and repeated scalar elements can be mapped. DTD, external
+  schema imports, arbitrary XPath functions and ambiguous scalar matches
+  are rejected. This does not infer semantics of unregistered XML.
+- external_context.py adds request-bound HTTPS attribute lookup with
+  expiry rechecked at admission. DISTRIBUTED_DEPLOYMENT.md describes it.
+- distributed_bandwidth.py uses Redis atomic server-time reservations;
+  deploy/Caddyfile.distributed defines multiple mTLS-authenticated edges
+  pointing to a single logical admission authority. Multi-primary durable
+  policy admission remains outside this implementation.
+- Missing arrays must not satisfy universal quantification merely because
+  the inner condition is constant. Missing differs from empty.
+- Every added focused test is included in tests_sandbox/run.py. Do not
+  trigger CI until the owner restores the execution budget. The new
+  commits intentionally carry [skip ci]. No new runtime PASS is claimed.
+
+Remaining: full arbitrary JSON Schema including overlapping heterogeneous
+alternatives, mixed fixed/open object layouts, unrestricted recursive
+references and arbitrary pattern constraints; unrestricted WebSocket
+upstream semantics; rich temporal automata and arbitrary external data
+contracts; cross-host transactional admission with HA, shared rollback
+custody and audit sequencing; actual deployment and qualification of
+external ClamAV, Redis, Caddy HTTP/3, identity and context providers.

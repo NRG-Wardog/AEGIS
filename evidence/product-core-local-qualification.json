@@ -1,0 +1,129 @@
+{
+  "schema": 1,
+  "source_revision": "084c9eaeff4246deb042d9f7cf8c5a93f7eec1a6",
+  "scope": "partial source-identical local core qualification; not a whole checkout or deployment test",
+  "date": "2026-12-17",
+  "environment": {
+    "python": "3.13.5",
+    "os": "Linux",
+    "cryptography": "46.0.4",
+    "z3_installed": false,
+    "mcp_sdk_installed": false
+  },
+  "results": {
+    "unittest": {
+      "executed": 15,
+      "passed": 15,
+      "failed": 0,
+      "skipped": 0,
+      "seconds": 0.278
+    },
+    "independent_runtime_oracle": {
+      "comparisons": 2000,
+      "mismatches": 0,
+      "seed": 20261217
+    },
+    "ui_js_syntax": {
+      "status": "PASS",
+      "method": "V8 syntax compilation via Function constructor; no DOM execution",
+      "blob": "0a608bbabe69ba3a90ed7471443094a885128cd1"
+    }
+  },
+  "source_blob_verification": [
+    {
+      "path": "action_registry.py",
+      "sha": "eba80eb6e7fd8bc59f1816e16e71adc7b58eaf03",
+      "match": true
+    },
+    {
+      "path": "audit_chain.py",
+      "sha": "6fe72d815def0faa299c989f13ea684b44db2c6d",
+      "match": true
+    },
+    {
+      "path": "audit_view.py",
+      "sha": "625bd8a3d6c62a13012641517660adf1ec79f27c",
+      "match": true
+    },
+    {
+      "path": "deployment_state.py",
+      "sha": "5111b9b97082c327bc155a5adba93a225e084ecc",
+      "match": true
+    },
+    {
+      "path": "generic_policy.py",
+      "sha": "a4051d814ebd8c4a638ec844f433e538a632c451",
+      "match": true
+    },
+    {
+      "path": "operations.py",
+      "sha": "f08af47edc6f43e66ca8e97e4e693177a0a6ef81",
+      "match": true
+    },
+    {
+      "path": "policy_custody.py",
+      "sha": "fdd98da8eed3c8802d66ab27942304dafcd1022f",
+      "match": true
+    },
+    {
+      "path": "policy_source.py",
+      "sha": "66761e075a404c36df1793b9ac3d46c4f6fddb3f",
+      "match": true
+    },
+    {
+      "path": "request_authority.py",
+      "sha": "4647b366d4f0439985d7465b5824548b636aff31",
+      "match": true
+    },
+    {
+      "path": "tests_sandbox/test_audit_chain.py",
+      "sha": "d44f6a678c72b284241a1fe27f2b588279fa9909",
+      "match": true
+    },
+    {
+      "path": "tests_sandbox/test_audit_view.py",
+      "sha": "8b9cf4e0f01a6f2c1278b50ed37e1f922fd888db",
+      "match": true
+    },
+    {
+      "path": "tests_sandbox/test_authority.py",
+      "sha": "f18630ef40328f68dc553b6d1bfa402b1e9a46e5",
+      "match": true
+    },
+    {
+      "path": "tests_sandbox/test_custody.py",
+      "sha": "17a8d7f552aaf2fe199dcf7d3d454d07433b38b1",
+      "match": true
+    },
+    {
+      "path": "tests_sandbox/test_deployment_state.py",
+      "sha": "ec1af03334ba0e79d0688dc27b45d2bdf96430c2",
+      "match": true
+    },
+    {
+      "path": "tests_sandbox/test_operations.py",
+      "sha": "7471e63c81b6830c53ad6ad656456b9ca6b3fa18",
+      "match": true
+    },
+    {
+      "path": "tests_sandbox/test_source_coverage.py",
+      "sha": "b4c5f606958a22ef42bdbf722d9ac66efcd25294",
+      "match": true
+    },
+    {
+      "path": "tests_sandbox/test_generic_runtime_core.py",
+      "sha": "5bef60ca7cb3fb6f45a96a3f174dfe46a0ced524",
+      "match": true
+    }
+  ],
+  "not_executed": [
+    "whole-repository acceptance runner",
+    "Z3 integration",
+    "MCP integration and real transport",
+    "container build",
+    "browser UAT",
+    "Nebius live provider",
+    "target load and recovery qualification"
+  ],
+  "notes": "The local core tests were copied to a separate directory and exact Git blob hashes matched the remote files. Tests were invoked as flat modules; no package or deployment qualification is inferred."
+}

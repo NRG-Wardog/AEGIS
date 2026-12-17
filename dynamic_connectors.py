@@ -9,6 +9,7 @@ import asyncio
 import os
 from pathlib import Path
 import httpx
+from aegis_limits import BACKEND_IDLE_SECONDS
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from generic_mcp_gateway import catalog_for
@@ -24,7 +25,7 @@ async def connect(target):
     else: key=os.environ.get(target["token_env"],"")
     need(0<len(key)<=4096 and key.isascii() and not any(c.isspace() for c in key),"backend credential missing or invalid")
     async with httpx.AsyncClient(headers={"Authorization":"Bearer "+key},
-                  timeout=10,trust_env=False,follow_redirects=False) as http:
+                  timeout=httpx.Timeout(BACKEND_IDLE_SECONDS,connect=10),trust_env=False,follow_redirects=False) as http:
         if target["kind"]=="rest":
             raw,contracts=read_contracts(target["spec"],target["origin"])
             yield HTTPUpstream(contracts,target["origin"],http),raw["tools"],contracts

@@ -88,10 +88,10 @@ class HTTPContracts(unittest.TestCase):
         doc["components"]={"schemas":{"Amount":{"type":"integer","minimum":1}}}
         doc["paths"]["/v1/items"]["post"]["requestBody"]["content"]["application/json"]["schema"]["properties"]["amount"]={"$ref":"#/components/schemas/Amount"}
         self.assertEqual(compile_contracts(doc,"https://example.invalid:443")[1]["create"]["fields"]["amount"]["schema"],{"type":"integer","minimum":1})
-        for change in ("optional","nested","header","external_ref"):
+        for change in ("invalid_path","nested","header","external_ref"):
             doc=document()
             p=doc["paths"]["/v1/items/{item}"]["get"]["parameters"][0]
-            if change=="optional": p["required"]=False
+            if change=="invalid_path": p["required"]=False
             elif change=="nested": p["schema"]={"type":"array","items":{"type":"integer"}}
             elif change=="header": p.update(name="X-HTTP-Method-Override",**{"in":"header","schema":{"type":"string"}})
             else: p["schema"]={"$ref":"https://example.invalid/schema"}

@@ -178,7 +178,7 @@ def decode(c,request):
 def encode(c,body,parts):
     from http_contract import wire_scalar
     media=c.get("media","application/json");kind=media_kind(media)
-    if kind=="json":return {"json":body["body"] if c.get("root") else body}
+    if kind=="json":return {"json":body["body"] if c.get("root") else body,"headers":{"Content-Type":media}}
     if kind=="binary":
         p=parts["file"];need(p.facts()==body["file"],"file payload identity mismatch")
         return {"content":p.spool.aiter(),"headers":{"Content-Type":media,"Content-Length":str(p.spool.size)}}
@@ -191,6 +191,7 @@ def encode(c,body,parts):
             else:items.append((k,(None,wire_scalar(v))))
         return {"files":items}
     if kind=="form":
+        need(all(not isinstance(v,list) or bool(v) for v in body.values()),"empty form array cannot be serialized")
         data={k:[wire_scalar(x) for x in v] if isinstance(v,list) else wire_scalar(v) for k,v in body.items()}
         return {"content":urlencode(data,doseq=True).encode(),"headers":{"Content-Type":media}}
     specs={f["name"]:f["schema"] for f in c["fields"].values() if f["in"]=="body"}

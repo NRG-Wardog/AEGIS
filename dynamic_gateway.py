@@ -48,10 +48,11 @@ class DynamicProxy:
         async with self.lock:
             with self.live.admission() as (_,registry,_,manifest):
                 return [Tool(name=n,description=s["description"],
-                    inputSchema=s["inputSchema"]) for n,s in sorted(manifest["registry"]["tools"].items())]
+                    inputSchema=s["inputSchema"]) for n,s in sorted(manifest["registry"]["tools"].items())
+                    if not manifest["bindings"][n].get("http_contract",{}).get("files")]
 
-    async def call_http(self,request):
-        return await self.process(request)
+    async def call_http(self,request,respond=None):
+        return await self.process(request,respond=respond)
 
     async def call(self,name,arguments):
         return await self.process(parse_mcp(name,arguments))
@@ -62,68 +63,67 @@ class DynamicProxy:
         except (ValueError,TypeError,sqlite3.Error,OSError):
             pass
 
-    async def process(self,request):
+    async def process(self,request,respond=None):
         http=isinstance(request,HTTPRequest)
-        async with self.lock:
-            event=uuid.uuid4().hex
-            version=None
-            action="<unknown>"
-            admitted=False
-            recorded=False
-            def reject(code,reason,**details):
-                return SimpleNamespace(status=code,payload={"status":code,"denied":reason,**details},decision="unknown" if admitted else "deny") if http else error(code,reason,**details)
-            try:
-                # Pin the selected catalog before opening an upstream session.
-                # Recheck revision and binding under a fresh read transaction
-                # immediately before admission. Never route using mixed versions.
-                with self.live.admission() as (v,reg,_,manifest):
-                    version=v
-                    req=normalized(request,reg,manifest)
-                    action,args,binding=req.action,req.arguments,req.binding
-                    target=self.target(binding)
-                    expected=manifest["registry"]["tools"][action]
-                async with asyncio.timeout(35):
-                    async with self.connector(target) as (upstream,catalog,paths):
-                        need(catalog.get(binding["operation"])==expected,"upstream action schema changed")
-                        if binding["kind"]=="rest":
-                            need("http_contract" in binding and paths.get(binding["operation"])==binding["http_contract"],
-                                 "upstream HTTP contract changed; rediscover and publish")
-                        with self.live.admission() as (current,registry,rules,active):
-                            need(current==version and active["bindings"].get(action)==binding,"deployment changed; retry request")
-                            need(self.target(binding)==target,"target changed during admission")
-                            allowed,reason,pending=authorize(registry,rules,current,self.subject,action,args,
-                                self.authority,self.audit,event)
-                            recorded=True
-                            if not allowed: return reject(403,reason,**({"request_id":pending} if pending else {}))
-                            admitted=True
-                        # Admission is linearized before dispatch, not after it.
-                        # Do not retry once a request may have executed.
-                        if binding["kind"]=="rest":
-                            response=await asyncio.wait_for(upstream.dispatch(binding["operation"],args),timeout=15)
-                            self.audit.finish(event,"backend_error" if response.status>=400 else "backend_returned")
-                            return response if http else response.as_mcp()
-                        result=await asyncio.wait_for(upstream.call_tool(binding["operation"],args),timeout=15)
-                        self.audit.finish(event,"backend_error" if result.isError else "backend_returned")
-                        if http:
-                            # The transport status is gateway-owned; an upstream
-                            # payload cannot manufacture an authorization status.
-                            return SimpleNamespace(status=502 if result.isError else 200,decision="allow",
-                                payload={"backend_error":bool(result.isError),
-                                    "content":[c.model_dump(mode="json") for c in result.content]})
-                        return result
-            except asyncio.CancelledError:
-                if admitted:
-                    try: self.audit.finish(event,"unknown")
-                    except (ValueError,sqlite3.Error,OSError): pass
-                raise
-            except Exception:
-                if admitted:
-                    try: self.audit.finish(event,"unknown")
-                    except (ValueError,sqlite3.Error,OSError): pass
-                    return reject(503,"upstream_outcome_unknown")
-                if not recorded:
-                    self.denied_event(event,action or "<unknown>",version,"catalog_or_policy_unavailable")
-                return reject(503,"catalog_or_policy_unavailable")
+        event=uuid.uuid4().hex
+        version=None
+        action="<unknown>"
+        admitted=False
+        recorded=False
+        def reject(code,reason,**details):
+            return SimpleNamespace(status=code,payload={"status":code,"denied":reason,**details},decision="unknown" if admitted else "deny") if http else error(code,reason,**details)
+        try:
+            # Pin the selected catalog before opening an upstream session.
+            # Recheck revision and binding under a fresh read transaction
+            # immediately before admission. Never route using mixed versions.
+            with self.live.admission() as (v,reg,_,manifest):
+                version=v
+                req=normalized(request,reg,manifest)
+                action,args,binding=req.action,req.arguments,req.binding
+                target=self.target(binding)
+                expected=manifest["registry"]["tools"][action]
+            async with asyncio.timeout(None if http else 35):
+                async with self.connector(target) as (upstream,catalog,paths):
+                    need(catalog.get(binding["operation"])==expected,"upstream action schema changed")
+                    if binding["kind"]=="rest":
+                        need("http_contract" in binding and paths.get(binding["operation"])==binding["http_contract"],
+                             "upstream HTTP contract changed; rediscover and publish")
+                    with self.live.admission() as (current,registry,rules,active):
+                        need(current==version and active["bindings"].get(action)==binding,"deployment changed; retry request")
+                        need(self.target(binding)==target,"target changed during admission")
+                        allowed,reason,pending=authorize(registry,rules,current,self.subject,action,args,
+                            self.authority,self.audit,event)
+                        recorded=True
+                        if not allowed: return reject(403,reason,**({"request_id":pending} if pending else {}))
+                        admitted=True
+                    # Admission is linearized before dispatch, not after it.
+                    # Do not retry once a request may have executed.
+                    if binding["kind"]=="rest":
+                        response=await upstream.dispatch(binding["operation"],args,parts=req.payload,respond=respond if http else None)
+                        self.audit.finish(event,"backend_error" if response.status>=400 else "backend_returned")
+                        return response if http else response.as_mcp()
+                    result=await asyncio.wait_for(upstream.call_tool(binding["operation"],args),timeout=15)
+                    self.audit.finish(event,"backend_error" if result.isError else "backend_returned")
+                    if http:
+                        # The transport status is gateway-owned; an upstream
+                        # payload cannot manufacture an authorization status.
+                        return SimpleNamespace(status=502 if result.isError else 200,decision="allow",
+                            payload={"backend_error":bool(result.isError),
+                                "content":[c.model_dump(mode="json") for c in result.content]})
+                    return result
+        except asyncio.CancelledError:
+            if admitted:
+                try: self.audit.finish(event,"unknown")
+                except (ValueError,sqlite3.Error,OSError): pass
+            raise
+        except Exception:
+            if admitted:
+                try: self.audit.finish(event,"unknown")
+                except (ValueError,sqlite3.Error,OSError): pass
+                return reject(503,"upstream_outcome_unknown")
+            if not recorded:
+                self.denied_event(event,action or "<unknown>",version,"catalog_or_policy_unavailable")
+            return reject(503,"catalog_or_policy_unavailable")
 
 async def run(a):
     require_runtime(a.authority_db,a.watermark,a.audit)
@@ -140,9 +140,12 @@ def main():
     p.add_argument("--subject",required=True)
     p.add_argument("--http-port",type=int,default=8766)
     p.add_argument("--allowed-host",action="append",default=[])
+    p.add_argument("--http-host",default="127.0.0.1")
+    p.add_argument("--tls-cert",type=Path)
+    p.add_argument("--tls-key",type=Path)
     a=p.parse_args()
-    a.http_host="127.0.0.1"
-    a.tls_cert=a.tls_key=None
+    need(bool(a.tls_cert)==bool(a.tls_key),"TLS cert/key must be paired")
+    need(a.http_host in ("127.0.0.1","::1","localhost") or bool(a.tls_cert) and bool(a.allowed_host),"nonloopback listener requires TLS and explicit allowed hosts")
     need(0<len(a.subject)<=128,"invalid subject")
     paths=[x.resolve() for x in (a.db,a.audit,a.watermark,a.authority_db)]
     need(len(set(paths))==len(paths),"state paths must be distinct")

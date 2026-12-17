@@ -18,7 +18,7 @@ def substitute(node,prefix):
     # Nested quantifiers use an inner item binding only in their own predicate.
     result={}
     for k,v in node.items():
-        if k=="field" and isinstance(v,str) and (v=="item" or v.startswith("item.")):
+        if k in ("field","count","sum") and isinstance(v,str) and (v=="item" or v.startswith("item.")):
             result[k]=prefix+v[4:]
         elif node.get("op") in ("all","any") and k=="condition": result[k]=v
         else: result[k]=substitute(v,prefix)

@@ -123,9 +123,12 @@ external ClamAV, Redis, Caddy HTTP/3, identity and context providers.
 - JSON Schema: `const`, tuple arrays (`prefixItems`, 3.0 array-form `items`),
   `uniqueItems`, `contains`/`minContains`/`maxContains`, `if`/`then`/`else`,
   `dependentRequired` and `dependentSchemas` are enforced with shared
-  concrete/SMT semantics (`tests_sandbox/test_schema_extensions.py`). Still
-  rejected: `patternProperties`, `unevaluated*`, mixed fixed/open objects,
-  same-kind overlapping unions.
+  concrete/SMT semantics (`tests_sandbox/test_schema_extensions.py`).
+  `patternProperties`, mixed fixed/typed-tail objects, pattern `propertyNames`
+  and `unevaluatedProperties: false` are additionally exact over the supported
+  finite layout (`tests_sandbox/test_schema_advanced.py`). Still rejected:
+  same-kind overlapping unions, `unevaluatedItems`, `$dynamicRef`/`$anchor` and
+  general lazy recursion.
 - Operators: `NONE`, `MIN`, `MAX`, `AVG`, ordered string comparisons,
   membership in a collection field and `HAS_KEY` are in the shared algebra
   (`tests_sandbox/test_operator_extensions.py`). A regex time budget is an
@@ -151,3 +154,9 @@ external ClamAV, Redis, Caddy HTTP/3, identity and context providers.
   socket (`tests_sandbox/test_content_inspection.py`).
 - OpenAPI 3.0 boolean exclusives, annotations and nullable unions are
   normalized; explicitly declared cookie parameters are supported.
+- The dynamic gateway keeps one upstream MCP session per dedicated worker
+  task, pooled by target fingerprint (`upstream_pool.py`). Each request still
+  lists and checks the upstream catalog before dispatch.
+- The Studio enforces roles on the server (`chatbot/roles.py`) and can manage
+  the PostgreSQL authority directly; the gateway supports an independent
+  keyed audit checkpoint and pooled database connections.

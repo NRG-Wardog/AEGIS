@@ -43,9 +43,9 @@
   },
   "nlp_benchmark": {
     "development": {"documents": 600, "sha256": "223cf68a0b371404d9876ecec7e7f8290fd78ca83e41e7bf59ac2cdabad671bd",
-      "offline_ready": 375, "offline_semantic_errors": 0, "offline_false_authorizations": 0, "offline_coverage": 0.625},
+      "offline_ready": 397, "offline_semantic_errors": 0, "offline_false_authorizations": 0, "offline_coverage": 0.6617},
     "holdout": {"documents": 300, "sha256": "56f58c96b00a1d870b71b2b2bf4efbf8d562d99b0957188b42be1b786463ee67",
-      "offline_ready": 191, "offline_semantic_errors": 0, "offline_false_authorizations": 0, "offline_coverage": 0.6367},
+      "offline_ready": 207, "offline_semantic_errors": 0, "offline_false_authorizations": 0, "offline_coverage": 0.69},
     "subq": {"documents": 210, "compiled_ready": 132, "semantic_errors": 0, "false_authorizations": 0, "coverage": 0.6286},
     "spacy_ablation": "identical results with and without spaCy"
   },

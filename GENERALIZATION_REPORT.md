@@ -9,11 +9,11 @@ Holdout SHA-256: `56f58c96b00a1d870b71b2b2bf4efbf8d562d99b0957188b42be1b786463ee
 | Property | Development | Holdout |
 |---|---:|---:|
 | Documents | 600 | 300 |
-| Compiled ready | 375 | 191 |
+| Compiled ready | 397 | 207 |
 | Semantic errors | 0 | **0** |
 | False authorizations | 0 | **0** |
 | Accuracy among compiled | 100% | 100% |
-| Coverage | 62.5% | 63.7% |
+| Coverage | 66.2% | 69.0% |
 
 The holdout is a fresh random sample of the same generator and family
 distribution, not a new linguistic distribution, and it is not human-authored.

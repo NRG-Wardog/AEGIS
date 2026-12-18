@@ -9,8 +9,8 @@ Same 600-document benchmark, same reference semantics, same machine:
 
 | Mode | Compiled ready | Semantic errors | False authorizations | Coverage | Accuracy among compiled |
 |---|---:|---:|---:|---:|---:|
-| With spaCy | 375 | 0 | 0 | 62.5% | 100% |
-| Without spaCy (`AEGIS_SPACY=0`) | 375 | 0 | 0 | 62.5% | 100% |
+| With spaCy | 397 | 0 | 0 | 66.2% | 100% |
+| Without spaCy (`AEGIS_SPACY=0`) | 397 | 0 | 0 | 66.2% | 100% |
 
 Conclusion: **spaCy contributes nothing measurable on this benchmark.** The
 token matcher recognizes every operation the phrase matcher does, because

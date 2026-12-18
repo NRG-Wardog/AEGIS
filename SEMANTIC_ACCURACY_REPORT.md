@@ -18,8 +18,8 @@ Benchmark: 600 development documents, independent reference evaluator
 | Mode | Documents | Compiled | Correct | Semantic errors | False auth | False denial | Unsafe pub. | Coverage | Full accuracy |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Offline, initial | 600 | 305 | 166 | 139 | 95 | 44 | 122 | 50.8% | 27.7% |
-| Offline, final | 600 | 375 | 375 | **0** | **0** | **0** | **0** | 62.5% | 62.5% |
-| Offline no spaCy | 600 | 375 | 375 | 0 | 0 | 0 | 0 | 62.5% | 62.5% |
+| Offline, final | 600 | 397 | 397 | **0** | **0** | **0** | **0** | 66.2% | 66.2% |
+| Offline no spaCy | 600 | 397 | 397 | 0 | 0 | 0 | 0 | 66.2% | 66.2% |
 | SubQ, 210 subset | 210 | 132 | 132 | 0 | 0 | 0 | 0 | 62.9% | 62.9% |
 
 All 45 documents expected to produce a verification finding

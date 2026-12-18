@@ -1,12 +1,14 @@
 # AEGIS qualification report
 
-Status: **in progress** (this file is updated only with reproduced results; a
-requirement is never marked complete because code exists).
+Status: **final for the qualified candidate** (this file records only
+reproduced results; a requirement is never marked complete because code exists).
 
 - Repository: `NRG-Wardog/AEGIS-CH4`
 - Branch: `feature/policy-chatbot`
 - Verified starting HEAD: `971313cdbb11ea923226b92aa875e7242e4c2a9c`
-- Final candidate: recorded in the closing section after the last commit
+- **Qualified candidate: `2ce5b37018b22e277cd33c53250aaa6b61511601`.** The
+  commit containing this report is documentation-only; no runtime or test code
+  changes after the qualified revision.
 - Host: Windows 10/11, Python 3.12.0, Docker 28.3.2 (disposable PostgreSQL 16,
   Redis 7.4), Z3 4.13.4.0, MCP SDK 1.26.0
 - Remote CI: **deliberately not triggered** (owner budget restriction); every
@@ -205,3 +207,40 @@ PostgreSQL writer is serialized by the singleton runtime row by design.
 
 Memory, temporary-disk peaks, large-upload throughput and streaming overhead
 are not yet measured; `benchmark.py` covers the listed sections only.
+
+### Final acceptance (`policy-state/acceptance-2ce5b37.json`)
+
+19 lanes, **19 PASS, 0 FAILED, 0 OMITTED**, `complete: true`,
+`revision_bound: true`, tree clean before and after. 341 unittest methods ran
+across the lanes (207 security core, 83 Studio compiler, 13 shared PostgreSQL,
+38 other integration/legacy suites), with **one recorded skip**: the Policy H
+symlink checks on Windows without the symlink privilege. That skip is not
+counted as a pass; the same lane executes on a POSIX host.
+
+### Final 10,000-case campaign (`policy-state/scale-full-final.json`)
+
+| Measure | Result |
+|---|---|
+| Source revision | `2ce5b37` (both reports clean at start and end) |
+| Unique case IDs | 10,000 of 10,000 |
+| PASS / FAIL / BLOCKED / NOT_RUN / PLANNED | 10,000 / 0 / 0 / 0 / 0 |
+| Merge problems | none |
+| `full_matrix_passed` | **true** |
+
+The 9,000 unit cases and the 1,000 live end-to-end cases were run separately on
+the same clean revision and merged by `tests_sandbox/merge_scale_reports.py`;
+the merger rejects duplicates, omissions, mixed revisions and dirty sources.
+No downstream execution was observed for any denied request (every live denial
+lane asserts unchanged backend receipts).
+
+### Remaining limits (not silently omitted)
+
+The ledger rows marked PARTIAL/OPEN/BLOCKED above remain: same-kind overlapping
+unions, mixed fixed/open objects, `patternProperties`, `unevaluated*`, MCP
+`$ref`, `$dynamicRef`; multi-step temporal automata and session registries;
+optional bodies/multiple media types/text media; upstream WebSocket event
+sourcing; OAuth/OIDC/mTLS certification against a real identity provider;
+HTTP/3 traffic; database failover/fencing/split-brain prevention and outbox
+reconciliation; Studio role separation; multi-turn offline clarification; the
+periodic evolution loop; real-LLM compilation (blocked: no paid credits are
+permitted); and memory/upload/streaming benchmarks.

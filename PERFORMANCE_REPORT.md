@@ -16,23 +16,46 @@ are in `HARDWARE_AWARE_PERFORMANCE_REPORT.md`; raw data in
 | Direct backend p50 | not measured in the first run | 24.5 ms |
 
 The live improvement came from removing first-use import/warm-up cost and from
-measuring a warm fixture; it is not evidence of a session-pool optimization.
-A pooled upstream session implementation is in qualification and its own
-before/after numbers must be reproduced before it is claimed.
+measuring a warm fixture. A second measurement under the same harness gave
+p50 395.8 ms / p95 475.4 ms / p99 504.3 ms with a 13.5 ms direct backend and
+10.3 ms admission p50, showing how strongly absolute numbers move under
+background load; the pooled path is reported separately below.
+
+## Upstream session pooling (dynamic gateway, verified)
+
+`upstream_pool.py` keeps one MCP session per dedicated worker task, keyed by
+the canonical target fingerprint, bounded and idle-expiring. Every request still
+lists the upstream catalog and checks the signed binding before dispatch.
+
+| Metric | Before | After |
+|---|---:|---:|
+| Upstream connect + call p50 | 558.2 ms | **44.7 ms** |
+| Upstream connect + call p95 | 616.0 ms | 54.2 ms |
+| Dynamic gateway HTTP p50 | 693.5 ms | **128.7 ms** |
+| Dynamic gateway MCP p50 | 706.3 ms | **183.1 ms** |
+| Dynamic showcase wall time | 44.0 s | 28.2 s |
+
+Evidence: `tests_sandbox/test_upstream_pool.py` (11 tests), the dynamic
+showcase, HTTP live and file upload lanes. The numbers above come from matched
+15-iteration runs; a longer 40-call run measured 227 ms HTTP / 314 ms MCP p50,
+so sustained load latency growth remains a pre-existing bottleneck outside the
+upstream pool.
 
 ## Targets
 
 | Target | Result |
 |---|---|
-| MCP round-trip median < 100 ms | **not met** (684 ms warm) |
-| Stretch < 60 ms | **not met** |
-| Admission median < 10 ms | **not met** (27 ms) |
-| Admission p99 < 50 ms | **not met** (159 ms) |
+| MCP round-trip median < 100 ms | **not met** on the generic stdio path (396-684 ms across runs); dynamic gateway MCP is 183 ms |
+| Stretch < 60 ms | **not met** (upstream connect alone is 44.7 ms) |
+| Admission median < 10 ms | **not met** (10.3-27.2 ms across runs) |
+| Admission p99 < 50 ms | **not met** (20.6-159.2 ms across runs) |
 
 These targets were set for a warmed local workload on dedicated hardware; this
 host has 2.1 GB free memory and competing workloads. They remain objectives, not
-acceptance claims. The measured residual bottleneck is upstream MCP session
-setup, followed by SQLite/HMAC persistence in the admission path.
+acceptance claims. The upstream-connect bottleneck is eliminated; the residual
+full-path cost is inbound MCP/HTTP handling, content inspection, admission and
+two SQLite audit transactions per request, plus the mandatory fresh upstream
+catalog listing.
 
 ## Resource measurements
 

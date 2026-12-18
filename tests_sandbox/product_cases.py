@@ -14,7 +14,7 @@ from policy_source import partition, check_coverage
 
 N=1000
 LANES=("catalog","offline","hybrid","smt","review","custody","operations","runtime","audit",
-       "schema_advanced","temporal","nlp_semantics","e2e")
+       "schema_advanced","temporal","nlp_semantics","ws_contract","file_facts","e2e")
 
 def expect_error(fn, *args, **kwargs):
     try: fn(*args, **kwargs)
@@ -377,5 +377,49 @@ def nlp_semantics(i):
     result=compile_document(item["document"],registry)
     row=judge(item,registry,result,0)
     require(not row.get("false_authorization"),(item["document"],row.get("mismatches")))
+
+def ws_contract(i):
+    """Declarative WS contract: canonical acceptance and mutation rejection."""
+    import copy
+    from websocket_contract import compile_contract, validate_contract, fingerprint
+    contract={"format":"aegis-ws-v1","version":1,"subprotocols":["proto-"+str(i%5)],
+        "envelope":{"id":"id","type":"type","payload":"payload","correlation":"correlation"},
+        "requests":{"op":{"action":"target__read","schema":{"type":"object",
+            "properties":{"amount":{"type":"integer","minimum":i%50}},"required":["amount"],
+            "additionalProperties":False}}},
+        "events":{"tick":{"type":"object","properties":{"n":{"type":"integer"}},
+            "required":["n"],"additionalProperties":False}},
+        "messages":{"response":"response","error":"error","approval":"approval","reauth":"reauth"},
+        "maxMessageBytes":1024+i%4096,"maxInflight":1+i%8,"idleSeconds":1+i%30}
+    compiled=compile_contract(contract)
+    validate_contract(compiled)
+    require(fingerprint(compiled)==fingerprint(copy.deepcopy(compiled)),"unstable fingerprint")
+    mutations=[lambda d:d.update(extra=1),
+        lambda d:d["requests"].update({"response":{"action":"target__read","schema":{"type":"integer"}}}),
+        lambda d:d["messages"].update(response="tick"),
+        lambda d:d.update(maxMessageBytes=0),
+        lambda d:d.update(subprotocols=[]),
+        lambda d:d["requests"]["op"].update(schema={"type":"object","pattern":{"type":"integer"}})]
+    mutate=mutations[i%len(mutations)]
+    broken=copy.deepcopy(contract);mutate(broken)
+    expect_error(compile_contract,broken)
+
+def file_facts(i):
+    """Measured size, digest and magic format, never caller metadata."""
+    import hashlib, random
+    from payload_codecs import FilePart
+    from payload_spool import Spool
+    rng=random.Random(600000+i)
+    prefix,name=rng.choice([(b"%PDF-1.4\n","pdf"),(b"\x89PNG\r\n\x1a\n","png"),(b"\xff\xd8\xff","jpeg"),
+        (b"GIF89a","gif"),(b"\x1f\x8b","gzip"),(b"PK\x03\x04","zip"),(b"plain text ","other")])
+    data=prefix+bytes(rng.randrange(256) for _ in range(rng.randint(0,2000)))
+    spool=Spool()
+    try:
+        spool.write(data);spool.seal()
+        facts=FilePart(spool,"declared.bin","application/octet-stream").facts()
+        require(facts["size_bytes"]==len(data),"size")
+        require(facts["sha256"]==hashlib.sha256(data).hexdigest(),"digest")
+        require(facts["detected_format"]==name,(name,facts["detected_format"]))
+    finally: spool.close()
 
 FUNCTIONS={name:globals()[name] for name in LANES if name!="e2e"}

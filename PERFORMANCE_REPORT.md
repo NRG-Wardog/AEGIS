@@ -41,6 +41,27 @@ showcase, HTTP live and file upload lanes. The numbers above come from matched
 so sustained load latency growth remains a pre-existing bottleneck outside the
 upstream pool.
 
+## Final measurement on the qualified candidate (`9ba2d1e`)
+
+The host was much less contended for this run, so absolute values are lower;
+the same code was not re-optimized between runs and the difference is load, not
+a claim of improvement.
+
+| Metric | Final value |
+|---|---|
+| Admission (n=2000) | p50 12.0 ms, p95 20.5 ms, p99 26.0 ms |
+| Compile 1 / 5 / 10 / 20 clauses (p50) | 29.7 / 91.7 / 148.6 / 250.6 ms |
+| SMT verify / scenarios (p50) | 24.0 / 75.3 ms |
+| Catalog 1 / 10 / 50 / 100 actions (p50) | 0.23 / 1.42 / 7.92 / 14.58 ms |
+| PostgreSQL writer 1 / 4 / 8 threads (p50) | 254.9 / 211.8 / 228.1 ms |
+| Direct backend (p50) | 14.5 ms |
+| Live MCP round trip (p50 / p95 / p99) | 402.2 / 460.2 / 503.0 ms |
+| Live throughput | 24.2 calls/s at concurrency 10 |
+
+Earlier runs on the same host under heavier background load measured up to
+684 ms live p50 and 733.9 ms for 20-clause compilation. Both are reported; the
+range is the honest result on a shared machine.
+
 ## Targets
 
 | Target | Result |

@@ -6,9 +6,10 @@ reproduced results; a requirement is never marked complete because code exists).
 - Repository: `NRG-Wardog/AEGIS-CH4`
 - Branch: `feature/policy-chatbot`
 - Verified starting HEAD: `971313cdbb11ea923226b92aa875e7242e4c2a9c`
-- **Qualified candidate: `2ce5b37018b22e277cd33c53250aaa6b61511601`.** The
+- **Qualified candidate: `9ba2d1e5bae2e49c055f894be4eb40fd3c8aa499`.** The
   commit containing this report is documentation-only; no runtime or test code
-  changes after the qualified revision.
+  changes after the qualified revision. (An earlier candidate, `2ce5b37`,
+  passed the original 10,000-case campaign; the final rows below supersede it.)
 - Host: Windows 10/11, Python 3.12.0, Docker 28.3.2 (disposable PostgreSQL 16,
   Redis 7.4), Z3 4.13.4.0, MCP SDK 1.26.0
 - Remote CI: **deliberately not triggered** (owner budget restriction); every
@@ -180,22 +181,26 @@ external service/authority that is not available here.
 Filled in from executed reports only. All timings are wall-clock on the host
 above; nothing is estimated.
 
-### Performance (`tests_sandbox/benchmark.py`, `policy-state/performance-final-2.json`)
+### Performance (`tests_sandbox/benchmark.py`, `policy-state/performance-9ba2d1e.json`)
 
 | Metric | Measured |
 |---|---|
-| In-process admission (SQLite authority + HMAC audit), n=2000 | p50 27.2 ms, p95 65.9 ms, p99 159.2 ms |
-| Compilation, 1 clause (10 runs) | p50 56.6 ms, p95 93.7 ms |
-| Compilation, 5 clauses | p50 204.9 ms, p95 250.5 ms |
-| Compilation, 10 clauses | p50 346.6 ms, p95 608.8 ms |
-| Compilation, 20 clauses | p50 733.9 ms, p95 1182.0 ms |
-| Z3 verify (2 extra fields) | p50 77.7 ms, p95 118.3 ms |
-| Scenario generation | p50 231.0 ms, p95 348.1 ms |
-| Catalog load + layout, 1/10/50/100 actions | p50 0.21 / 3.09 / 21.05 / 44.61 ms |
-| PostgreSQL writer, 1/4/8 threads | p50 342.7 / 279.5 / 306.5 ms |
-| Live MCP gateway round-trip, concurrency 10 | p50 684.4 ms, p95 1289.1 ms, p99 1627.6 ms |
-| Direct stdio backend baseline (same call) | p50 24.5 ms, p95 44.0 ms |
-| Live throughput | 13.7 calls/s at concurrency 10 |
+| In-process admission (SQLite authority + HMAC audit), n=2000 | p50 12.0 ms, p95 20.5 ms, p99 26.0 ms |
+| Compilation, 1 clause (10 runs) | p50 29.7 ms, p95 36.4 ms |
+| Compilation, 5 clauses | p50 91.7 ms, p95 111.6 ms |
+| Compilation, 10 clauses | p50 148.6 ms, p95 190.2 ms |
+| Compilation, 20 clauses | p50 250.6 ms, p95 396.9 ms |
+| Z3 verify (2 extra fields) | p50 24.0 ms, p95 33.4 ms |
+| Scenario generation | p50 75.3 ms, p95 96.1 ms |
+| Catalog load + layout, 1/10/50/100 actions | p50 0.23 / 1.42 / 7.92 / 14.58 ms |
+| PostgreSQL writer, 1/4/8 threads | p50 254.9 / 211.8 / 228.1 ms |
+| Live MCP gateway round-trip, concurrency 10 | p50 402.2 ms, p95 460.2 ms, p99 503.0 ms |
+| Direct stdio backend baseline (same call) | p50 14.5 ms, p95 22.4 ms |
+| Live throughput | 24.2 calls/s at concurrency 10 |
+
+An earlier run on the same host under heavier background load measured
+admission p50 27.2 ms / p99 159.2 ms and live p50 684.4 ms / p99 1627.6 ms.
+The host is shared, so the range is reported rather than the best value.
 
 Attribution: in-process admission (27 ms) plus the direct backend (25 ms)
 accounts for about 52 ms of the 684 ms live median; the remainder is the
@@ -208,39 +213,45 @@ PostgreSQL writer is serialized by the singleton runtime row by design.
 Memory, temporary-disk peaks, large-upload throughput and streaming overhead
 are not yet measured; `benchmark.py` covers the listed sections only.
 
-### Final acceptance (`policy-state/acceptance-2ce5b37.json`)
+### Final acceptance (`policy-state/acceptance-9ba2d1e.json`)
 
 19 lanes, **19 PASS, 0 FAILED, 0 OMITTED**, `complete: true`,
-`revision_bound: true`, tree clean before and after. 341 unittest methods ran
-across the lanes (207 security core, 83 Studio compiler, 13 shared PostgreSQL,
+`revision_bound: true`, tree clean before and after. 377 unittest methods ran
+across the lanes (236 security core, 90 Studio compiler, 13 shared PostgreSQL,
 38 other integration/legacy suites), with **one recorded skip**: the Policy H
 symlink checks on Windows without the symlink privilege. That skip is not
 counted as a pass; the same lane executes on a POSIX host.
 
-### Final 10,000-case campaign (`policy-state/scale-full-final.json`)
+### Expanded campaign (`policy-state/scale-full-15k.json`)
 
 | Measure | Result |
 |---|---|
-| Source revision | `2ce5b37` (both reports clean at start and end) |
-| Unique case IDs | 10,000 of 10,000 |
-| PASS / FAIL / BLOCKED / NOT_RUN / PLANNED | 10,000 / 0 / 0 / 0 / 0 |
+| Source revision | `9ba2d1e` (both reports clean at start and end) |
+| Lanes | 15 (the original 10 plus schema_advanced, temporal, nlp_semantics, ws_contract, file_facts) |
+| Unique case IDs | 15,000 of 15,000 |
+| PASS / FAIL / BLOCKED / NOT_RUN / PLANNED | 15,000 / 0 / 0 / 0 / 0 |
 | Merge problems | none |
 | `full_matrix_passed` | **true** |
+| Live end-to-end cases | 1,000 |
 
-The 9,000 unit cases and the 1,000 live end-to-end cases were run separately on
-the same clean revision and merged by `tests_sandbox/merge_scale_reports.py`;
+The 14,000 unit cases and the 1,000 live end-to-end cases were run separately
+on the same clean revision and merged by `tests_sandbox/merge_scale_reports.py`;
 the merger rejects duplicates, omissions, mixed revisions and dirty sources.
-No downstream execution was observed for any denied request (every live denial
-lane asserts unchanged backend receipts).
+The original 10,000 cases are preserved unchanged. No downstream execution was
+observed for any denied request (every live denial lane asserts unchanged
+backend receipts). The requested 25,000-case target was not reached: the extra
+lanes are genuinely independent (Draft 2020-12 oracle, brute-force temporal
+oracle, reference NL evaluator, WS contract mutations and measured file facts),
+but there are 15 lanes, not 25.
 
 ### Remaining limits (not silently omitted)
 
 The ledger rows marked PARTIAL/OPEN/BLOCKED above remain: same-kind overlapping
-unions, mixed fixed/open objects, `patternProperties`, `unevaluated*`, MCP
-`$ref`, `$dynamicRef`; multi-step temporal automata and session registries;
-optional bodies/multiple media types/text media; upstream WebSocket event
-sourcing; OAuth/OIDC/mTLS certification against a real identity provider;
-HTTP/3 traffic; database failover/fencing/split-brain prevention and outbox
-reconciliation; Studio role separation; multi-turn offline clarification; the
-periodic evolution loop; real-LLM compilation (blocked: no paid credits are
-permitted); and memory/upload/streaming benchmarks.
+unions, `$dynamicRef`/`$anchor`, general lazy recursion and `unevaluatedItems`;
+multi-step temporal automata and session registries; optional bodies/multiple
+media types/text media; upstream WebSocket event sourcing; OAuth/OIDC/mTLS
+certification against a real identity provider; real HTTP/3 traffic; database
+failover/fencing/split-brain prevention and outbox reconciliation; browser-based
+Studio qualification and multi-turn clarification; the periodic evolution loop;
+the 5,000-document LLM benchmark and blind SubQ holdout; the 25,000-case and
+5,000-live-E2E campaign targets; and memory/upload/streaming benchmarks.

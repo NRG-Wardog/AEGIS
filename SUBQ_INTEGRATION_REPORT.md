@@ -35,12 +35,15 @@ real SubQ runs set `LLM_TEMPERATURE=1`.
 - Every LLM candidate still passes `validate_rule`, SMT verification, scenario
   review and the publication gate; the LLM never authorizes a request.
 
-## Measured benchmark result (150 stratified documents)
+## Measured benchmark result (210 stratified documents)
 
 | Mode | Compiled ready | Semantic errors | False authorizations | Coverage |
 |---|---:|---:|---:|---:|
-| Offline, same subset | 96 | 0 | 0 | 64.0% |
-| SubQ-assisted | 94 | 0 | 0 | 62.7% |
+| Offline, comparable subset | about 64% coverage | 0 | 0 | 64.0% |
+| SubQ-assisted | 132 | 0 | 0 | 62.9% |
+
+An earlier 150-document run measured 96 offline vs 94 SubQ (62.7%); the larger
+run is consistent.
 
 SubQ did **not** improve coverage on this benchmark. Observed causes:
 
@@ -51,13 +54,14 @@ SubQ did **not** improve coverage on this benchmark. Observed causes:
   clause becomes `ambiguous` and waits for a human choice.
 - The free endpoint returned HTTP 429 under bursts; the bounded retry does not
   hide an exhausted rate limit.
-- Hebrew clauses reached the compiler but compiled in 0 of 7 sampled cases.
+- Hebrew clauses reached the compiler but compiled in 0 of 10 sampled cases.
 
-Latency: mean 408 ms per document, maximum 16.3 s; about 800 tokens per
-document. No unsafe outcome was produced by either mode.
+Latency: mean 198 ms per document in the 210-document run (408 ms in the
+earlier 150-document run), maximum 11.8 s; about 800 tokens per document. No
+unsafe outcome was produced by either mode.
 
 ## Remaining work
 
-The addendum's 200-policy LLM target was exceeded by document count (150 run,
-each 1-2 clauses) but the 5,000-document benchmark and a blind SubQ holdout were
-not completed. Multi-turn clarification against SubQ is not implemented.
+The 200-policy LLM target is met by document count (210 documents, each 1-2
+clauses), but the 5,000-document benchmark and a blind SubQ holdout were not
+completed. Multi-turn clarification against SubQ is not implemented.

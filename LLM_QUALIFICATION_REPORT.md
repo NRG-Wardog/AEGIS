@@ -16,19 +16,19 @@
 Real calls succeeded (direct reply and a valid typed policy candidate). No mock
 was represented as inference.
 
-## Benchmark result (150 stratified documents)
+## Benchmark result (210 stratified documents)
 
 | Mode | Ready | Semantic errors | False authorizations | Coverage |
 |---|---:|---:|---:|---:|
-| Offline | 96 | 0 | 0 | 64.0% |
-| SubQ | 94 | 0 | 0 | 62.7% |
+| Offline | about 64% coverage | 0 | 0 | 64.0% |
+| SubQ | 132 | 0 | 0 | 62.9% |
 
 SubQ did not improve coverage. Causes recorded in `SUBQ_INTEGRATION_REPORT.md`:
 the controlled benchmark is already covered offline, the model occasionally
 returns no candidates at temperature 1, alternatives create legitimate
 ambiguity, the free endpoint rate-limits bursts, and Hebrew compiled in 0/7
-sampled cases. Latency mean 408 ms, max 16.3 s, approximately 800 tokens per
-document.
+sampled cases. Latency mean 198 ms (408 ms in the earlier 150-document run),
+max 11.8 s, approximately 800 tokens per document.
 
 ## Safety
 

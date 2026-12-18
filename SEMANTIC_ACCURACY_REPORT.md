@@ -20,7 +20,7 @@ Benchmark: 600 development documents, independent reference evaluator
 | Offline, initial | 600 | 305 | 166 | 139 | 95 | 44 | 122 | 50.8% | 27.7% |
 | Offline, final | 600 | 375 | 375 | **0** | **0** | **0** | **0** | 62.5% | 62.5% |
 | Offline no spaCy | 600 | 375 | 375 | 0 | 0 | 0 | 0 | 62.5% | 62.5% |
-| SubQ, 150 subset | 150 | 94 | 94 | 0 | 0 | 0 | 0 | 62.7% | 62.7% |
+| SubQ, 210 subset | 210 | 132 | 132 | 0 | 0 | 0 | 0 | 62.9% | 62.9% |
 
 All 45 documents expected to produce a verification finding
 (contradiction/overlap) did produce it in the final offline run.

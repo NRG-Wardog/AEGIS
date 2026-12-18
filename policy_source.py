@@ -5,6 +5,9 @@ import re
 NORMATIVE=re.compile(r"\b(?:allow(?:ed)?|den(?:y|ied)|require[sd]?|allow_only|must|may|can|cannot|shall|never|only|forbid(?:den)?|prohibit(?:ed)?|permit(?:ted)?|restrict(?:ed)?|should|no)\b",re.I)
 HEADING=re.compile(r"#{1,6}\s+(.+)")
 BULLET=re.compile(r"^(?:[-*•]|\d+[.)])\s+")
+# The normative lexicon is English. Text in another script is never silently
+# dropped: it becomes a clause that the compiler must interpret or clarify.
+NON_LATIN=re.compile(r"[\u0590-\u05FF\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF]")
 ABBREVIATIONS={"e.g.","i.e.","etc.","vs.","mr.","mrs.","ms.","dr.","no.","approx.","fig.","cf.","resp."}
 
 def sentences(text):
@@ -59,7 +62,7 @@ def partition(document):
         # its own source-bound clause; descriptive prose is recorded, never
         # silently dropped.
         for sentence in sentences(line):
-            if NORMATIVE.search(sentence): clauses.append(sentence)
+            if NORMATIVE.search(sentence) or NON_LATIN.search(sentence): clauses.append(sentence)
             else: ignored.append({"text":sentence,"reason":"descriptive sentence; not a normative clause"})
     return clauses,ignored
 

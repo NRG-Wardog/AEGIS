@@ -310,8 +310,11 @@ def generate(count, seed=20261218):
             built = family(rng, domain, kind)
             if built is not None:
                 break
-        else:
-            continue
+        if built is None:
+            # A domain without numeric fields cannot express every family;
+            # fall back to a total family so a seed always yields one item.
+            built = family(rng, domain, "simple")
+            kind = "simple"
         actions = {rule["action"] for rule in built["rules"]}
         item = {"id": "nlp-%06d" % (index + 1), "version": VERSION, "domain": domain,
                 "family": kind, "language": built.get("language", "en"),
@@ -463,14 +466,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--generate", type=Path)
     parser.add_argument("--count", type=int, default=600)
+    parser.add_argument("--seed", type=int, default=20261218)
     parser.add_argument("--evaluate", choices=("offline", "offline_nospacy", "subq"))
     parser.add_argument("--ground-truth", type=Path, default=ROOT / "policy-state/nlp/NLP_GROUND_TRUTH.jsonl")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--stratify", action="store_true", help="spread the limit across families")
+    parser.add_argument("--family", action="append", help="restrict to a semantic family")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     if args.generate:
-        items = [validate_item(item) for item in generate(args.count)]
+        items = [validate_item(item) for item in generate(args.count, args.seed)]
         args.generate.parent.mkdir(parents=True, exist_ok=True)
         with args.generate.open("w", encoding="utf-8", newline="\n") as stream:
             for item in items: stream.write(json.dumps(item, ensure_ascii=False, sort_keys=True) + "\n")
@@ -480,6 +485,7 @@ def main():
                           "domains": sorted({i["domain"] for i in items})}))
         return 0
     items = [json.loads(line) for line in args.ground_truth.read_text(encoding="utf-8").splitlines() if line.strip()]
+    if args.family: items = [item for item in items if item["family"] in set(args.family)]
     if args.limit and args.stratify:
         groups = {}
         for item in items: groups.setdefault(item["family"], []).append(item)

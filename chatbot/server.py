@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 
 from adapter import compile_document, real
 from config import ConfigError, Settings, load_settings
+import roles
 from llm import LLM
 from policy_custody import read_revision, StaleReview, private_key
 from generic_policy import strict_json
@@ -156,20 +157,27 @@ class Handler(BaseHTTPRequestHandler):
     def _send_json(self, status: int, payload: dict) -> None:
         self._send(status, json.dumps(payload).encode("utf-8"), "application/json")
 
-    def _check_author(self) -> bool:
+    def _identity(self):
         token = self.server.author_token
-        if not token:
-            return True
         headers=self.headers.get_all("Authorization",[])
-        expected="Basic "+base64.b64encode((self.server.author_name+":"+token).encode()).decode()
-        if len(headers)==1 and hmac.compare_digest(headers[0].encode(),expected.encode()):
-            return True
+        directory=getattr(self.server,"studio_users",None)
+        if directory is not None:
+            try:
+                return roles.authenticate(headers,directory)
+            except ValueError:
+                pass
+        elif not token:
+            return roles.legacy_identity(self.server.author_name)
+        else:
+            expected="Basic "+base64.b64encode((self.server.author_name+":"+token).encode()).decode()
+            if len(headers)==1 and hmac.compare_digest(headers[0].encode(),expected.encode()):
+                return roles.legacy_identity(self.server.author_name)
         self.send_response(401)
         self.send_header("WWW-Authenticate",'Basic realm="AEGIS Policy Studio"')
         self.send_header("Content-Length","0")
         self.send_header("Cache-Control","no-store")
         self.end_headers()
-        return False
+        return None
 
     def _pg(self):
         return getattr(self.server, "pg_state", None)
@@ -208,11 +216,14 @@ class Handler(BaseHTTPRequestHandler):
             raise BadRequest(400, "body must be a JSON object")
         return body
 
-    def _handle(self, route) -> None:
+    def _handle(self, route, permission="read") -> None:
         try:
             self._check_host()
-            if not self._check_author():
+            self.identity=self._identity()
+            if self.identity is None:
                 return
+            if not roles.allowed(self.identity,permission):
+                raise BadRequest(403,"forbidden for role "+self.identity["role"])
             if self.headers.get("Sec-Fetch-Site") == "cross-site":
                 raise BadRequest(403,"cross-site request")
             route()
@@ -226,13 +237,16 @@ class Handler(BaseHTTPRequestHandler):
     # --- routes ------------------------------------------------------------------
 
     def do_GET(self) -> None:
-        self._handle(self._get)
+        path = urlsplit(self.path).path
+        self._handle(self._get, roles.permission_for("GET", path))
 
     def do_HEAD(self) -> None:
-        self._handle(self._get)
+        path = urlsplit(self.path).path
+        self._handle(self._get, roles.permission_for("HEAD", path))
 
     def do_POST(self) -> None:
-        self._handle(self._post)
+        path = urlsplit(self.path).path
+        self._handle(self._post, roles.permission_for("POST", path))
 
     def _get(self) -> None:
         path = urlsplit(self.path).path
@@ -243,10 +257,19 @@ class Handler(BaseHTTPRequestHandler):
                 "modes": {"compiler": settings.compiler_mode, "llm": settings.llm_mode},
             })
             return
+        if path == "/api/users":
+            directory=getattr(self.server,"studio_users",None)
+            if directory is None:
+                return self._send_json(200,{"users":[{"name":self.server.author_name,"role":"admin","tenant":None}],
+                    "require_independent_approval":False,"tenant":None,"legacy":True})
+            return self._send_json(200,{"users":[{"name":u["name"],"role":u["role"],"tenant":u["tenant"]}
+                for u in directory["users"]],
+                "require_independent_approval":directory["require_independent_approval"],
+                "tenant":directory["tenant"]})
         if path == "/api/status":
             shared=self._pg()
             version=self._active_version()
-            extra={}
+            extra={"principal":self.identity}
             if shared is not None:
                 state=shared.status()
                 extra={"authority":"postgresql","paused":state["paused"],
@@ -362,6 +385,10 @@ class Handler(BaseHTTPRequestHandler):
                 if mismatches:
                     raise BadRequest(409, "Scenario expectations disagree with the compiled policy. Revise the rules.")
                 self.server.reviews.pop(token)
+            directory=getattr(self.server,"studio_users",None)
+            if (directory is not None and directory["require_independent_approval"]
+                    and len(entry) > 8 and entry[8] == self.identity["name"]):
+                raise BadRequest(403, "independent approval required: another principal must confirm")
             with self.server.compiler_lock:
                 gates = entry[7] if len(entry) > 7 else None
                 if gates is not None:
@@ -509,7 +536,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.reviews = {k: v for k, v in self.server.reviews.items() if v[0] > now}
                 if len(self.server.reviews) >= 64:
                     self.server.reviews.pop(next(iter(self.server.reviews)))
-                self.server.reviews[token] = (now + 1800, document, result, scenarios, baseline, registry, candidate, catalog_gates)
+                self.server.reviews[token] = (now + 1800, document, result, scenarios, baseline, registry,
+                                              candidate, catalog_gates, self.identity["name"])
         # Status is security-relevant; do not let model prose imply approval.
         if self.server.settings.compiler_mode=="real":
             from llm import FIXED_MESSAGES
@@ -618,9 +646,13 @@ def make_server(settings: Settings, port: int = DEFAULT_PORT, quiet: bool = Fals
         raise ValueError("signed policy mode requires a generic registry")
     server.author_name = os.environ.get("AEGIS_AUTHOR_NAME","operator")
     server.author_token = os.environ.get("AEGIS_AUTHOR_TOKEN","")
-    if signing_path and (len(server.author_token)<24 or not server.author_token.isascii()):
+    server.studio_users=None
+    users_path=os.environ.get("AEGIS_STUDIO_USERS")
+    if users_path:
+        server.studio_users=roles.load_users(users_path)
+    if signing_path and server.studio_users is None and (len(server.author_token)<24 or not server.author_token.isascii()):
         server.server_close()
-        raise ValueError("signed authoring requires a strong AEGIS_AUTHOR_TOKEN")
+        raise ValueError("signed authoring requires a strong AEGIS_AUTHOR_TOKEN or AEGIS_STUDIO_USERS")
     if not server.author_name or ":" in server.author_name or len(server.author_name)>128:
         server.server_close()
         raise ValueError("invalid author identity")

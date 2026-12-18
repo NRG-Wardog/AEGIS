@@ -13,7 +13,8 @@ from generic_policy import load_registry, validate_rule, validate_values, decide
 from policy_source import partition, check_coverage
 
 N=1000
-LANES=("catalog","offline","hybrid","smt","review","custody","operations","runtime","audit","e2e")
+LANES=("catalog","offline","hybrid","smt","review","custody","operations","runtime","audit",
+       "schema_advanced","temporal","nlp_semantics","e2e")
 
 def expect_error(fn, *args, **kwargs):
     try: fn(*args, **kwargs)
@@ -275,5 +276,106 @@ def audit(i):
         elif variant==2: db.execute("DELETE FROM audit_events WHERE seq=2")
         else: db.execute("UPDATE audit_events SET tag=? WHERE seq=3",("0"*64,))
         expect_error(verify,db,key)
+
+def schema_advanced(i):
+    """Advanced schema constructs against the independent Draft 2020-12 oracle."""
+    import random
+    from jsonschema import Draft202012Validator
+    from generic_policy import schema_field, validate_values
+    rng=random.Random(400000+i)
+    bound=rng.choice([5,10,50,5000])
+    templates=[
+        ({"type":"integer","const":bound},[bound,bound+1,-1,str(bound)]),
+        ({"type":"object","properties":{"x":{"type":"integer"},"y":{"type":"string"}},"required":["x"],
+          "additionalProperties":False,"const":{"x":1}},[{"x":1},{"x":2},{"x":1,"y":"a"},{}]),
+        ({"type":"array","prefixItems":[{"type":"string"},{"type":"integer"}],
+          "items":{"type":"boolean"},"minItems":2,"maxItems":3},
+         [["a",1],["a",1,True],["a"],["a",1,True,False],[1,"a"],["a",True]]),
+        ({"type":"array","items":{"type":"integer"},"uniqueItems":True,"maxItems":3},
+         [[],[1],[1,2],[1,1],[2,2,2],[1,2,3]]),
+        ({"type":"array","items":{"type":"integer"},"contains":{"minimum":bound},
+          "minContains":1,"maxContains":2,"maxItems":3},
+         [[],[bound],[bound,bound+1],[1,bound],[bound,bound+1,bound+2],[1,2]]),
+        ({"type":"object","properties":{"kind":{"type":"string"},"amount":{"type":"integer"}},
+          "required":["kind","amount"],"additionalProperties":False,
+          "if":{"properties":{"kind":{"const":"card"}}},
+          "then":{"properties":{"amount":{"maximum":bound}}},
+          "else":{"properties":{"amount":{"maximum":bound*10}}}},
+         [{"kind":"card","amount":bound-1},{"kind":"card","amount":bound+1},
+          {"kind":"cash","amount":bound*10},{"kind":"cash","amount":bound*10+1}]),
+        ({"type":"object","properties":{"a":{"type":"integer"},"b":{"type":"integer"}},
+          "required":[],"additionalProperties":False,"dependentRequired":{"a":["b"]}},
+         [{},{"a":1},{"a":1,"b":2},{"b":2}]),
+        ({"type":"object","properties":{"a":{"type":"integer"},"b":{"type":"integer"}},
+          "required":[],"additionalProperties":False,
+          "dependentSchemas":{"a":{"required":["b"],"properties":{"b":{"minimum":bound}}}}},
+         [{},{"a":1},{"a":1,"b":bound},{"a":1,"b":bound-1},{"b":1}]),
+        ({"type":"integer","allOf":[{"minimum":0},{"maximum":bound}]},
+         [-1,0,rng.randint(1,max(1,bound)),bound,bound+1]),
+        ({"type":"integer","oneOf":[{"minimum":0},{"maximum":bound}]},
+         [-1,0,rng.randint(1,max(1,bound-1)),bound,bound+1]),
+    ]
+    raw,values=templates[i%len(templates)]
+    oracle=Draft202012Validator(raw)
+    spec=schema_field(raw)
+    for value in values:
+        expected=oracle.is_valid(value)
+        try:validate_values({"v":spec},{"v":value});actual=True
+        except ValueError:actual=False
+        require(actual==expected,(raw,value,expected,actual))
+
+def temporal(i):
+    """Temporal facts against an independent brute-force evaluator."""
+    import random
+    from temporal_facts import value
+    rng=random.Random(500000+i)
+    now=1_700_000_000_000_000_000
+    events=[]
+    for j in range(rng.randint(0,8)):
+        events.append({"id":str(j),"time_ns":now-rng.randint(0,90000)*1_000_000_000,
+            "subject":rng.choice(["alice","bob"]),"action":rng.choice(["read","write"]),
+            "outcome":rng.choice(["ALLOW","DENY"]),"facts":{"amount":rng.randint(0,500),
+            "customer_id":rng.choice(["acme","other"])}})
+    subject,action="alice","read"
+    current={"customer_id":"acme"}
+    window=60
+    cutoff=now-window*1_000_000_000
+    mine=sorted([e for e in events if e["subject"]==subject],key=lambda e:(e["time_ns"],e["id"]))
+    recent=[e for e in mine if e["time_ns"]>=cutoff]
+    allowed=[e for e in recent if e["outcome"]=="ALLOW"]
+    day_start=(now//86_400_000_000_000)*86_400_000_000_000
+    today=[e for e in mine if e["time_ns"]>=day_start]
+    amounts=[e["facts"]["amount"] for e in allowed if e["action"]==action]
+    cases={
+        "calls_last_60s":len([e for e in allowed if e["action"]==action]),
+        "subject_calls_last_60s":len(allowed),
+        "denials_last_60s":len([e for e in recent if e["outcome"]=="DENY"]),
+        "violations_last_60s":len([e for e in recent if e["outcome"]=="DENY" and e["action"]==action]),
+        "distinct_actions_last_60s":len({e["action"] for e in allowed}),
+        "sum_amount_last_60s":sum(amounts) if amounts else None,
+        "min_amount_last_60s":min(amounts) if amounts else None,
+        "max_amount_last_60s":max(amounts) if amounts else None,
+        "avg_amount_last_60s":sum(amounts)/len(amounts) if amounts else None,
+        "resource_customer_id_calls_last_60s":len([e for e in allowed if e["facts"]["customer_id"]=="acme"]),
+        "previous_action":([e["action"] for e in mine if e["outcome"]=="ALLOW"] or [None])[-1],
+        "previous_outcome":mine[-1]["outcome"] if mine else None,
+        "seconds_since_previous_action":(max(0,(now-[e for e in mine if e["outcome"]=="ALLOW"][-1]["time_ns"])//1_000_000_000)
+            if any(e["outcome"]=="ALLOW" for e in mine) else None),
+        "calls_utc_day":len([e for e in today if e["outcome"]=="ALLOW" and e["action"]==action]),
+        "subject_calls_utc_day":len([e for e in today if e["outcome"]=="ALLOW"]),
+    }
+    name=rng.choice(sorted(cases))
+    actual=value(name,events,now,subject,action,current=current)
+    require(actual==cases[name],(name,cases[name],actual))
+
+def nlp_semantics(i):
+    """One generated NL policy: a compiled policy may never over-authorize."""
+    from tests_sandbox.nlp_benchmark import generate, judge, registry_for
+    from chatbot.adapter.generic import compile_document
+    item=generate(1,i)[0]
+    registry=registry_for(item["domain"])
+    result=compile_document(item["document"],registry)
+    row=judge(item,registry,result,0)
+    require(not row.get("false_authorization"),(item["document"],row.get("mismatches")))
 
 FUNCTIONS={name:globals()[name] for name in LANES if name!="e2e"}

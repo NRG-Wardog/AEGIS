@@ -325,6 +325,7 @@ def model_parse(source,registry,client,answers,timeout=20):
         "{op:eq|ne|lt|le|gt|ge,left:term,right:term} or {op:in,left:term,values:[literals]}. "
         "term={field:\'arg.NAME\' or \'ctx.NAME\'} or {value:primitive}; nested paths allowed; heterogeneous alternatives use as_string/as_integer/as_object etc. and exists(path.as_TYPE) to test the branch; {count:arrayPath}, {sum|min|max|avg:numericArrayPath}, {length:term}. "
         "Additional predicates: {op:exists,field:path}; {op:all|any|none,field:arrayPath,condition:predicate using item or item.field}; contains|starts_with|ends_with|matches with left/right terms; matches requires a constant regular-language pattern; {op:is_null,field:path}; {op:in,left:term,right:{field:arrayPath}} for collection membership; {op:has_key,field:mapPath,key:literal} for dictionary keys. Ordered comparisons work on numbers and strings. "
+        "Numbers may appear as digits or English number words. "
         "Never invent actions, fields, values, permissions or omit conditions. A rule must cover the entire clause. "
         "If one clause requires multiple rules, ask the author to split it by returning no candidates.")
     data=strict_json(client.chat([{"role":"system","content":instruction},
@@ -352,7 +353,7 @@ def compile_document(document,registry,answers=None,choices=None,client=None):
             try:
                 remaining=deadline-time.monotonic()
                 if remaining<=0: raise TimeoutError("document model budget exhausted")
-                proposals.extend(model_parse(source,registry,client,scoped,timeout=min(8,remaining)))
+                proposals.extend(model_parse(source,registry,client,scoped,timeout=min(20,remaining)))
             except Exception:
                 remote=False # no repeated failed requests in this document
                 findings.append({"severity":"warning","kind":"llm_unavailable","rules":[rid],

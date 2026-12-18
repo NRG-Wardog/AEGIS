@@ -3,7 +3,8 @@ import argparse
 import json
 from pathlib import Path
 
-LANES=("catalog","offline","hybrid","smt","review","custody","operations","runtime","audit","e2e")
+LANES=("catalog","offline","hybrid","smt","review","custody","operations","runtime","audit",
+       "schema_advanced","temporal","nlp_semantics","e2e")
 EXPECTED={f"{lane}-{i:04d}" for lane in LANES for i in range(1000)}
 
 def merge(paths):

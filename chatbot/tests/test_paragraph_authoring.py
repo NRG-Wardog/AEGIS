@@ -30,7 +30,7 @@ class ParagraphTests(unittest.TestCase):
         self.assertTrue(clauses[0].startswith("Customer data"))
         self.assertTrue(clauses[1].startswith("Wire transfers"))
         self.assertEqual([x["text"] for x in ignored], ["This policy applies to every AI agent."])
-        self.assertIn("descriptive", ignored[0]["reason"])
+        self.assertIn("metadata", ignored[0]["reason"])
 
     def test_decimal_and_abbreviation_do_not_split(self):
         clauses, _ = partition("Exports may continue for values below 5.000 units. "
@@ -57,6 +57,12 @@ class ParagraphTests(unittest.TestCase):
         for args, approved, expected in cases:
             self.assertEqual(decide(self.registry, [("r1", rule)], "wire_transfer",
                                     args, {"request_approved": approved})[0], expected, (args, approved))
+
+    def test_imperative_restriction_blocks_publication(self):
+        result = compile_document("Block external exports.", self.registry)
+        self.assertEqual(result["document_status"], "incomplete")
+        self.assertEqual(len(result["rules"]), 1)
+        self.assertNotEqual(result["rules"][0]["result"]["status"], "ok")
 
     def test_unfamiliar_terminology_asks_a_focused_question(self):
         result = compile_document("Agents may frobnicate the widget when the moon is full.", self.registry)

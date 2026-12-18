@@ -6,12 +6,41 @@
 **Challenge:** Challenge #4 — Policy Compiler ([GUIDE.md](GUIDE.md))  
 **Historical presentation:** [demo.pdf](demo.pdf) ([slides.html](slides.html)) · **Research Paper (4 pages):** [research-paper.pdf](research-paper.pdf) ([research-paper.html](research-paper.html)) · **Evidence:** [evidence/README.md](evidence/README.md)
 
+## Judge quick start
+
+```bash
+python -m pip install -r requirements-hybrid.txt -r requirements-mcp.txt
+python judge_demo.py
+```
+
+`pip install` is first-time package installation only. `judge_demo.py` itself
+runs fully **offline with no API key**: it compiles plain-English policies,
+shows the typed IR, shows Z3 rejecting a contradictory policy, publishes a
+signed revision, executes allowed and denied requests through the real MCP
+gateway, and prints backend receipts and the verified audit chain.
+
 ## Submission artifacts
 
 - Scenario card (organization, use case, 3 policies): [SCENARIO.md](SCENARIO.md)
-- Executed allow/deny traces and residual gaps: [TRACE.md](TRACE.md)
+- Canonical executed allow/deny transcript and residual gaps: [TRACE.md](TRACE.md)
+- Sanitized evidence bundle: [evidence/judge/](evidence/judge/)
+- Submission checklist: [SUBMIT.md](SUBMIT.md)
 - Demo: _link to the slides or recording is added before submission_
 - Full qualification evidence: [QUALIFICATION_REPORT.md](QUALIFICATION_REPORT.md)
+
+## LLM assistance (optional, never authoritative)
+
+- `LLM_ASSIST_MODE=always` (default): when a real model is configured, SubQ is
+  invoked **in parallel** for every clause. The deterministic hybrid selector
+  still prefers a unique offline parse, so a model alternative can never turn it
+  into `ambiguous`; disagreement is logged. Only clauses the offline grammar
+  cannot resolve fall through to an LLM proposal, which needs human
+  confirmation.
+- `LLM_ASSIST_MODE=fallback`: the model is called only for unresolved clauses.
+- `AEGIS_SPACY=0` disables the spaCy phrase matcher (measured to make no
+  difference on the benchmark).
+
+The runtime authorization path is deterministic and never calls a model.
 
 ## Protocol adapters: MCP and JSON HTTP
 

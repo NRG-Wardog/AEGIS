@@ -3,9 +3,11 @@ import json
 from tests_sandbox.product_harness import Harness
 
 def bank_policy(limit,export="internal"):
-    grant = ('DENY export_customer_data' if export is None else
-             'ALLOW export_customer_data only if destination == '+json.dumps(export))
-    return grant+"\nALLOW wire_transfer only if amount < "+str(limit)+" and ctx.request_approved == true"
+    # Plain English (SCENARIO.md), compiled by the offline grammar.
+    export_rule = ("Agents must never export customer data." if export is None else
+                   "Customer data may only be exported to "+export+" destinations.")
+    return (export_rule+"\nWire transfers are permitted only for amounts below "+
+            str(limit)+" and after a human approves the specific request.")
 
 def bank_oracle(limit,action,args,ctx,export="internal"):
     if action=="export_customer_data":

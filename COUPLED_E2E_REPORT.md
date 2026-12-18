@@ -22,7 +22,7 @@ ground-truth request traffic. No holdout document is filtered out.
 
 ## Request-level confusion matrix
 
-| Metric | Offline | Hybrid unconfirmed | Hybrid confirmed |
+| Metric | Offline | Hybrid unconfirmed | Hybrid confirmed (simulated-review upper bound) |
 |---|---:|---:|---:|
 | True allow (TP) | 1,246 | 1,246 | **1,354** |
 | False authorization (FP) | **0** | **0** | **0** |
@@ -43,6 +43,21 @@ Every row sums to 2,429. Unconfirmed hybrid equals offline exactly, because a
 unique offline parse always wins and an unconfirmed LLM-only proposal never
 activates. Confirmed hybrid adds 18 documents and removes 108 false denials,
 with no false authorization and no partial-compilation leak.
+
+**Label:** the confirmed column is a **simulated-review upper bound**: the
+harness automatically answered YES to every single model-only candidate. It is
+not a live human review and must not be cited as one. (Production keeps the
+human confirmation gate.)
+
+**`partial-compilation leaks`** counts documents that were marked ready while
+an expected action was missing from the compiled rules. It is a structural
+check, complemented by the behavioural request evaluation above (TP/FP/FN/TN);
+neither alone is sufficient.
+
+**Separate runs:** the 20-document Hebrew trace (`subq-hebrew-trace-20-v2.json`,
+paced, provider responses inspected) and the 300-document holdout run
+(`coupled-hybrid-300.json`, unpaced, full matrix) are different runs with
+different conditions and must not be combined into one rate.
 
 ## Root-cause breakdown of abstentions
 

@@ -49,6 +49,22 @@
     "subq": {"documents": 210, "compiled_ready": 132, "semantic_errors": 0, "false_authorizations": 0, "coverage": 0.6286},
     "spacy_ablation": "identical results with and without spaCy"
   },
+  "coupled_pipeline": {
+    "report": "COUPLED_E2E_REPORT.md",
+    "holdout_sha256": "56f58c96b00a1d870b71b2b2bf4efbf8d562d99b0957188b42be1b786463ee67",
+    "documents": 300,
+    "requests": 2429,
+    "runtime": "enforcement_core.authorize with real approval authority, temporal facts and HMAC audit (no HTTP transport)",
+    "offline": {"compiled_documents": 207, "TP": 1132, "FP": 0, "FN": 221, "TN": 962,
+      "false_authorization_rate": 0.0, "recall": 0.8494, "true_denial_rate": 1.0},
+    "subq": {"compiled_documents": 203, "TP": 1223, "FP": 0, "FN": 244, "TN": 962,
+      "false_authorization_rate": 0.0, "recall": 0.8337, "true_denial_rate": 1.0},
+    "partial_compilation_leaks": 0,
+    "false_denials_from_compiled_policy": 0,
+    "union_coverage": 0.69,
+    "subq_only_documents": 0,
+    "recommendation": "use SubQ only as a fallback/adjudicator for unresolved clauses; no measured semantic lift otherwise"
+  },
   "real_llm": {"provider": "SubQ", "endpoint_host": "api.subq.ai", "model": "subq-savant-1.4",
     "inference": "real", "runtime_authorization_path": false,
     "mean_latency_ms_per_document": 198.2, "max_latency_ms": 11796.3},

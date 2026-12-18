@@ -219,6 +219,7 @@ class Handler(BaseHTTPRequestHandler):
             raise BadRequest(400,"ambiguous request framing")
         origin = self.headers.get("Origin")
         if origin is not None and origin.removeprefix("http://") not in self._origins():
+            self._drain_body()
             raise BadRequest(403, "forbidden origin")
         try:
             length = int(self.headers.get("Content-Length", ""))

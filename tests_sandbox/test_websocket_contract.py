@@ -103,7 +103,7 @@ class ContractTests(unittest.TestCase):
         contract=document()
         self.assertEqual(negotiate(contract,{"subprotocols":["aegis.ws.v1"]}),"aegis.ws.v1")
         self.assertEqual(negotiate(contract,{"subprotocols":["other","aegis.ws.v1"]}),"aegis.ws.v1")
-        self.assertEqual(negotiate(contract,{"subprotocols":[]}),"aegis.ws.v1")
+        self.assertEqual(negotiate(contract,{"subprotocols":[]}),None)
         self.assertIsNone(negotiate(document(defaultSubprotocol=None),{"subprotocols":[]}))
         self.assertEqual(negotiate(contract,{}, {b"sec-websocket-protocol":[b"other, aegis.ws.v1"]}),"aegis.ws.v1")
         with self.assertRaises(ValueError):negotiate(contract,{"subprotocols":["other"]})
@@ -200,7 +200,7 @@ class HandleTests(unittest.IsolatedAsyncioTestCase):
         auth,proxy=Auth(),Proxy()
         conn=Connection([])
         task=await self.start(conn,proxy,auth,document())
-        self.assertEqual(conn.accepts()[0].get("subprotocol"),"aegis.ws.v1")
+        self.assertNotIn("subprotocol",conn.accepts()[0])  # client offered none
         await self.finish(task,conn)
         conn=Connection([])
         task=await self.start(conn,proxy,auth,document(defaultSubprotocol=None))

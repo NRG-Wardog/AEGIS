@@ -163,7 +163,9 @@ def negotiate(contract, scope, headers=None):
     validate_contract(contract)
     value = offered(scope, headers)
     if not value:
-        return contract.get("defaultSubprotocol")
+        # RFC 6455: a server must never select a subprotocol the client did
+        # not offer. defaultSubprotocol documents the preferred one only.
+        return None
     for item in value:
         if item in contract["subprotocols"]:
             return item

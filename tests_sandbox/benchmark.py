@@ -88,9 +88,11 @@ def compile_section(clauses):
     from chatbot.adapter.generic import compile_document
     from generic_policy import load_registry
     reg = load_registry(registry())
+    compile_document("ALLOW action_0 only if amount < 100", reg)  # warm imports
     report = {}
     for count in (1, 5, 10, 20):
         document = "\n".join("ALLOW action_0 only if amount < " + str(100 + i) for i in range(count))
+        compile_document(document, reg)  # exclude first-use cost
         samples = []
         for _ in range(clauses):
             start = time.perf_counter()
@@ -178,6 +180,18 @@ async def live_section(calls, concurrency):
         try:
             await h.setup()
             await h.publish(5000)
+            # Direct stdio-MCP baseline: the same upstream without the gateway,
+            # so gateway overhead can be separated from upstream execution.
+            from mcp import ClientSession, StdioServerParameters
+            from mcp.client.stdio import stdio_client
+            baseline = []
+            async with stdio_client(StdioServerParameters(command=h.backend[0], args=h.backend[1:])) as (read, write):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    for _ in range(min(calls, 50)):
+                        start = time.perf_counter()
+                        await session.call_tool("export_data", {"destination": "internal"})
+                        baseline.append((time.perf_counter() - start) * 1000)
             await h.start_gateway()
             async with h.client() as session:
                 # Warm up the MCP session and backend before measuring.
@@ -193,9 +207,11 @@ async def live_section(calls, concurrency):
                 started = time.perf_counter()
                 await asyncio.gather(*[one() for _ in range(calls)])
                 elapsed = time.perf_counter() - started
-                return {"gateway_roundtrip_ms": summarize(latencies), "calls": calls,
+                return {"gateway_roundtrip_ms": summarize(latencies),
+                        "direct_backend_ms": summarize(baseline), "calls": calls,
                         "concurrency": concurrency, "throughput_per_second": calls / elapsed,
-                        "scope": "MCP streamable HTTP -> policy admission -> stdio backend -> receipt"}
+                        "scope": ("MCP streamable HTTP -> policy admission -> stdio backend -> receipt; "
+                                  "direct_backend_ms is the same backend over stdio without the gateway")}
         finally:
             await h.close()
 

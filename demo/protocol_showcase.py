@@ -92,7 +92,7 @@ async def run(a):
             await http_call(http,"/api/customer-export",{"destination":"external"},403)
             await http_call(http,"/api/customer-export",{"destination":"internal"},200)
             # Client must not be able to assert the approval context.
-            await http_call(http,"/api/transfers",{**transfer,"request_approved":True},503)
+            await http_call(http,"/api/transfers",{**transfer,"request_approved":True},400)
             async with h.client() as mcp:
                 before=snapshot(base/"receipts.sqlite")
                 pending=await h.call(mcp,"wire_transfer",transfer,False)

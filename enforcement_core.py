@@ -24,6 +24,8 @@ def authorize(registry,rules,version,subject,action,args,authority,audit,event,*
         if allowed and ticket is not None and "request_approved" in fields:
             consume()
         if audit is not None:
+            from trusted_context import temporal_facts_for
             audit.record(event,version,action,args,"ALLOW" if allowed else "DENY",reason,
-                         subject=subject,approval=ticket if allowed else None)
+                         subject=subject,approval=ticket if allowed else None,
+                         facts=temporal_facts_for(fields,args))
     return allowed,reason,pending

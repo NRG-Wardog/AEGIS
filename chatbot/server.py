@@ -465,7 +465,9 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("no scenario witnesses")
                     changed_catalog = bool(catalog_changes and (catalog_changes["added"] or catalog_changes["removed"]
                         or catalog_changes["changed"] or catalog_changes.get("renamed") or catalog_changes["context_changed"]))
-                    if changed_catalog:
+                    # The first publication has no baseline to expand from; it is
+                    # an explicit full review, not a catalog evolution.
+                    if changed_catalog and baseline:
                         from policy_evolution import affected_rules, diff_manifests, expansion_gate
                         typed = [(r["id"], r["result"]["ir"]["params"]) for r in result["rules"] if r["result"]["status"] == "ok"]
                         if active is not None and previous is not None:

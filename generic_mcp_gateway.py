@@ -23,7 +23,7 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import Tool, TextContent, CallToolResult
 
-from action_registry import sha
+from action_registry import canonical, sha
 from generic_policy import load_registry, read_registry, decide, validate_values, need, strict_json
 from generic_store import GenericLive
 from policy_custody import public_key, HighWater
@@ -75,26 +75,37 @@ class Audit:
             db.execute("""CREATE TABLE IF NOT EXISTS decisions (
                 id TEXT PRIMARY KEY, time_ns INTEGER NOT NULL, policy_version INTEGER,
                 action TEXT NOT NULL, request_digest TEXT NOT NULL, outcome TEXT NOT NULL,
-                reason TEXT NOT NULL, dispatch TEXT NOT NULL)""")
+                reason TEXT NOT NULL, dispatch TEXT NOT NULL,
+                subject TEXT, approval TEXT, facts TEXT NOT NULL DEFAULT '{}')""")
             columns={row[1] for row in db.execute("PRAGMA table_info(decisions)")}
             if "subject" not in columns:
                 db.execute("ALTER TABLE decisions ADD COLUMN subject TEXT")
             if "approval" not in columns:
                 db.execute("ALTER TABLE decisions ADD COLUMN approval TEXT")
-    def record(self,event,version,name,args,outcome,reason,*,subject=None,approval=None):
+            if "facts" not in columns:
+                db.execute("ALTER TABLE decisions ADD COLUMN facts TEXT NOT NULL DEFAULT '{}'")
+    def record(self,event,version,name,args,outcome,reason,*,subject=None,approval=None,facts=None):
         with closing(sqlite3.connect(self.path,timeout=3)) as db,db:
             db.execute("BEGIN IMMEDIATE")
             request_digest=(audit_chain.request_tag(self.key,subject,name,args) if self.key is not None
                             else sha({"subject":subject,"action":name,"args":args}))
             at=time.time_ns()
             dispatch="admitted" if outcome=="ALLOW" else "not_dispatched"
-            db.execute("""INSERT INTO decisions(id,time_ns,policy_version,action,request_digest,outcome,reason,dispatch,subject,approval)
-                       VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                       (event,at,version,name,request_digest,outcome,reason,dispatch,subject,approval))
+            recorded=canonical(facts or {})
+            db.execute("""INSERT INTO decisions(id,time_ns,policy_version,action,request_digest,outcome,reason,dispatch,subject,approval,facts)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                       (event,at,version,name,request_digest,outcome,reason,dispatch,subject,approval,recorded))
             if self.key is not None:
                 audit_chain.append(db,self.key,{"type":"decision","id":event,"time_ns":at,
                     "version":version,"action":name,"request_digest":request_digest,"outcome":outcome,
-                    "reason":reason,"dispatch":dispatch,"subject":subject,"approval":approval})
+                    "reason":reason,"dispatch":dispatch,"subject":subject,"approval":approval,
+                    "facts":strict_json(recorded)})
+    def temporal_events(self,since_ns):
+        with closing(sqlite3.connect(self.path,timeout=3)) as db:
+            rows=db.execute("""SELECT id,time_ns,subject,action,outcome,facts FROM decisions
+                WHERE time_ns>=? ORDER BY time_ns,id""",(since_ns,)).fetchall()
+        return [{"id":r[0],"time_ns":r[1],"subject":r[2],"action":r[3],"outcome":r[4],
+                 "facts":strict_json(r[5] or "{}")} for r in rows]
     def finish(self,event,status):
         with closing(sqlite3.connect(self.path,timeout=3)) as db,db:
             db.execute("BEGIN IMMEDIATE")

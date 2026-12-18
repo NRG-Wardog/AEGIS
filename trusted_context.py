@@ -18,15 +18,27 @@ from schema_tree import OPTIONAL
 
 TYPES={"subject":"string","request_approved":"boolean","role":"string","auth_method":"string",
        "source_ip":"string","transport":"string","utc_hour":"integer","utc_weekday":"integer",
-       "epoch_seconds":"integer","argument_bytes":"integer","calls_last_60s":"integer",
-       "subject_calls_last_60s":"integer","session_age_seconds":"integer",
+       "epoch_seconds":"integer","argument_bytes":"integer","session_age_seconds":"integer",
        "utc_minute_of_day":"integer","files_clean":"boolean","file_count":"integer","file_bytes":"integer","external":"object","external_live":"object"}
-WINDOW=re.compile(r"(subject_)?calls_last_([1-9][0-9]{0,5})s")
 
 def kind(name):
-    m=WINDOW.fullmatch(name)
-    if m and int(m.group(2))<=86400:return "integer"
-    return TYPES.get(name)
+    import temporal_facts
+    value=temporal_facts.describe(name)
+    return value if value is not None else TYPES.get(name)
+
+def temporal_argument_fields(fields,args):
+    """Aggregate fact keys referenced by the context schema -> argument path."""
+    import temporal_facts
+    out={}
+    for name in temporal_facts.aggregate_fields(fields):
+        candidates=[key for key,value in args.items()
+                    if (key==name or key.rsplit(".",1)[-1]==name)
+                    and type(value) in (int,float)]
+        if len(candidates)==1:out[name]=candidates[0]
+    return out
+
+def temporal_facts_for(fields,args):
+    return {name:args[path] for name,path in temporal_argument_fields(fields,args).items()}
 
 def validate_context_schema(fields):
     need(all(kind(k) is not None for k in fields),"unknown trusted context provider")
@@ -69,20 +81,19 @@ def resolve(fields,subject,action,args,audit,transport,*,measured=None):
         "files_clean":lambda:measured.get("files_clean"),"file_count":lambda:measured.get("file_count"),"file_bytes":lambda:measured.get("file_bytes"),
         "epoch_seconds":lambda:int(now.timestamp()),"argument_bytes":lambda:len(canonical(args).encode("utf-8")),
         "session_age_seconds":lambda:int(now.timestamp())-ident.issued_at if ident and ident.issued_at is not None else None}
-    def recent(per_action,seconds=60):
+    import temporal_facts
+    now_ns=int(now.timestamp()*1_000_000_000)
+    events=[None]
+    def temporal(name):
         need(audit is not None,"audit required for stateful policy")
-        if hasattr(audit,"recent"):return audit.recent(subject,action if per_action else None,seconds)
-        with closing(sqlite3.connect(audit.path,timeout=3)) as db:
-            q="SELECT COUNT(*) FROM decisions WHERE subject=? AND outcome='ALLOW' AND time_ns>=?"
-            vals=(subject,time.time_ns()-seconds*1_000_000_000)
-            if per_action:q+=" AND action=?";vals+=(action,)
-            return db.execute(q,vals).fetchone()[0]
-    providers["calls_last_60s"]=lambda:recent(True)
-    providers["subject_calls_last_60s"]=lambda:recent(False)
+        if events[0] is None:
+            windows=[temporal_facts.window_seconds(n) for n in fields]
+            window=max([w for w in windows if w] or [0])
+            events[0]=(audit.temporal_events(now_ns-window*1_000_000_000) if window and hasattr(audit,"temporal_events") else [])
+        return temporal_facts.value(name,events[0],now_ns,subject,action)
     for k,s in fields.items():
         if k=="request_approved":continue
-        window=WINDOW.fullmatch(k)
-        v=recent(not window.group(1),int(window.group(2))) if window else providers[k]()
+        v=temporal(k) if temporal_facts.is_temporal(k) else providers[k]()
         if v is None:
             need(s.get(OPTIONAL),"trusted context unavailable: "+k)
         else:out[k]=v

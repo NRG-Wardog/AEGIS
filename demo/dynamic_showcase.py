@@ -89,8 +89,10 @@ async def run(a):
             outcome="ALLOW" if allowed else "DENY"
             require(e["outcome"]==outcome,"independent oracle mismatch")
             expectations.append({"id":e["id"],"outcome":outcome})
+        gates=result.get("catalog_gates")
         receipt=await h.api("/api/confirm",{"review_token":result["review_token"],
-             "expectations":expectations,"acknowledged_catalog":True})
+             "expectations":expectations,"acknowledged_catalog":True,
+             "acknowledged_expansion":bool(gates and not gates.get("allowed"))})
         h.version+=1
         require(receipt["policy_version"]==h.version,"wrong activation")
         bundle=await h.api("/api/control-catalog")
@@ -149,7 +151,7 @@ async def run(a):
                     inventory["crm"]=crm
                     second=await discover()
                     require("crm__create_ticket" not in {t.name for t in (await session.list_tools()).tools},"unpublished action leaked")
-                    await call_http(http,"/api/crm/create_ticket",{"priority":"normal"},503)
+                    await call_http(http,"/api/crm/create_ticket",{"priority":"normal"},400)
                     await publish(second)
                     require("crm__create_ticket" in {t.name for t in (await session.list_tools()).tools},"new action not discovered")
                     await call_mcp(session,"crm__create_ticket",{"priority":"normal"},False)

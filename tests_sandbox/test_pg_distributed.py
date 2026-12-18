@@ -185,6 +185,22 @@ class SharedAuthorityTests(unittest.TestCase):
         self.assertEqual(self.b.recent_decisions()[0]["id"], "event-2")
         self.assertEqual(self.a.verify_audit()["events"], self.b.verify_audit()["events"])
 
+    def test_temporal_aggregates_are_shared_and_durable(self):
+        from temporal_facts import value
+        self.activate()
+        with self.a.admission() as (version, _, _, _):
+            self.a.record("t1", version, "target__read", {"amount": 10}, "ALLOW", "ok", subject="alice", facts={"amount": 10})
+            self.a.record("t2", version, "target__read", {"amount": 5}, "ALLOW", "ok", subject="alice", facts={"amount": 5})
+            self.a.record("t3", version, "target__read", {"amount": 7}, "DENY", "no", subject="alice", facts={"amount": 7})
+            now_ns = int(self.a.clock_seconds() * 1_000_000_000)
+            events = self.a.temporal_events(0)
+            self.assertEqual(value("sum_amount_last_3600s", events, now_ns, "alice", "target__read"), 15)
+            self.assertEqual(value("denials_last_3600s", events, now_ns, "alice", "target__read"), 1)
+            self.assertEqual(value("previous_action", events, now_ns, "alice", "target__read"), "target__read")
+        with self.b.admission() as (_, _, _, _):
+            events = self.b.temporal_events(0)
+            self.assertEqual(len([e for e in events if e["outcome"] == "ALLOW"]), 2)
+
     def test_audit_tampering_is_detected(self):
         self.activate()
         with self.psycopg.connect(DSN) as db, db:

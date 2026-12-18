@@ -49,7 +49,8 @@ DDL=(
 """CREATE TABLE aegis.decisions (
  id text PRIMARY KEY, time_ns bigint NOT NULL, version bigint,
  action text NOT NULL, request_digest text NOT NULL, outcome text NOT NULL,
- reason text NOT NULL, dispatch text NOT NULL, subject text, approval text)""",
+ reason text NOT NULL, dispatch text NOT NULL, subject text, approval text,
+ facts text NOT NULL DEFAULT '{}')""",
 """CREATE INDEX decisions_recent ON aegis.decisions(subject,time_ns,action) WHERE outcome='ALLOW'""",
 """CREATE TABLE aegis.audit_events (
  seq bigint PRIMARY KEY, previous text NOT NULL, payload text NOT NULL, tag text NOT NULL)""",
@@ -338,14 +339,23 @@ class PGState:
         db.execute("INSERT INTO aegis.audit_events VALUES(%s,%s,%s,%s)",(seq,previous,canonical(event),tag))
         db.execute("UPDATE aegis.runtime SET audit_seq=%s,audit_head=%s WHERE slot=1",(seq,tag))
 
-    def record(self,event,version,name,args,outcome,reason,*,subject=None,approval=None):
+    def record(self,event,version,name,args,outcome,reason,*,subject=None,approval=None,facts=None):
         with self.transaction() as db:
             t=now_ns(db);digest=audit_chain.request_tag(self.key,subject,name,args)
             dispatch="admitted" if outcome=="ALLOW" else "not_dispatched"
-            db.execute("INSERT INTO aegis.decisions VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                       (event,t,version,name,digest,outcome,reason,dispatch,subject,approval))
+            recorded=canonical(facts or {})
+            db.execute("INSERT INTO aegis.decisions VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                       (event,t,version,name,digest,outcome,reason,dispatch,subject,approval,recorded))
             self._append(db,{"type":"decision","id":event,"time_ns":t,"version":version,"action":name,"request_digest":digest,
-                             "outcome":outcome,"reason":reason,"dispatch":dispatch,"subject":subject,"approval":approval})
+                             "outcome":outcome,"reason":reason,"dispatch":dispatch,"subject":subject,"approval":approval,
+                             "facts":strict_json(recorded)})
+
+    def temporal_events(self,since_ns):
+        db=self._db.get();need(db is not None,"temporal query requires active admission transaction")
+        rows=db.execute("""SELECT id,time_ns,subject,action,outcome,facts FROM aegis.decisions
+            WHERE time_ns>=%s ORDER BY time_ns,id""",(since_ns,)).fetchall()
+        return [{"id":r[0],"time_ns":r[1],"subject":r[2],"action":r[3],"outcome":r[4],
+                 "facts":strict_json(r[5] or "{}")} for r in rows]
 
     def finish(self,event,status):
         need(status in ("backend_error","backend_returned","unknown"),"invalid dispatch status")

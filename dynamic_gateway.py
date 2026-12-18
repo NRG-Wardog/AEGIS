@@ -7,7 +7,6 @@ import argparse
 import asyncio
 import json
 import sqlite3
-import time
 import uuid
 from contextlib import closing
 from pathlib import Path
@@ -72,7 +71,6 @@ class DynamicProxy:
             pass
 
     async def process(self,request,respond=None,transport=None):
-        print("PROCESS ENTER",time.time(),flush=True)
         http=isinstance(request,HTTPRequest)
         identity=CURRENT.get()
         if self.require_identity and identity is None:
@@ -129,7 +127,6 @@ class DynamicProxy:
                                 "content":[c.model_dump(mode="json") for c in result.content]})
                     return result
         except asyncio.CancelledError:
-            print("PROCESS CANCELLED",time.time(),action,admitted,flush=True)
             if admitted:
                 try: self.audit.finish(event,"unknown")
                 except Exception: pass
@@ -141,7 +138,6 @@ class DynamicProxy:
                 self.denied_event(event,action or "<unknown>",version,"invalid_request",subject)
             return reject(400,"invalid_request")
         except Exception:
-            import traceback; traceback.print_exc()
             if admitted:
                 try: self.audit.finish(event,"unknown")
                 except Exception: pass
@@ -149,38 +145,8 @@ class DynamicProxy:
             if not recorded:
                 self.denied_event(event,action or "<unknown>",version,"catalog_or_policy_unavailable",subject)
             return reject(503,"catalog_or_policy_unavailable")
-        finally:
-            print("PROCESS EXIT",time.time(),action,flush=True)
 
 async def run(a):
-    from anyio._backends import _asyncio as _ab
-    import sys as _sys
-    _enter, _exit = _ab.CancelScope.__enter__, _ab.CancelScope.__exit__
-    _history = {}
-    def _remember(task, event, scope):
-        import traceback
-        stack = [frame.name for frame in traceback.extract_stack(limit=9)[:-2]]
-        entry = (event, scope, " <- ".join(reversed(stack)))
-        _history.setdefault(id(task), []).append(entry)
-        del _history[id(task)][:-24]
-    def enter(self):
-        result = _enter(self)
-        _remember(_ab.current_task(), "enter", self)
-        return result
-    def exit(self, *args):
-        task = _ab.current_task()
-        try:
-            return _exit(self, *args)
-        except RuntimeError:
-            state = _ab._task_states.get(self._host_task)
-            print("SCOPE EXIT MISMATCH", id(self), "host", id(self._host_task), self._host_task.get_name(),
-                  "current", id(state.cancel_scope) if state and state.cancel_scope else None, flush=True)
-            for event, scope, caller in _history.get(id(task), []):
-                print("  ", event, id(scope), caller, flush=True)
-            raise
-        finally:
-            _remember(task, "exit", self)
-    _ab.CancelScope.__enter__, _ab.CancelScope.__exit__ = enter, exit
     connector=PooledConnector()
     try:
         if getattr(a,"pg_state",False):

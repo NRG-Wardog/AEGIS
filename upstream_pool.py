@@ -25,6 +25,7 @@ backpressure), each worker has a one-slot inbox, and no queue is unbounded.
 Idle workers close their session after ``AEGIS_UPSTREAM_IDLE_SECONDS``.
 """
 import asyncio
+import contextvars
 from collections import deque
 from contextlib import asynccontextmanager
 
@@ -106,7 +107,6 @@ class _Worker:
     def start(self):
         # Workers must not inherit request-scoped context from the task that
         # happens to trigger their creation.
-        import contextvars
         self.task = asyncio.create_task(self._run(), name="aegis-upstream-worker",
                                        context=contextvars.Context())
 
@@ -162,14 +162,12 @@ class _Worker:
                 self._validated = True
             result = await job.function(self._session)
         except asyncio.CancelledError as exc:
-            print("JOB INNER CANCEL", self.task.cancelling(), flush=True)
             if self.task is not None and self.task.cancelling():
                 self._settle(job, error=RuntimeError("upstream worker stopped"))
                 raise
             self._settle(job, error=exc)
             await self._close()
         except Exception as exc:
-            print("JOB ERROR", type(exc).__name__, flush=True)
             self._settle(job, error=exc)
             # A failed exchange may have left the session unusable.  Never
             # retry the request itself; reconnect for the next one.
@@ -228,7 +226,7 @@ class UpstreamPool:
         return worker
 
     def _pump(self):
-        while self._waiters:
+        while self._waiters and not self._closed:
             waiter = self._waiters[0]
             if waiter.done():
                 self._waiters.popleft()
@@ -244,6 +242,7 @@ class UpstreamPool:
             break
 
     async def _take(self):
+        need(not self._closed, "upstream pool closed")
         waiter = asyncio.get_running_loop().create_future()
         self._waiters.append(waiter)
         self._pump()

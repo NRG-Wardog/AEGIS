@@ -1,11 +1,13 @@
 """Pool lifecycle regressions: bounded, task-owned, fail-closed reuse."""
 import asyncio
 import json
+import os
 import tempfile
 import unittest
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from generic_policy import need
 from upstream_pool import UpstreamPool, UpstreamPools
@@ -207,6 +209,26 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 need(catalog.get("op") == expected, "upstream action schema changed")
         self.assertEqual(len(backend.opened), 1, "schema refresh did not reuse the session")
+
+    async def test_environment_configures_bounds(self):
+        backend = FakeBackend()
+        with patch.dict(os.environ, {"AEGIS_UPSTREAM_POOL_SIZE": "3",
+                                     "AEGIS_UPSTREAM_IDLE_SECONDS": "7"}):
+            pool = UpstreamPool(backend.session)
+        self.addAsyncCleanup(pool.aclose)
+        self.assertEqual(pool.size, 3)
+        self.assertEqual(pool.idle, 7.0)
+
+    async def test_close_stops_workers_and_sessions(self):
+        backend = FakeBackend()
+        pool = UpstreamPool(backend.session, size=2, idle_seconds=10)
+        async with pool.lease() as lease:
+            await lease.run(lambda session: session.echo(1))
+        async with pool.lease() as lease:
+            await lease.run(lambda session: session.echo(2))
+        await pool.aclose()
+        self.assertTrue(all(session.closed for session in backend.opened))
+        self.assertEqual(pool._workers, set(), "worker tasks survived shutdown")
 
     async def test_rest_contract_cache_invalidates_on_spec_change(self):
         from tests_sandbox.test_http_contract import document

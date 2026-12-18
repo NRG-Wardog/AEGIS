@@ -5,10 +5,8 @@ agent. Each request uses one pinned target snapshot and one pooled upstream
 session; discovery keeps the original one-shot connection path.
 """
 from contextlib import asynccontextmanager
-from types import SimpleNamespace
 import asyncio
 import os
-from pathlib import Path
 import httpx
 from aegis_limits import BACKEND_IDLE_SECONDS
 from mcp import ClientSession

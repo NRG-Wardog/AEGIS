@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import threading
 import time
 from functools import lru_cache
 from action_registry import canonical,sha
@@ -340,6 +341,13 @@ def model_instruction():
         "term={field:\'arg.NAME\' or \'ctx.NAME\'} or {value:primitive}; nested paths allowed; heterogeneous alternatives use as_string/as_integer/as_object etc. and exists(path.as_TYPE) to test the branch; {count:arrayPath}, {sum|min|max|avg:numericArrayPath}, {length:term}. "
         "Additional predicates: {op:exists,field:path}; {op:all|any|none,field:arrayPath,condition:predicate using item or item.field}; contains|starts_with|ends_with|matches with left/right terms; matches requires a constant regular-language pattern; {op:is_null,field:path}; {op:in,left:term,right:{field:arrayPath}} for collection membership; {op:has_key,field:mapPath,key:literal} for dictionary keys. Ordered comparisons work on numbers and strings. "
         "Numbers may appear as digits or English number words. "
+        "Effect semantics: restrictive wording states a necessary condition and MUST be allow_only, never allow: "
+        "'only if', 'only when', 'exclusively when', 'provided that', 'unless', 'except when', "
+        "Hebrew 'רק אם' (= only if), 'אסור ... אלא אם' (= forbidden unless), 'מותר ... רק אם' (= permitted ... only if). "
+        "Plain permissive wording without a restriction ('may call', 'is allowed', 'מותר') is allow. "
+        "A human-approval requirement is allow_only with ctx.request_approved == true. "
+        "Examples: 'X may run only if limit < 10' -> {\"effect\":\"allow_only\",\"action\":\"X\",\"condition\":{\"op\":\"lt\",\"left\":{\"field\":\"arg.limit\"},\"right\":{\"value\":10}}}. "
+        "'X may run.' -> {\"effect\":\"allow\",\"action\":\"X\",\"condition\":true}. "
         "Never invent actions, fields, values, permissions or omit conditions. A rule must cover the entire clause. "
         "If one clause requires multiple rules, ask the author to split it by returning no candidates.")
 
@@ -354,6 +362,48 @@ def model_messages(source,registry,answers):
             {"role":"user","content":canonical({"clause":source,"registry":registry,
                 "clarifications":{k:v for k,v in answers.items() if not k.startswith("confirm_")}})}]
 
+# Confirmation answers are bound to the exact proposals the author saw. A
+# bounded, short-lived cache makes a recompile deterministic even though the
+# provider is stochastic, so confirm_<content-hash> keeps its meaning.
+_PROPOSALS={}
+_PROPOSALS_LOCK=threading.Lock()
+PROPOSAL_TTL_SECONDS=600
+PROPOSAL_CACHE_MAX=256
+
+def _proposal_key(source,registry,answers):
+    clarifications={k:v for k,v in answers.items() if not k.startswith("confirm_")}
+    return sha({"clause":source,"registry":sha(registry),"clarifications":clarifications})
+
+def _cached_proposals(source,registry,client,answers,timeout):
+    key=_proposal_key(source,registry,answers)
+    now=time.monotonic()
+    with _PROPOSALS_LOCK:
+        entry=_PROPOSALS.get(key)
+        if entry is not None and entry[0]>now:return list(entry[1])
+    proposals=model_parse(source,registry,client,answers,timeout=timeout)
+    with _PROPOSALS_LOCK:
+        if len(_PROPOSALS)>=PROPOSAL_CACHE_MAX:
+            for old in [k for k,(expiry,_) in _PROPOSALS.items() if expiry<=now]:_PROPOSALS.pop(old,None)
+            while len(_PROPOSALS)>=PROPOSAL_CACHE_MAX:_PROPOSALS.pop(next(iter(_PROPOSALS)))
+        _PROPOSALS[key]=(now+PROPOSAL_TTL_SECONDS,list(proposals))
+    return proposals
+
+def _parallel_proposals(lines,registry,client,scoped,deadline):
+    """Bounded parallel SubQ calls; one clause's failure never disables another."""
+    from concurrent.futures import ThreadPoolExecutor
+    def call(index,source):
+        remaining=deadline-time.monotonic()
+        if remaining<=0:raise TimeoutError("document model budget exhausted")
+        return _cached_proposals(source,registry,client,scoped.get(index,{}),timeout=min(20,remaining))
+    workers=max(1,min(4,len(lines),int(os.environ.get("LLM_MAX_PARALLEL","4"))))
+    results={}
+    with ThreadPoolExecutor(max_workers=workers,thread_name_prefix="aegis-subq") as pool:
+        futures={pool.submit(call,index,source):index for index,source in lines}
+        for future,index in futures.items():
+            try:results[index]=future.result()
+            except Exception as exc:results[index]=exc
+    return results
+
 def compile_document(document,registry,answers=None,choices=None,client=None):
     from generic_smt import verify
     rules,ignored,findings,typed=[],[],[],[]
@@ -362,29 +412,47 @@ def compile_document(document,registry,answers=None,choices=None,client=None):
     if len(lines)>MAX_RULES: raise ValueError("too many policy clauses")
     remote=client is not None and client.mode=="real"
     assist=os.environ.get("LLM_ASSIST_MODE","always").strip().lower()
-    if assist not in ("always","fallback"): raise ValueError("LLM_ASSIST_MODE must be always or fallback")
+    if assist not in ("always","always_parallel","fallback"): raise ValueError("invalid LLM_ASSIST_MODE")
     deadline=time.monotonic()+COMPILER_SECONDS
-    for i,source in enumerate(lines,1):
+    indexed=list(enumerate(lines,1))
+    scoped_by_rule={(i):{a["id"]:a["value"] for a in answers or [] if a["rule_id"]=="r"+str(i)}
+                    for i,_ in indexed}
+    offline={}
+    for i,source in indexed:
+        try:offline[i]=local_parse(source,registry)
+        except (ValueError,TypeError,KeyError):offline[i]=None
+    model={}
+    if remote and assist!="fallback":
+        # Parallel with the (already completed) deterministic pass: every clause
+        # is proposed concurrently under one bounded document deadline.
+        model=_parallel_proposals([(i,s) for i,s in indexed],registry,client,scoped_by_rule,deadline)
+    elif remote:
+        pending=[(i,s) for i,s in indexed if offline[i] is None]
+        model=_parallel_proposals(pending,registry,client,scoped_by_rule,deadline) if pending else {}
+    for i,source in indexed:
         rid="r"+str(i)
-        scoped={a["id"]:a["value"] for a in answers or [] if a["rule_id"]==rid}
+        scoped=scoped_by_rule[i]
         choice=next((c["option_id"] for c in choices or [] if c["rule_id"]==rid),None)
-        try: local=local_parse(source,registry)
-        except (ValueError,TypeError,KeyError): local=None
-        proposals=[local] if local else []
-        # fallback: the model only adjudicates clauses the offline grammar could
-        # not resolve, so it can never turn a correct unique parse ambiguous.
-        if remote and (assist=="always" or local is None):
-            try:
-                remaining=deadline-time.monotonic()
-                if remaining<=0: raise TimeoutError("document model budget exhausted")
-                proposals.extend(model_parse(source,registry,client,scoped,timeout=min(20,remaining)))
-            except Exception:
-                remote=False # no repeated failed requests in this document
-                findings.append({"severity":"warning","kind":"llm_unavailable","rules":[rid],
-                                 "message":"LLM unavailable or invalid response. Using offline grammar only."})
-        candidates={canonical(p):p for p in proposals}
+        local=offline[i]
+        llm=model.get(i,[])
+        if isinstance(llm,Exception):
+            findings.append({"severity":"warning","kind":"llm_unavailable","rules":[rid],
+                             "message":"SubQ unavailable or invalid response ("+type(llm).__name__+"). Using offline grammar only."})
+            llm=[]
+        # Hybrid selection, not an equal-proposer union:
+        #  - a unique schema-valid offline parse always wins;
+        #  - model agreement adds nothing and model disagreement is logged;
+        #  - only an abstaining offline grammar lets the model propose, and a
+        #    single LLM-only proposal still needs an author confirmation.
+        if local is not None:
+            options=[local]
+            if llm and not any(canonical(x)==canonical(local) for x in llm):
+                findings.append({"severity":"warning","kind":"llm_disagreement","rules":[rid],
+                                 "message":"SubQ proposed a different interpretation; the unique offline parse was selected."})
+        else:
+            options=list({canonical(x):x for x in llm}.values())
         opts=[]
-        for key,p in sorted(candidates.items()):
+        for p in sorted(options,key=canonical):
             ir={"kind":"generic","params":p,"source":source}
             opts.append({"id":sha(ir)[:24],"ir":ir,"summary":summary(p)})
         if not opts:

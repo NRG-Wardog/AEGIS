@@ -74,7 +74,10 @@ class GenericTests(unittest.TestCase):
             mode="real"
             def chat(self,*a,**k): return '{"candidates":[{"effect":"deny","action":"set_limit","condition":true}]}'
         r=generic.compile_document("ALLOW set_limit",reg,client=Other())
-        self.assertEqual(r["rules"][0]["result"]["status"],"ambiguous")
+        # A unique offline parse is never degraded by an LLM alternative; the
+        # disagreement is surfaced as a warning instead.
+        self.assertEqual(r["rules"][0]["result"]["status"],"ok")
+        self.assertTrue(any(f["kind"]=="llm_disagreement" for f in r["policy_findings"]))
     def test_policy_delta(self):
         reg=registry()
         old=compiled(generic.compile_document("ALLOW set_limit only if limit < 10",reg))

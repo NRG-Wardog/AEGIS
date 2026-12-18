@@ -125,9 +125,9 @@ class LLM:
             return content
 
         last = None
-        # One bounded retry for transient failures; a 4xx other than 429 is
-        # a contract error and is never retried.
-        for number in range(2):
+        # Bounded exponential backoff for transient failures and 429; a 4xx
+        # other than 429 is a contract error and is never retried.
+        for number in range(3):
             try:
                 content = attempt()
                 break
@@ -135,13 +135,18 @@ class LLM:
                 last = exc
                 retryable = not (isinstance(exc, urllib.error.HTTPError)
                                  and 400 <= exc.code < 500 and exc.code != 429)
-                if number or not retryable:
+                if number == 2 or not retryable:
                     with self._lock:
                         self._status = "unavailable"
                         self._retry_at = time.monotonic() + 30
                     detail = str(getattr(last, "code", "")) if isinstance(last, urllib.error.HTTPError) else ""
                     raise LLMError(f"LLM call failed ({type(last).__name__}{' ' + detail if detail else ''})") from None
-                time.sleep(0.5)
+                delay = 0.5 * (2 ** number)
+                if isinstance(exc, urllib.error.HTTPError) and exc.code == 429:
+                    retry_after = (exc.headers or {}).get("Retry-After", "")
+                    if str(retry_after).isdigit():
+                        delay = max(delay, min(5, int(retry_after)))
+                time.sleep(delay)
         with self._lock:
             self._status = "available"
             self._retry_at = 0.0

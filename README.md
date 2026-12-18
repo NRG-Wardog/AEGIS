@@ -4,7 +4,7 @@
 
 **Team:** Jensen's Angels (`@NRG-Wardog`, `@bar19072003`, `@YahavEfrati`, `@binyami8`, `@misskiki29`; final team roster and event slug pending owner sign-off)  
 **Challenge:** Challenge #4 — Policy Compiler ([GUIDE.md](GUIDE.md))  
-**Historical presentation:** [demo.pdf](demo.pdf) ([slides.html](slides.html)) · **Research Paper (4 pages):** [research-paper.pdf](research-paper.pdf) ([research-paper.html](research-paper.html)) · **Evidence:** [evidence/README.md](evidence/README.md)
+**Presentation (6 slides, current candidate):** [demo.pdf](demo.pdf) ([slides.html](slides.html)) · **Research Paper (4 pages):** [research-paper.pdf](research-paper.pdf) ([research-paper.html](research-paper.html)) · **Evidence:** [evidence/README.md](evidence/README.md)
 
 ## Judge quick start
 
@@ -25,7 +25,8 @@ gateway, and prints backend receipts and the verified audit chain.
 - Canonical executed allow/deny transcript and residual gaps: [TRACE.md](TRACE.md)
 - Sanitized evidence bundle: [evidence/judge/](evidence/judge/)
 - Submission checklist: [SUBMIT.md](SUBMIT.md)
-- Demo: _link to the slides or recording is added before submission_
+- Demo: [demo.pdf](demo.pdf) ([slides.html](slides.html)); recording URL: _placeholder until added_
+- Five-minute walkthrough: [DEMO_SCRIPT.md](DEMO_SCRIPT.md)
 - Full qualification evidence: [QUALIFICATION_REPORT.md](QUALIFICATION_REPORT.md)
 
 ## LLM assistance (optional, never authoritative)

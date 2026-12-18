@@ -17,9 +17,15 @@ CONDITIONAL=("if","then","else")
 COMPOSITION=("allOf","anyOf","oneOf")
 
 def is_map(s):
-    """A pure bounded dictionary: no fixed fields and a typed value schema."""
+    """A normalized pure bounded dictionary: no fixed fields, typed values."""
     return (s.get("type")=="object" and isinstance(s.get("additionalProperties"),dict)
-            and not s.get("properties"))
+            and "properties" not in s)
+
+def map_like(s):
+    """Raw object shape that normalizes to a bounded dictionary."""
+    return (s.get("type")=="object" and isinstance(s.get("additionalProperties"),dict)
+            and not s.get("properties") and not s.get("required")
+            and not any(k in s for k in ("unevaluatedProperties",)))
 
 def map_items(s):
     return {"type":"object","properties":{"key":s["propertyNames"],"value":map_value(s)},
@@ -102,6 +108,15 @@ def object_fields(s):
         return out
     from structured_composition import base
     return fields(strip_nullable({k:v for k,v in base(s).items() if k not in DEPENDENT}))
+
+def pattern_anchors(pattern):
+    """Root begin/end anchors, which formal_regex drops for full matching."""
+    import re
+    from re import _parser as parser, _constants as c
+    tree=parser.parse(pattern,re.ASCII)
+    begin=bool(tree) and tree[0]==(c.AT,c.AT_BEGINNING)
+    end=bool(tree) and tree[-1]==(c.AT,c.AT_END)
+    return begin,end
 
 def regex_matches(value,pattern):
     """JSON Schema `pattern` semantics: unanchored search in the fragment."""
@@ -203,7 +218,7 @@ def tail_spec(s):
     props=s.get("properties",{})
     required=s.get("required",[])
     hi=effective_max(s)
-    require(hi>=len(required),"maxProperties below required count")
+    require(hi>=max(len(required),s.get("minProperties",0)),"maxProperties below required/minimum count")
     bound=hi-len(required)
     if bound<=0: return None
     ap_present="additionalProperties" in s
@@ -212,12 +227,14 @@ def tail_spec(s):
     patterns=s.get("patternProperties",{})
     all_patterns=pattern_schemas(s)
     if ap is True or not ap_present:
-        if ev is not False:
-            raise ValueError("open object tail requires typed additionalProperties or unevaluatedProperties:false")
-        if ap_present and not pattern_coverage(s):
+        if ap_present:
             # additionalProperties:true evaluates unmatched keys, but their
-            # values have no representable type.
-            raise ValueError("additionalProperties:true tail requires pattern coverage")
+            # values have no representable type; require every key to be
+            # covered by an unconditional pattern.
+            if not pattern_coverage(s):
+                raise ValueError("additionalProperties:true tail requires pattern coverage")
+        elif ev is not False:
+            raise ValueError("open object tail requires typed additionalProperties or unevaluatedProperties:false")
     if ap is False and not all_patterns: return None
     if not all_patterns and not isinstance(ap,dict): return None
     return {"max":bound,"key":s.get("propertyNames",{"type":"string"}),"value":tail_carrier(s)}
@@ -230,13 +247,15 @@ def tail_item(tail):
             "required":["key","value"],"additionalProperties":False}
 
 def pattern_coverage(s):
-    """Conservatively prove every admissible key matches a pattern.
+    """Conservatively prove every admissible key matches a base pattern.
 
-    Only finite/explicit propertyNames cases are proved; anything else is
-    reported as uncovered and therefore rejected by the caller.
+    additionalProperties:true evaluates unmatched keys too, so only patterns
+    applied unconditionally (the base object's own patternProperties) can
+    type them. Only finite/explicit propertyNames cases are proved; anything
+    else is reported as uncovered and therefore rejected by the caller.
     """
     key=s.get("propertyNames")
-    patterns=list(s.get("patternProperties",{}))+[p for p in pattern_names(s) if p not in s.get("patternProperties",{})]
+    patterns=list(s.get("patternProperties",{}))
     if not patterns: return False
     if key is None: return False
     if "enum" in key:
@@ -285,6 +304,7 @@ def object_schema(raw,depth=0):
     if "propertyNames" in raw: key=key_schema(raw["propertyNames"])
     ap_present="additionalProperties" in raw
     ap=raw.get("additionalProperties",True)
+    if ap=={}: ap=True
     if ap is True or ap is False: pass
     elif isinstance(ap,dict):
         ap=normalize(ap,depth+1)
@@ -298,7 +318,7 @@ def object_schema(raw,depth=0):
     for name in list(props):
         child=props[name]
         if key is not None and not matches(key,name):
-            require(not child.get(OPTIONAL) and name not in required,"required property name violates propertyNames")
+            require(child.get(OPTIONAL) and name not in required,"required property name violates propertyNames")
             props[name]={**child,ABSENT:True,OPTIONAL:True}
             continue
         for pat,ps in patterns.items():
@@ -308,7 +328,7 @@ def object_schema(raw,depth=0):
                 try:
                     merged=intersect_schema(plain,ps,depth)
                 except ValueError:
-                    require(not optional and name not in required,"required property violates patternProperties")
+                    require(optional and name not in required,"required property violates patternProperties")
                     props[name]={**plain,ABSENT:True,OPTIONAL:True}
                     break
                 if optional: merged[OPTIONAL]=True
@@ -361,6 +381,9 @@ def normalize(raw,depth=0,allow_unevaluated=False):
     from generic_policy import scalar_schema
     require(depth<=MAX_SCHEMA_DEPTH and isinstance(raw,dict),"schema depth/type limit")
     data=dict(raw)
+    if isinstance(data.get("additionalProperties"),dict) and not data["additionalProperties"]:
+        # The empty schema is the open tail, exactly like true.
+        data["additionalProperties"]=True
     optional=data.pop(OPTIONAL,False)
     require(type(optional) is bool,"invalid optional marker")
     absent=data.pop(ABSENT,False)
@@ -390,7 +413,7 @@ def normalize(raw,depth=0,allow_unevaluated=False):
     elif kind in SCALARS:
         from schema_composition import normalize as scalar_composition
         result=scalar_composition(data,depth)
-    elif is_map(data):
+    elif map_like(data):
         require(set(data)<={"type","properties","required","additionalProperties","patternProperties",
             "propertyNames","minProperties","maxProperties","description","title"},"unsupported map schema")
         require(not data.get("properties") and not data.get("required"),"mixed fixed/open properties unsupported")
@@ -544,7 +567,7 @@ def matches(s,v):
     except ValueError:
         return False
 
-def evaluated_keys(s,v):
+def evaluated_keys(s,v,root=True):
     """Property names evaluated by s and by successful in-place subschemas."""
     require(s.get("type")=="object" and not is_map(s),"expected general object")
     props=s.get("properties",{})
@@ -558,15 +581,15 @@ def evaluated_keys(s,v):
             if k not in props and not any(regex_matches(k,p) for p in patterns): out.add(k)
     for key in COMPOSITION:
         for x in s.get(key,[]):
-            if matches(x,v): out |= evaluated_keys(x,v)
+            if matches(x,v): out |= evaluated_keys(x,v,root=False)
     if "if" in s:
         cond=matches(s["if"],v)
-        if cond: out |= evaluated_keys(s["if"],v)
+        if cond: out |= evaluated_keys(s["if"],v,root=False)
         chosen=s.get("then") if cond else s.get("else")
-        if chosen is not None and matches(chosen,v): out |= evaluated_keys(chosen,v)
+        if chosen is not None and matches(chosen,v): out |= evaluated_keys(chosen,v,root=False)
     for trigger,dep in s.get("dependentSchemas",{}).items():
-        if trigger in v and matches(dep,v): out |= evaluated_keys(dep,v)
-    if "unevaluatedProperties" in s: out |= set(v)
+        if trigger in v and matches(dep,v): out |= evaluated_keys(dep,v,root=False)
+    if "unevaluatedProperties" in s and not root: out |= set(v)
     return out
 
 def validate_object(s,v):

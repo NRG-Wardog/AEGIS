@@ -26,7 +26,6 @@ def compatible_shape(parent,child):
         for k in b:compatible_shape(a[k],b[k])
         pa,pb=tail_spec(parent),tail_spec(child)
         if pb and pa is not None:
-            need(pb["max"]<=pa["max"],"branch exceeds object tail")
             for ps in pattern_schemas(child):compatible_shape(pa["value"],ps)
     elif parent["type"]=="array":
         need(child["maxItems"]<=parent["maxItems"],"branch exceeds array layout")
@@ -45,6 +44,7 @@ def branch_schema(parent,child,depth):
         need(isinstance(child.get("properties",{}),dict) and isinstance(child.get("required",[]),list)
             and all(isinstance(k,str) for k in child.get("required",[])),"invalid conditional branch")
         openness=child.get("additionalProperties",None)
+        if openness=={}: openness=None
         need(openness is None or openness is False,"conditional object openness unsupported")
         patterns=child.get("patternProperties",{})
         need(isinstance(patterns,dict),"invalid conditional patternProperties")
@@ -66,6 +66,14 @@ def branch_schema(parent,child,depth):
         if patterns: branch["patternProperties"]=patterns
         for k,v in child.items():
             if k not in ("properties","required","patternProperties"):branch[k]=v
+        if openness is None:
+            # An omitted additionalProperties is open and evaluates nothing.
+            # Keep tail keys valid by carrying the parent's tail value type.
+            from schema_tree import tail_spec
+            tail=tail_spec(p)
+            branch["additionalProperties"]=tail["value"] if tail else False
+        else:
+            branch["additionalProperties"]=False
         need(branch.get("type")=="object","heterogeneous conditional branch unsupported")
     elif p["type"]=="array":
         branch={k:p[k] for k in ("type","items","prefixItems","minItems","maxItems") if k in p}
@@ -87,7 +95,7 @@ def branch_schema(parent,child,depth):
     return compatible_shape(parent,c)
 
 def normalize(raw,depth):
-    from schema_tree import normalize,is_map
+    from schema_tree import normalize,is_map,tail_spec
     from aegis_limits import MAX_SCHEMA_DEPTH
     need(depth<=MAX_SCHEMA_DEPTH,"composition nesting limit")
     raw=dict(raw)
@@ -124,11 +132,21 @@ def normalize(raw,depth):
             out.append(compatible_shape(result,c))
         result[key]=out
     need(not any(k in raw for k in ("then","else")) or "if" in raw,"then/else require if")
+    def object_tail(x):
+        return tail_spec(x) if x.get("type")=="object" and not is_map(x) else None
+    open_conditional=False
     if "if" in raw:
         need("then" in raw or "else" in raw,"if requires then or else")
+        if raw["if"].get("additionalProperties",None) is None and object_tail(result) is None:
+            open_conditional=True
         result["if"]=branch_schema(result,raw["if"],depth)
     for key in ("then","else"):
-        if key in raw: result[key]=branch_schema(result,raw[key],depth)
+        if key in raw:
+            if raw[key].get("additionalProperties",None) is None and object_tail(result) is None:
+                open_conditional=True
+            result[key]=branch_schema(result,raw[key],depth)
+    if open_conditional and object_tail(result) is not None:
+        raise ValueError("open conditional branch over a dynamic object tail is unsupported")
     return result
 
 def concrete(s,v):
@@ -147,9 +165,16 @@ def symbolic(plan,path,s,symbols,literal):
     from formal_regex import symbolic as regex_symbolic
     def regex(pattern):
         # JSON Schema pattern/patternProperties semantics are unanchored
-        # search, unlike the MATCHES operator's full-string fragment.
+        # search, unlike the MATCHES operator's full-string fragment. Root
+        # anchors survive search, so keep them out of the surrounding stars.
+        from schema_tree import pattern_anchors
         body=regex_symbolic(pattern)
+        begin,end=pattern_anchors(pattern)
         any_char=z3.Star(z3.AllChar(z3.ReSort(z3.StringSort())))
+        # Python '$' also matches immediately before a final newline.
+        if begin and end: return z3.Union(body,z3.Concat(body,z3.Re("\n")))
+        if begin: return z3.Concat(body,any_char)
+        if end: return z3.Union(z3.Concat(any_char,body),z3.Concat(any_char,body,z3.Re("\n")))
         return z3.Concat(any_char,body,any_char)
     def strval(value):
         return z3.StringVal(value)
@@ -199,6 +224,10 @@ def symbolic(plan,path,s,symbols,literal):
                     terms.append(z3.Implies(active,in_re(k,key_schema["pattern"])))
                 for pat,ps in patterns.items():
                     terms.append(z3.Implies(active,z3.Implies(in_re(k,pat),branch(p+"."+str(i)+".value",ps))))
+                if patterns and isinstance(m["additionalProperties"],dict):
+                    matched=z3.Or(*[in_re(k,pat) for pat in patterns])
+                    terms.append(z3.Implies(active,z3.Implies(z3.Not(matched),
+                        branch(p+"."+str(i)+".value",m["additionalProperties"]))))
         if spec.get("type")=="object" and not is_map(spec):
             terms.extend(object_extra(p,spec))
         return terms
@@ -212,6 +241,14 @@ def symbolic(plan,path,s,symbols,literal):
             limit=plan.slots[count_path][0]["maximum"]
             count=symbols[count_path]
             total=total+count
+            key_schema=spec.get("propertyNames",{})
+            for i in range(limit):
+                active=count>i
+                ip=tail_path(p,i); k=symbols[ip+".key"]
+                for name in full:
+                    terms.append(z3.Implies(active,k!=strval(name)))
+                if i: terms.append(z3.Implies(active,symbols[tail_path(p,i-1)+".key"]<k))
+                if "pattern" in key_schema: terms.append(z3.Implies(active,in_re(k,key_schema["pattern"])))
             tail=tail_spec(spec)
             if tail is None:
                 if spec.get("additionalProperties") is False: terms.append(count==0)
@@ -219,16 +256,11 @@ def symbolic(plan,path,s,symbols,literal):
                 for i in range(limit):
                     active=count>i
                     ip=tail_path(p,i); k=symbols[ip+".key"]
-                    for name in full:
-                        terms.append(z3.Implies(active,k!=strval(name)))
-                    if i: terms.append(z3.Implies(active,symbols[tail_path(p,i-1)+".key"]<k))
-                    key_schema=tail["key"]
-                    if "pattern" in key_schema: terms.append(z3.Implies(active,in_re(k,key_schema["pattern"])))
                     if "additionalProperties" in spec and spec["additionalProperties"] is False:
                         terms.append(z3.Implies(active,key_matches(spec,k)))
                     for pat,ps in spec.get("patternProperties",{}).items():
                         terms.append(z3.Implies(active,z3.Implies(in_re(k,pat),branch(ip+".value",ps))))
-                    if isinstance(spec.get("additionalProperties"),dict):
+                    if spec.get("patternProperties") and isinstance(spec.get("additionalProperties"),dict):
                         terms.append(z3.Implies(active,z3.Implies(z3.Not(key_matches(spec,k)),
                             branch(ip+".value",spec["additionalProperties"]))))
             if "minProperties" in spec: terms.append(total>=spec["minProperties"])
@@ -273,7 +305,7 @@ def symbolic(plan,path,s,symbols,literal):
             xs=[branch(p,x) for x in spec[key]]
             terms.append(z3.And(*xs) if key=="allOf" else z3.Or(*xs) if key=="anyOf" else z3.Sum(*[z3.If(x,1,0) for x in xs])==1)
         return z3.And(*terms)
-    def evaluated(p,spec,key):
+    def evaluated(p,spec,key,root=True):
         """Formula: key is evaluated by spec and its successful subschemas."""
         terms=[]
         props=object_fields(spec)
@@ -288,16 +320,16 @@ def symbolic(plan,path,s,symbols,literal):
             for x in spec.get(comp,[]):
                 if x.get(VIEW): continue
                 bx=branch(p,x)
-                ex=evaluated(p,x,key)
+                ex=evaluated(p,x,key,root=False)
                 terms.append(ex if comp=="allOf" else z3.And(bx,ex))
         if "if" in spec:
             cond=branch(p,spec["if"])
-            terms.append(z3.And(cond,evaluated(p,spec["if"],key)))
-            if "then" in spec: terms.append(z3.And(cond,evaluated(p,spec["then"],key)))
-            if "else" in spec: terms.append(z3.And(z3.Not(cond),evaluated(p,spec["else"],key)))
+            terms.append(z3.And(cond,evaluated(p,spec["if"],key,root=False)))
+            if "then" in spec: terms.append(z3.And(cond,evaluated(p,spec["then"],key,root=False)))
+            if "else" in spec: terms.append(z3.And(z3.Not(cond),evaluated(p,spec["else"],key,root=False)))
         for trigger,dep in spec.get("dependentSchemas",{}).items():
-            terms.append(z3.And(present(p,trigger),evaluated(p,dep,key)))
-        if "unevaluatedProperties" in spec: terms.append(z3.BoolVal(True))
+            terms.append(z3.And(present(p,trigger),evaluated(p,dep,key,root=False)))
+        if "unevaluatedProperties" in spec and not root: terms.append(z3.BoolVal(True))
         return z3.Or(*terms)
     def unevaluated(p,spec):
         count_path=p+TAIL+".__count"

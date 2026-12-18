@@ -6,10 +6,11 @@ reproduced results; a requirement is never marked complete because code exists).
 - Repository: `NRG-Wardog/AEGIS-CH4`
 - Branch: `feature/policy-chatbot`
 - Verified starting HEAD: `971313cdbb11ea923226b92aa875e7242e4c2a9c`
-- **Qualified candidate: `9ba2d1e5bae2e49c055f894be4eb40fd3c8aa499`.** The
+- **Qualified candidate: `98b003f5aab63a7df69d9107a22da1eef57b501a`.** The
   commit containing this report is documentation-only; no runtime or test code
-  changes after the qualified revision. (An earlier candidate, `2ce5b37`,
-  passed the original 10,000-case campaign; the final rows below supersede it.)
+  changes after the qualified revision. Earlier candidates (`2ce5b37`,
+  `9ba2d1e`) passed earlier campaign revisions; the final rows below supersede
+  them.
 - Host: Windows 10/11, Python 3.12.0, Docker 28.3.2 (disposable PostgreSQL 16,
   Redis 7.4), Z3 4.13.4.0, MCP SDK 1.26.0
 - Remote CI: **deliberately not triggered** (owner budget restriction); every
@@ -213,7 +214,7 @@ PostgreSQL writer is serialized by the singleton runtime row by design.
 Memory, temporary-disk peaks, large-upload throughput and streaming overhead
 are not yet measured; `benchmark.py` covers the listed sections only.
 
-### Final acceptance (`policy-state/acceptance-9ba2d1e.json`)
+### Final acceptance (`policy-state/acceptance-98b003f.json`)
 
 19 lanes, **19 PASS, 0 FAILED, 0 OMITTED**, `complete: true`,
 `revision_bound: true`, tree clean before and after. 377 unittest methods ran
@@ -222,11 +223,11 @@ across the lanes (236 security core, 90 Studio compiler, 13 shared PostgreSQL,
 symlink checks on Windows without the symlink privilege. That skip is not
 counted as a pass; the same lane executes on a POSIX host.
 
-### Expanded campaign (`policy-state/scale-full-15k.json`)
+### Expanded campaign (`policy-state/scale-full-98b003f.json`)
 
 | Measure | Result |
 |---|---|
-| Source revision | `9ba2d1e` (both reports clean at start and end) |
+| Source revision | `98b003f` (both reports clean at start and end) |
 | Lanes | 15 (the original 10 plus schema_advanced, temporal, nlp_semantics, ws_contract, file_facts) |
 | Unique case IDs | 15,000 of 15,000 |
 | PASS / FAIL / BLOCKED / NOT_RUN / PLANNED | 15,000 / 0 / 0 / 0 / 0 |

@@ -2,12 +2,12 @@
   "schema": 1,
   "repository": "NRG-Wardog/AEGIS-CH4",
   "branch": "feature/policy-chatbot",
-  "qualified_revision": "9ba2d1e5bae2e49c055f894be4eb40fd3c8aa499",
+  "qualified_revision": "98b003f5aab63a7df69d9107a22da1eef57b501a",
   "head_note": "The commit carrying this file is documentation-only on top of the qualified revision.",
   "working_tree": "clean at the qualified revision",
   "remote_ci": "not triggered; every commit uses [skip ci]",
   "acceptance": {
-    "report": "policy-state/acceptance-9ba2d1e.json",
+    "report": "policy-state/acceptance-98b003f.json",
     "lanes": 19,
     "passed": 19,
     "failed": 0,
@@ -19,9 +19,9 @@
     "complete": true
   },
   "campaign": {
-    "reports": ["policy-state/scale-unit-15k.json", "policy-state/scale-e2e-15k.json"],
-    "merged": "policy-state/scale-full-15k.json",
-    "source_revision": "9ba2d1e5bae2e49c055f894be4eb40fd3c8aa499",
+    "reports": ["policy-state/scale-unit-98b003f.json", "policy-state/scale-e2e-98b003f.json"],
+    "merged": "policy-state/scale-full-98b003f.json",
+    "source_revision": "98b003f5aab63a7df69d9107a22da1eef57b501a",
     "unique_cases": 15000,
     "counts": {"PASS": 15000, "FAIL": 0, "BLOCKED": 0, "NOT_RUN": 0, "PLANNED": 0},
     "problems": [],

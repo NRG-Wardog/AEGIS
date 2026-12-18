@@ -1,7 +1,7 @@
 # Engineering closure
 
 - Repository: `NRG-Wardog/AEGIS-CH4`, branch `feature/policy-chatbot`.
-- Qualified runtime candidate: **`9ba2d1e5bae2e49c055f894be4eb40fd3c8aa499`**.
+- Qualified runtime candidate: **`98b003f5aab63a7df69d9107a22da1eef57b501a`**.
 - Working tree: clean at the qualified revision; the commit carrying this
   document is documentation-only.
 - Remote CI: not triggered. Every commit carries `[skip ci]`.
@@ -69,8 +69,8 @@ The detailed status of every assignment requirement is in
 | Qualification | Result |
 |---|---|
 | Acceptance runner | 19 lanes, **19 PASS**, 0 failed, 0 omitted, revision-bound |
-| Unittest methods | 377 executed, 1 recorded skip (Policy H symlinks on Windows) |
-| Expanded campaign | **15,000 / 15,000 PASS**, unique IDs, one revision, clean source, `full_matrix_passed: true` |
+| Unittest methods | 377 executed, 1 recorded skip (Policy H symlinks on Windows); report `policy-state/acceptance-98b003f.json` |
+| Expanded campaign | **15,000 / 15,000 PASS**, unique IDs, one revision, clean source, `full_matrix_passed: true` (`policy-state/scale-full-98b003f.json`) |
 | Live end-to-end cases | 1,000 |
 | PostgreSQL/Redis cross-instance tests | 13 + 1 |
 | Unauthorized downstream execution on denials | 0 observed; every live denial checks backend receipts |

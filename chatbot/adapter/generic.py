@@ -142,6 +142,30 @@ def stem(word):
         if len(word)>len(suffix)+2 and word.endswith(suffix): return word[:-len(suffix)]
     return word
 
+NUMBER_UNITS={"zero":0,"one":1,"two":2,"three":3,"four":4,"five":5,"six":6,"seven":7,"eight":8,
+    "nine":9,"ten":10,"eleven":11,"twelve":12,"thirteen":13,"fourteen":14,"fifteen":15,
+    "sixteen":16,"seventeen":17,"eighteen":18,"nineteen":19,"twenty":20,"thirty":30,
+    "forty":40,"fifty":50,"sixty":60,"seventy":70,"eighty":80,"ninety":90}
+NUMBER_WORD=r"(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)"
+NUMBER_RUN=re.compile(r"\b("+NUMBER_WORD+r"(?:\s+"+NUMBER_WORD+r"){0,4})\b",re.I)
+
+def number_words_value(raw):
+    total=current=0
+    for word in raw.lower().replace("-"," ").split():
+        if word in NUMBER_UNITS:current+=NUMBER_UNITS[word]
+        elif word=="hundred":current=max(1,current)*100
+        elif word=="thousand":total+=max(1,current)*1000;current=0
+        else:return None
+    return total+current
+
+def words_to_digits(text):
+    def replace(match):
+        if (match.group(1).lower()=="one" and re.match(r"\s+of\b",text[match.end():],re.I)):
+            return match.group(0)  # "one of" is a set phrase, not the number 1
+        parsed=number_words_value(match.group(1))
+        return str(parsed) if parsed is not None else match.group(0)
+    return NUMBER_RUN.sub(replace,text)
+
 def operation_tokens(name):
     operation=name.split("__",1)[1] if "__" in name else name
     return [x for x in re.split(r"[_.]",operation.lower()) if x]
@@ -196,28 +220,16 @@ def prose_condition(text,action,registry):
         if len(candidates)!=1:return None
         values=[next(v for v in plan.slots[candidates[0]][0]["enum"] if str(v).lower()==tok.lower()) for tok in tokens]
         parts.append({"op":"in","left":{"field":candidates[0]},"values":values})
-    units={"zero":0,"one":1,"two":2,"three":3,"four":4,"five":5,"six":6,"seven":7,"eight":8,
-           "nine":9,"ten":10,"eleven":11,"twelve":12,"thirteen":13,"fourteen":14,"fifteen":15,
-           "sixteen":16,"seventeen":17,"eighteen":18,"nineteen":19,"twenty":20,"thirty":30,
-           "forty":40,"fifty":50,"sixty":60,"seventy":70,"eighty":80,"ninety":90}
-    def number_words(raw):
-        total=current=0
-        for word in raw.lower().replace("-"," ").split():
-            if word in units:current+=units[word]
-            elif word=="hundred":current=max(1,current)*100
-            elif word=="thousand":total+=max(1,current)*1000;current=0
-            else:return None
-        return total+current
-    number_word=r"(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)"
-    numeric=re.compile(r"\b(amounts?|values?|totals?|salaries|salary|limits?)\s+(below|under|less than|at most|no more than|up to|above|over|greater than|more than|at least|no less than)\s+\$?([0-9][0-9,]*(?:\.[0-9]+)?|"+number_word+r"(?:\s+"+number_word+r"){0,4})",re.I)
+    numeric=re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?(below|under|less than|at most|no more than|up to|above|over|greater than|more than|at least|no less than)\s+\$?([0-9][0-9,]*(?:\.[0-9]+)?|"+NUMBER_WORD+r"(?:\s+"+NUMBER_WORD+r"){0,4})",re.I)
     for m in numeric.finditer(text):
         noun,word,raw=m.group(1),m.group(2).lower(),m.group(3).replace(",","")
         wanted=stem(noun)
         fields=[k for k,t in types.items() if t in ("integer","number") and stem(k.rsplit(".",1)[-1])==wanted]
+        if not fields: continue  # unrelated prose ("no more than three ...")
         if len(fields)!=1: return None
         if raw[0].isdigit(): value=float(raw) if "." in raw else int(raw)
         else:
-            value=number_words(raw)
+            value=number_words_value(raw)
             if value is None: return None
         op=("lt" if word in ("below","under","less than") else "le" if word in ("at most","no more than","up to")
             else "gt" if word in ("above","over","greater than","more than") else "ge")
@@ -307,6 +319,7 @@ def local_parse(source,registry):
                  (r"\bis not\b","!="),(r"\bis\b","==")]
         for i in range(0,len(parts),2):
             for pattern,replacement in phrases: parts[i]=re.sub(pattern,replacement,parts[i],flags=re.I)
+            parts[i]=words_to_digits(parts[i])
         predicate=ConditionParser("".join(parts),field_types(registry,action)).parse()
         # "prohibited unless P" was already turned into allow-only P above;
         # only a genuine deny-unless keeps the negated trigger.

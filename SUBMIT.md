@@ -18,10 +18,10 @@ Full process: [hub submission guide](https://github.com/agentic-ai-security-biu-
 
 ## Challenge artifacts
 
-- [ ] ≥2 NL policies → structured controls → enforced on harness
-- [ ] `SCENARIO.md` completed
-- [ ] Tests or `TRACE.md` with allow + deny evidence
-- [ ] Demo: one blocked dangerous call + one honest residual gap
+- [x] ≥2 NL policies → structured controls → enforced on harness
+- [x] `SCENARIO.md` completed (organization context, two offline policies, one verified Hebrew SubQ policy)
+- [x] Tests or `TRACE.md` with allow + deny evidence
+- [ ] Demo: one blocked dangerous call + one honest residual gap (link pending)
 
 
 
@@ -44,4 +44,4 @@ Presentation: [demo.pdf](demo.pdf) ([slides.html](slides.html)). Four-page resea
 
 Policy H local capability target: [SANDBOX_TARGET.md](SANDBOX_TARGET.md) (23/23 cases verified in Linux Docker; native OpenShell is not claimed). Generalized Z3 verification and Compose acceptance verified against frozen runtime commit `c909f335968f`.
 
-Live model execution deferred by owner. No publication or tag in this rehearsal.
+Live SubQ model execution is configured (`subq-savant-1.4`) and qualified; the LLM is never in the runtime authorization path. No publication or tag in this rehearsal.

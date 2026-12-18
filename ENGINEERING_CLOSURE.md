@@ -1,7 +1,10 @@
 # Engineering closure
 
 - Repository: `NRG-Wardog/AEGIS-CH4`, branch `feature/policy-chatbot`.
-- Qualified runtime candidate: **`98b003f5aab63a7df69d9107a22da1eef57b501a`**.
+- Qualified runtime candidate: **`c673eedc208676d859ede81aab6922adaca5565c`**
+  (the 15,000-case campaign was measured at `98b003f`; later compiler changes
+  are covered by the revision-bound acceptance at `c673eed` and the coupled
+  E2E benchmark).
 - Working tree: clean at the qualified revision; the commit carrying this
   document is documentation-only.
 - Remote CI: not triggered. Every commit carries `[skip ci]`.

@@ -6,11 +6,13 @@ reproduced results; a requirement is never marked complete because code exists).
 - Repository: `NRG-Wardog/AEGIS-CH4`
 - Branch: `feature/policy-chatbot`
 - Verified starting HEAD: `971313cdbb11ea923226b92aa875e7242e4c2a9c`
-- **Qualified candidate: `98b003f5aab63a7df69d9107a22da1eef57b501a`.** The
+- **Qualified candidate: `c673eedc208676d859ede81aab6922adaca5565c`.** The
   commit containing this report is documentation-only; no runtime or test code
   changes after the qualified revision. Earlier candidates (`2ce5b37`,
-  `9ba2d1e`) passed earlier campaign revisions; the final rows below supersede
-  them.
+  `9ba2d1e`, `98b003f`) passed earlier campaign revisions; the final rows below
+  supersede them. The 15,000-case campaign remains bound to `98b003f`; later
+  compiler changes are covered by the revision-bound acceptance at `c673eed`
+  and the coupled E2E benchmark.
 - Host: Windows 10/11, Python 3.12.0, Docker 28.3.2 (disposable PostgreSQL 16,
   Redis 7.4), Z3 4.13.4.0, MCP SDK 1.26.0
 - Remote CI: **deliberately not triggered** (owner budget restriction); every

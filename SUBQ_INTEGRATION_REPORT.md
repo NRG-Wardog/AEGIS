@@ -35,6 +35,36 @@ real SubQ runs set `LLM_TEMPERATURE=1`.
 - Every LLM candidate still passes `validate_rule`, SMT verification, scenario
   review and the publication gate; the LLM never authorizes a request.
 
+## Parallel execution and hybrid selection
+
+The deterministic pass runs over every clause while SubQ proposals are requested
+concurrently (bounded to four workers under one document deadline; one clause's
+failure never disables another). The selector is deterministic: a unique offline
+parse always wins (LLM alternatives can no longer create `ambiguous`; a
+semantic disagreement is logged as an `llm_disagreement` warning), agreement
+adds no ambiguity, and only an abstaining offline grammar lets SubQ propose -
+still behind the `confirm_<content-hash>` human gate. Proposals are cached for
+ten minutes by `sha(clause, registry, clarifications)` so a recompile after the
+author answers YES sees the same candidate ID. `LLM_ASSIST_MODE=fallback`
+remains available but is not the default.
+
+On the 300-document holdout this gives: offline 207 compiled / recall 84.9%;
+hybrid unconfirmed identical (no regression); hybrid confirmed **225 compiled /
+recall 92.3%**, 0 false authorizations, 0 partial-compilation leaks. The union
+of offline and hybrid is exactly the hybrid set (all 18 additions are Hebrew).
+Two Hebrew documents remain unresolved by provider failures (`llm_unavailable`),
+reported separately from semantic abstentions.
+
+## Prompt repair (allow vs allow_only)
+
+The instruction now states that restrictive wording - `only if`, `only when`,
+`provided that`, `unless`, Hebrew `רק אם` (= only if), `אסור ... אלא אם` - is a
+necessary condition and must be `allow_only`, with English and Hebrew examples.
+Re-running the 20-document Hebrew trace: **17/17 unique candidates match the
+reference semantics** (previously 17/19, with two `allow` effects where
+`allow_only` was required), and 0 false authorizations. The 3 remaining trace
+entries are duplicate clauses served from the proposal cache.
+
 ## Measured benchmark result (210 stratified documents)
 
 | Mode | Compiled ready | Semantic errors | False authorizations | Coverage |

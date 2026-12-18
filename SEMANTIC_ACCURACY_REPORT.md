@@ -21,6 +21,8 @@ Benchmark: 600 development documents, independent reference evaluator
 | Offline, final | 600 | 397 | 397 | **0** | **0** | **0** | **0** | 66.2% | 66.2% |
 | Offline no spaCy | 600 | 397 | 397 | 0 | 0 | 0 | 0 | 66.2% | 66.2% |
 | SubQ, 210 subset | 210 | 132 | 132 | 0 | 0 | 0 | 0 | 62.9% | 62.9% |
+| Hybrid unconfirmed, 300 holdout | 300 | 207 | 207 | 0 | 0 | 0 | 0 | 69.0% | 69.0% |
+| Hybrid confirmed, 300 holdout | 300 | 225 | 225 | 0 | 0 | 0 | 0 | 75.0% | 75.0% |
 
 All 45 documents expected to produce a verification finding
 (contradiction/overlap) did produce it in the final offline run.
@@ -39,5 +41,5 @@ All 45 documents expected to produce a verification finding
 ## What the numbers do and do not mean
 
 - Zero false authorizations is measured on this benchmark's families and samples, not a proof of universal safety.
-- Coverage is 62.5%: the compiler still abstains on Hebrew, number-word, and some complex clauses.
+- Coverage is 66.2% on the development set and 69.0% on the holdout (75.0% when SubQ proposals are confirmed). The offline compiler still abstains on Hebrew clauses; no non-Hebrew holdout document remains uncovered.
 - The benchmark is construction-generated; it is stronger than the original campaign in semantic diversity but weaker than human-authored enterprise prose.

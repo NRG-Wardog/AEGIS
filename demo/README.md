@@ -53,6 +53,18 @@ uses its offline path for reproducibility, independently of the agent mode.
 
 No whole-demo pass is claimed until a rehearsal actually runs.
 
+## Distributed authority rehearsal
+
+    # disposable TLS PostgreSQL (never a real deployment)
+    python tests_sandbox/pg_local.py up
+    set AEGIS_DEMO_PG_DSN=<printed AEGIS_STATE_DSN>
+    python demo/distributed_showcase.py --workspace ./policy-state/distributed-demo
+
+Two independent gateway processes share one PostgreSQL authority: a signed
+revision, a single-use approval issued by one instance and consumed by the
+other, a shared pause and a live revision change without restart. The script
+refuses a database that already contains the `aegis` schema.
+
 ## Protocol-neutral extension
 
 Run `python demo/protocol_showcase.py --workspace ./policy-state/protocol-rehearsal` (or `--guided`) for the OpenAPI-backed HTTP bank, the signed portable control catalog and shared HTTP/MCP approval and enforcement. See ../REST_GUIDE.md. This extension is not a replacement for the prompt-driven demo.

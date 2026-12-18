@@ -25,6 +25,21 @@ uses loopback but is not an OS-level isolation boundary.
 For the container-separated real MCP HTTP demonstration, see [GENERIC_GUIDE.md](../GENERIC_GUIDE.md). The test preparation script uses a synthetic oracle, not a human reviewer.
 
 
+## Service-backed lanes
+
+Two lanes skip themselves unless disposable services are provisioned:
+
+    python tests_sandbox/pg_local.py up       # TLS PostgreSQL 16 on 55432
+    python tests_sandbox/redis_local.py up    # TLS Redis 7 on 56380
+
+Export the printed AEGIS_TEST_DISPOSABLE_PG_DSN, AEGIS_TEST_REDIS_URL and
+AEGIS_TEST_REDIS_CA before running the acceptance runner. A skip is recorded in
+the lane report; it is not a pass for the distributed behaviour.
+
+`python tests_sandbox/benchmark.py --live --pg --report perf.json` measures
+admission, compilation, SMT, catalog scaling, PostgreSQL writer contention and
+live MCP round-trip latency (with a direct-backend baseline).
+
 ## Acceptance evidence
     python tests_sandbox/run.py --report ./policy-state/acceptance.json
     python tests_sandbox/run.py --core-only --report ./policy-state/core.json

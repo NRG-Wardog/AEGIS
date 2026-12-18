@@ -165,13 +165,13 @@ external service/authority that is not available here.
 | ID | Requirement | Status | Evidence / remaining |
 |---|---|---|---|
 | R19.1 | Measured latency percentiles, throughput, compile, Z3, catalog, memory, disk, upload, streaming, DB contention, auth overhead | PARTIAL | `tests_sandbox/benchmark.py` measures admission, compile, SMT, catalog scaling, PostgreSQL contention and live gateway round-trip; memory/temp-disk and large-upload throughput are not yet reported. |
-| R20.A | AI-agent security in synthetic banking | DONE | `demo/bank_attack_showcase.py` (rehearsal recorded below). |
-| R20.B | Human/API client and AI agent, same engine | DONE | `demo/protocol_showcase.py` (HTTP client + MCP agent through one gateway). |
-| R20.C | NL paragraph through Ron's Policy Studio | DONE | Paragraph compiler + Studio compile lane; offline path. |
-| R20.D | Same request allowed under rev 1, denied under rev 2, no restart | DONE | `demo/showcase.py`, `demo/banking_showcase.py`; also the e2e campaign per case. |
-| R20.E | System gains a feature; detect/review/update/continue | DONE | `demo/dynamic_showcase.py` lane passes; semantic evolution core tested. |
-| R20.F | File upload restricted by actual format and measured size | DONE | `test_file_upload_live`. |
-| R20.G | Distributed enforcement, shared approvals and revisions | PARTIAL | Shared-authority integration proven by `test_pg_distributed`; a single end-to-end multi-gateway demonstration script is not yet recorded. |
+| R20.A | AI-agent security in synthetic banking | DONE | `demo/bank_attack_showcase.py` executed (workspace `policy-state/final-bank-attack`, PASS receipt with audit head). |
+| R20.B | Human/API client and AI agent, same engine | DONE | `demo/protocol_showcase.py` executed: HTTP client and MCP session through one gateway, cross-protocol approval and replay denial. |
+| R20.C | NL paragraph through Ron's Policy Studio | DONE | Paragraph compiler tests plus the Studio compile lane; offline path (real LLM blocked, see R15.6). |
+| R20.D | Same request allowed under rev 1, denied under rev 2, no restart | DONE | `demo/showcase.py` and `demo/banking_showcase.py` executed: LIVE_RELOAD version 2, gateway not restarted; the e2e campaign repeats it per case. |
+| R20.E | System gains a feature; detect/review/update/continue | DONE | `demo/dynamic_showcase.py` lane passes on one running gateway (add, drift, removal); semantic evolution core tested. |
+| R20.F | File upload restricted by actual format and measured size | DONE | `test_file_upload_live`: disguised ZIP denied, exact origin receipts only. |
+| R20.G | Distributed enforcement, shared approvals and revisions | DONE | `demo/distributed_showcase.py`: two gateway processes, shared revision, approval issued on one and consumed once on the other, shared pause, live revision 2, verified audit chain, five exact origin receipts. |
 
 ## Measured results
 

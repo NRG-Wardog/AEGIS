@@ -1,0 +1,19 @@
+{
+  "mode": "offline",
+  "documents": 300,
+  "requests": 2429,
+  "confusion": {
+    "TP": 1246,
+    "FP": 0,
+    "FN": 221,
+    "TN": 962
+  },
+  "rates": {
+    "false_authorization": 0.0,
+    "true_allow_recall": 0.8494,
+    "true_denial": 1.0
+  },
+  "compiled_documents": 207,
+  "partial_compilation_leaks": 0,
+  "source_report": "policy-state/nlp/coupled-offline-after-source-fix.json"
+}

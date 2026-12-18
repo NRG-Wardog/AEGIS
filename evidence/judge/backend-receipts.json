@@ -1,0 +1,18 @@
+{
+  "receipts": [
+    [
+      "export_customer_data",
+      {
+        "destination": "internal"
+      }
+    ],
+    [
+      "wire_transfer",
+      {
+        "amount": 4000,
+        "recipient_id": "demo-recipient"
+      }
+    ]
+  ],
+  "unauthorized": 0
+}

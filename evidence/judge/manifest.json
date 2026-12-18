@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "generated": "2026-12-18T20:57:49Z",
+  "revision": "3c844483daac6c70f5b300bd90a1dee59f9de84a",
+  "branch": "feature/policy-chatbot",
+  "working_tree": "clean source; evidence written outside the tracked tree and copied here",
+  "environment": {
+    "python": "3.12.0",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "z3": "4.13.4.0",
+    "mcp": "1.26.0"
+  },
+  "commands": [
+    "python judge_demo.py --workspace <fresh> --evidence <fresh>",
+    "python demo/protocol_showcase.py --workspace <fresh>",
+    "python tests_sandbox/coupled_pipeline.py --mode offline --report <path>"
+  ],
+  "artifacts": {
+    "banking-trace.json": "judge_demo steps: IR, blocked conflict, publication, requests",
+    "protocol-trace.json": "HTTP+MCP shared enforcement, cross-protocol approval and replay",
+    "compiled-controls.json": "typed IR of the two SCENARIO.md English policies",
+    "backend-receipts.json": "actual bank backend receipts; unauthorized count 0",
+    "audit-verification.json": "HMAC chain head/count under key custody",
+    "offline-benchmark-summary.json": "300-document coupled offline benchmark"
+  },
+  "sanitized": true,
+  "contains_secrets": false
+}

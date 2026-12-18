@@ -9,6 +9,16 @@ Generated directly from frozen runtime commit `c909f335968fe19ca578ab41a0b856270
 | [formal-evidence.json](formal-evidence.json) | `b765243922c6ffd38470d77629938985f405bce2` | `c909f335968f` |
 | [sample-evidence.json](sample-evidence.json) | `2aa506d52e5724b802db55e28724b561a29aa5b4` | `c909f335968f` |
 
+## Current judge bundle (`evidence/judge/`)
+
+Sanitized JSON produced by `judge_demo.py`, `demo/protocol_showcase.py` and the
+coupled offline benchmark on the candidate recorded in
+[`judge/manifest.json`](judge/manifest.json): banking trace, protocol trace,
+compiled typed IR, actual backend receipts, audit verification and the offline
+benchmark summary. It contains no secrets, keys or raw databases. Its hashes
+are in [`judge/SHA256SUMS`](judge/SHA256SUMS) and appended to the repository
+manifest below.
+
 ## Byte-integrity manifest
 
 [`SHA256SUMS`](SHA256SUMS) and [`EVIDENCE_SOURCES.tsv`](EVIDENCE_SOURCES.tsv) record exact committed bytes and the old measured runtime revision. The corrected HTML sources are drafts pending fresh results and PDF rendering; the historical PDFs are not their renderings. Run `sha256sum -c evidence/SHA256SUMS` from the repository root. Integrity is not execution or visual verification. Refresh the manifest after the new acceptance capture and rendering.

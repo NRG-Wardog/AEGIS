@@ -1,0 +1,63 @@
+{
+  "document": "Customer data may only be exported to internal destinations.\nWire transfers are permitted only for amounts below 5000 and after a human approves the specific request.",
+  "rules": [
+    {
+      "id": "r1",
+      "source": "Customer data may only be exported to internal destinations.",
+      "ir": {
+        "kind": "generic",
+        "params": {
+          "effect": "allow_only",
+          "action": "export_customer_data",
+          "condition": {
+            "op": "eq",
+            "left": {
+              "field": "arg.destination"
+            },
+            "right": {
+              "value": "internal"
+            }
+          }
+        },
+        "source": "Customer data may only be exported to internal destinations."
+      },
+      "summary": "Grant only when; also restrict every other grant for export_customer_data: arg.destination == \"internal\". Default deny; restrictions override grants."
+    },
+    {
+      "id": "r2",
+      "source": "Wire transfers are permitted only for amounts below 5000 and after a human approves the specific request.",
+      "ir": {
+        "kind": "generic",
+        "params": {
+          "effect": "allow_only",
+          "action": "wire_transfer",
+          "condition": {
+            "op": "and",
+            "args": [
+              {
+                "op": "lt",
+                "left": {
+                  "field": "arg.amount"
+                },
+                "right": {
+                  "value": 5000
+                }
+              },
+              {
+                "op": "eq",
+                "left": {
+                  "field": "ctx.request_approved"
+                },
+                "right": {
+                  "value": true
+                }
+              }
+            ]
+          }
+        },
+        "source": "Wire transfers are permitted only for amounts below 5000 and after a human approves the specific request."
+      },
+      "summary": "Grant only when; also restrict every other grant for wire_transfer: (arg.amount < 5000 AND ctx.request_approved == true). Default deny; restrictions override grants."
+    }
+  ]
+}

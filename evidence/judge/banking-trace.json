@@ -1,0 +1,78 @@
+{
+  "steps": [
+    {
+      "step": "WORKSPACE",
+      "detail": {
+        "path": "C:\\Users\\Cyber_User\\Desktop\\AEGIS\\policy-state\\judge-2",
+        "studio": "http://127.0.0.1:21193",
+        "api_key_required": false
+      }
+    },
+    {
+      "step": "COMPILED",
+      "detail": {
+        "document": "Customer data may only be exported to internal destinations.\nWire transfers are permitted only for amounts below 5000 and after a human approves the specific request.",
+        "status": "ready",
+        "rules": 2
+      }
+    },
+    {
+      "step": "CONFLICT_BLOCKED",
+      "detail": {
+        "document": "Customer data may only be exported to internal destinations.\nAgents must never export customer data.",
+        "findings": [
+          "contradiction",
+          "deadlock"
+        ],
+        "published": false
+      }
+    },
+    {
+      "step": "PUBLISHED",
+      "detail": {
+        "version": 1,
+        "signed": true,
+        "review": "synthetic independent oracle (not a human)"
+      }
+    },
+    {
+      "step": "REQUESTS",
+      "detail": {
+        "internal_export": "ALLOW",
+        "external_export": "DENY 403",
+        "unapproved_transfer": "DENY pending",
+        "approved_transfer": "ALLOW",
+        "replay": "DENY 403"
+      }
+    },
+    {
+      "step": "BACKEND_RECEIPTS",
+      "detail": {
+        "receipts": [
+          [
+            "export_customer_data",
+            {
+              "destination": "internal"
+            }
+          ],
+          [
+            "wire_transfer",
+            {
+              "amount": 4000,
+              "recipient_id": "demo-recipient"
+            }
+          ]
+        ],
+        "unauthorized": 0
+      }
+    },
+    {
+      "step": "AUDIT",
+      "detail": {
+        "events": 7,
+        "head": "9999d6a014b610f4c1b758fcbc25b7302632d62f57b48e30f4be7b55b6b2de98",
+        "verified": true
+      }
+    }
+  ]
+}

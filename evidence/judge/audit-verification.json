@@ -1,0 +1,6 @@
+{
+  "verified": true,
+  "events": 7,
+  "head": "9999d6a014b610f4c1b758fcbc25b7302632d62f57b48e30f4be7b55b6b2de98",
+  "note": "HMAC-authenticated tamper-evident records under key-custody assumptions; historical completeness requires external checkpoints"
+}

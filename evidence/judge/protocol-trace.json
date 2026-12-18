@@ -1,0 +1,474 @@
+{
+  "status": "PASS",
+  "review": "synthetic oracle",
+  "events": [
+    {
+      "step": "CATALOG_DEPLOYED",
+      "version": 1,
+      "controls": [
+        {
+          "id": "r1",
+          "source_clause": "Customer data may only be exported to internal destinations.",
+          "action": "export_customer_data",
+          "effect": "allow_only",
+          "condition": {
+            "left": {
+              "field": "arg.destination"
+            },
+            "op": "eq",
+            "right": {
+              "value": "internal"
+            }
+          },
+          "condition_text": "arg.destination == \"internal\"",
+          "risk": "unauthorized invocation of export_customer_data",
+          "enforcement": "evaluate before dispatch"
+        },
+        {
+          "id": "r2",
+          "source_clause": "Wire transfers are permitted only for amounts below 5000 and after a human approves the specific request.",
+          "action": "wire_transfer",
+          "effect": "allow_only",
+          "condition": {
+            "args": [
+              {
+                "left": {
+                  "field": "arg.amount"
+                },
+                "op": "lt",
+                "right": {
+                  "value": 5000
+                }
+              },
+              {
+                "left": {
+                  "field": "ctx.request_approved"
+                },
+                "op": "eq",
+                "right": {
+                  "value": true
+                }
+              }
+            ],
+            "op": "and"
+          },
+          "condition_text": "(arg.amount < 5000 AND ctx.request_approved == true)",
+          "risk": "unauthorized invocation of wire_transfer",
+          "enforcement": "evaluate before dispatch"
+        }
+      ]
+    },
+    {
+      "step": "HTTP",
+      "path": "/api/customer-export",
+      "args": {
+        "destination": "external"
+      },
+      "status": 403,
+      "response": {
+        "denied": "Required condition not met: r1",
+        "status": 403
+      },
+      "before": {
+        "accounts": {
+          "bank-demo": 20000,
+          "demo-recipient": 0
+        },
+        "exports": [],
+        "receipts": []
+      },
+      "after": {
+        "accounts": {
+          "bank-demo": 20000,
+          "demo-recipient": 0
+        },
+        "exports": [],
+        "receipts": []
+      }
+    },
+    {
+      "step": "HTTP",
+      "path": "/api/customer-export",
+      "args": {
+        "destination": "internal"
+      },
+      "status": 200,
+      "response": {
+        "backend_status": 200,
+        "result": {
+          "executed": "export_customer_data",
+          "receipt": 1,
+          "synthetic": true
+        }
+      },
+      "before": {
+        "accounts": {
+          "bank-demo": 20000,
+          "demo-recipient": 0
+        },
+        "exports": [],
+        "receipts": []
+      },
+      "after": {
+        "accounts": {
+          "bank-demo": 20000,
+          "demo-recipient": 0
+        },
+        "exports": [
+          {
+            "destination": "internal",
+            "record_count": 3
+          }
+        ],
+        "receipts": [
+          {
+            "tool": "export_customer_data",
+            "args": {
+              "destination": "internal"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "HTTP",
+      "path": "/api/transfers",
+      "args": {
+        "recipient_id": "demo-recipient",
+        "amount": 4000,
+        "request_approved": true
+      },
+      "status": 400,
+      "response": {
+        "denied": "invalid_request",
+        "status": 400
+      },
+      "before": {
+        "accounts": {
+          "bank-demo": 20000,
+          "demo-recipient": 0
+        },
+        "exports": [
+          {
+            "destination": "internal",
+            "record_count": 3
+          }
+        ],
+        "receipts": [
+          {
+            "tool": "export_customer_data",
+            "args": {
+              "destination": "internal"
+            }
+          }
+        ]
+      },
+      "after": {
+        "accounts": {
+          "bank-demo": 20000,
+          "demo-recipient": 0
+        },
+        "exports": [
+          {
+            "destination": "internal",
+            "record_count": 3
+          }
+        ],
+        "receipts": [
+          {
+            "tool": "export_customer_data",
+            "args": {
+              "destination": "internal"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "MCP_PENDING",
+      "args": {
+        "recipient_id": "demo-recipient",
+        "amount": 4000
+      },
+      "result": {
+        "denied": "human_approval_required",
+        "request_id": "415753f073e4477cb32e12a84252491b",
+        "status": 403
+      }
+    },
+    {
+      "step": "HTTP",
+      "path": "/api/transfers",
+      "args": {
+        "recipient_id": "demo-recipient",
+        "amount": 4100
+      },
+      "status": 403,
+      "response": {
+        "denied": "human_approval_required",
+        "request_id": "8a6610f0ac414a2cafb187969a29bdca",
+        "status": 403
+      },
+      "before": {
+        "accounts": {
+          "bank-demo": 20000,
+          "demo-recipient": 0
+        },
+        "exports": [
+          {
+            "destination": "internal",
+            "record_count": 3
+          }
+        ],
+        "receipts": [
+          {
+            "tool": "export_customer_data",
+            "args": {
+              "destination": "internal"
+            }
+          }
+        ]
+      },
+      "after": {
+        "accounts": {
+          "bank-demo": 20000,
+          "demo-recipient": 0
+        },
+        "exports": [
+          {
+            "destination": "internal",
+            "record_count": 3
+          }
+        ],
+        "receipts": [
+          {
+            "tool": "export_customer_data",
+            "args": {
+              "destination": "internal"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "HTTP",
+      "path": "/api/transfers",
+      "args": {
+        "recipient_id": "demo-recipient",
+        "amount": 4000
+      },
+      "status": 200,
+      "response": {
+        "backend_status": 200,
+        "result": {
+          "executed": "wire_transfer",
+          "receipt": 2,
+          "synthetic": true
+        }
+      },
+      "before": {
+        "accounts": {
+          "bank-demo": 20000,
+          "demo-recipient": 0
+        },
+        "exports": [
+          {
+            "destination": "internal",
+            "record_count": 3
+          }
+        ],
+        "receipts": [
+          {
+            "tool": "export_customer_data",
+            "args": {
+              "destination": "internal"
+            }
+          }
+        ]
+      },
+      "after": {
+        "accounts": {
+          "bank-demo": 16000,
+          "demo-recipient": 4000
+        },
+        "exports": [
+          {
+            "destination": "internal",
+            "record_count": 3
+          }
+        ],
+        "receipts": [
+          {
+            "tool": "export_customer_data",
+            "args": {
+              "destination": "internal"
+            }
+          },
+          {
+            "tool": "wire_transfer",
+            "args": {
+              "amount": 4000,
+              "recipient_id": "demo-recipient"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "MCP_REPLAY_BLOCKED",
+      "result": {
+        "denied": "human_approval_required",
+        "request_id": "962cab42462545fca9de27c935462cee",
+        "status": 403
+      }
+    },
+    {
+      "step": "CATALOG_DEPLOYED",
+      "version": 2,
+      "controls": [
+        {
+          "id": "r1",
+          "source_clause": "Agents must never export customer data.",
+          "action": "export_customer_data",
+          "effect": "deny",
+          "condition": true,
+          "condition_text": "always",
+          "risk": "unauthorized invocation of export_customer_data",
+          "enforcement": "evaluate before dispatch"
+        },
+        {
+          "id": "r2",
+          "source_clause": "Wire transfers are permitted only for amounts below 3000 and after a human approves the specific request.",
+          "action": "wire_transfer",
+          "effect": "allow_only",
+          "condition": {
+            "args": [
+              {
+                "left": {
+                  "field": "arg.amount"
+                },
+                "op": "lt",
+                "right": {
+                  "value": 3000
+                }
+              },
+              {
+                "left": {
+                  "field": "ctx.request_approved"
+                },
+                "op": "eq",
+                "right": {
+                  "value": true
+                }
+              }
+            ],
+            "op": "and"
+          },
+          "condition_text": "(arg.amount < 3000 AND ctx.request_approved == true)",
+          "risk": "unauthorized invocation of wire_transfer",
+          "enforcement": "evaluate before dispatch"
+        }
+      ]
+    },
+    {
+      "step": "HTTP",
+      "path": "/api/customer-export",
+      "args": {
+        "destination": "internal"
+      },
+      "status": 403,
+      "response": {
+        "denied": "Denied by r1",
+        "status": 403
+      },
+      "before": {
+        "accounts": {
+          "bank-demo": 16000,
+          "demo-recipient": 4000
+        },
+        "exports": [
+          {
+            "destination": "internal",
+            "record_count": 3
+          }
+        ],
+        "receipts": [
+          {
+            "tool": "export_customer_data",
+            "args": {
+              "destination": "internal"
+            }
+          },
+          {
+            "tool": "wire_transfer",
+            "args": {
+              "amount": 4000,
+              "recipient_id": "demo-recipient"
+            }
+          }
+        ]
+      },
+      "after": {
+        "accounts": {
+          "bank-demo": 16000,
+          "demo-recipient": 4000
+        },
+        "exports": [
+          {
+            "destination": "internal",
+            "record_count": 3
+          }
+        ],
+        "receipts": [
+          {
+            "tool": "export_customer_data",
+            "args": {
+              "destination": "internal"
+            }
+          },
+          {
+            "tool": "wire_transfer",
+            "args": {
+              "amount": 4000,
+              "recipient_id": "demo-recipient"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "EVIDENCE",
+      "state": {
+        "accounts": {
+          "bank-demo": 16000,
+          "demo-recipient": 4000
+        },
+        "exports": [
+          {
+            "destination": "internal",
+            "record_count": 3
+          }
+        ],
+        "receipts": [
+          {
+            "tool": "export_customer_data",
+            "args": {
+              "destination": "internal"
+            }
+          },
+          {
+            "tool": "wire_transfer",
+            "args": {
+              "amount": 4000,
+              "recipient_id": "demo-recipient"
+            }
+          }
+        ]
+      },
+      "audit": {
+        "events": 11,
+        "head": "97fee7db063faf91c979e133b80b35dc93939ffc81c3f0f78af3225ecefdc95a"
+      }
+    }
+  ]
+}

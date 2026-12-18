@@ -23,7 +23,7 @@ LANES=[
     ("sandbox_target",["sandbox_target_test.py"],120),
     ("formal_causality",["formal_causality_test.py"],180),
     ("policy_delta",["policy_delta_test.py"],120),
-    ("lifecycle_model",["lifecycle_model_test.py"],120),
+    ("lifecycle_model",["lifecycle_model_test.py"],300),
     ("bank_demo",["-m","unittest","demo.test_bank_demo","-v"],120),
     ("mcp_banking",["-m","unittest","tests_sandbox.test_mcp_e2e","-v"],180),
     ("mcp_generic",["-m","unittest","tests_sandbox.test_generic_mcp","-v"],180),

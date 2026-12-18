@@ -175,4 +175,33 @@ external service/authority that is not available here.
 
 ## Measured results
 
-Filled in from executed reports only. See the closing section of this file.
+Filled in from executed reports only. All timings are wall-clock on the host
+above; nothing is estimated.
+
+### Performance (`tests_sandbox/benchmark.py`, `policy-state/performance-final-2.json`)
+
+| Metric | Measured |
+|---|---|
+| In-process admission (SQLite authority + HMAC audit), n=2000 | p50 27.2 ms, p95 65.9 ms, p99 159.2 ms |
+| Compilation, 1 clause (10 runs) | p50 56.6 ms, p95 93.7 ms |
+| Compilation, 5 clauses | p50 204.9 ms, p95 250.5 ms |
+| Compilation, 10 clauses | p50 346.6 ms, p95 608.8 ms |
+| Compilation, 20 clauses | p50 733.9 ms, p95 1182.0 ms |
+| Z3 verify (2 extra fields) | p50 77.7 ms, p95 118.3 ms |
+| Scenario generation | p50 231.0 ms, p95 348.1 ms |
+| Catalog load + layout, 1/10/50/100 actions | p50 0.21 / 3.09 / 21.05 / 44.61 ms |
+| PostgreSQL writer, 1/4/8 threads | p50 342.7 / 279.5 / 306.5 ms |
+| Live MCP gateway round-trip, concurrency 10 | p50 684.4 ms, p95 1289.1 ms, p99 1627.6 ms |
+| Direct stdio backend baseline (same call) | p50 24.5 ms, p95 44.0 ms |
+| Live throughput | 13.7 calls/s at concurrency 10 |
+
+Attribution: in-process admission (27 ms) plus the direct backend (25 ms)
+accounts for about 52 ms of the 684 ms live median; the remainder is the
+verified per-request upstream MCP session establishment and Streamable HTTP
+framing in `dynamic_connectors.connect`, which is deliberately re-established
+per request so a changed upstream catalog cannot be bypassed. This is a
+recorded bottleneck, not a claim of an optimized production profile. The
+PostgreSQL writer is serialized by the singleton runtime row by design.
+
+Memory, temporary-disk peaks, large-upload throughput and streaming overhead
+are not yet measured; `benchmark.py` covers the listed sections only.

@@ -199,15 +199,18 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         if origin is not None and origin.removeprefix("http://") not in self._origins():
             raise BadRequest(403, "forbidden origin")
-        content_type = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
-        if content_type != "application/json":
-            raise BadRequest(415, "Content-Type must be application/json")
         try:
             length = int(self.headers.get("Content-Length", ""))
         except ValueError:
             raise BadRequest(411, "Content-Length required") from None
         if length < 0 or length > MAX_BODY_BYTES:
             raise BadRequest(413, "request body too large")
+        content_type = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
+        if content_type != "application/json":
+            # Drain the already bounded body before answering; otherwise the
+            # client can see a TCP reset instead of the 415.
+            self.rfile.read(length)
+            raise BadRequest(415, "Content-Type must be application/json")
         try:
             body = strict_json(self.rfile.read(length).decode("utf-8"))
         except (UnicodeDecodeError, ValueError):

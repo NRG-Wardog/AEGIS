@@ -31,7 +31,7 @@ def reference_context(sample, observed):
     return context
 
 
-def run(mode, ground_truth, report_path):
+def run(mode, ground_truth, report_path, auto_confirm=False):
     from tests_sandbox.nlp_benchmark import reference_decision, registry_for
     from generic_policy import decide
     from operations import Operations
@@ -64,6 +64,19 @@ def run(mode, ground_truth, report_path):
             registry = registry_for(item["domain"])
             start = time.perf_counter()
             result = compiler.compile_document(item["document"], registry, client=client)
+            confirmations = []
+            if auto_confirm:
+                # Simulate the author answering YES to every single model-only
+                # candidate. This is an upper bound, not an automatic approval:
+                # the production UI still asks a human.
+                for rule in result["rules"]:
+                    if rule["result"]["status"] != "needs_info": continue
+                    for missing in rule["result"].get("missing", []):
+                        if missing["id"].startswith("confirm_"):
+                            confirmations.append({"rule_id": rule["id"], "id": missing["id"], "value": "yes"})
+            if confirmations:
+                result = compiler.compile_document(item["document"], registry,
+                                                   answers=confirmations, client=client)
             compile_ms = (time.perf_counter() - start) * 1000
             typed = [(r["id"], r["result"]["ir"]["params"]) for r in result["rules"] if r["result"]["status"] == "ok"]
             ready = result["document_status"] == "ready" and bool(typed)
@@ -74,6 +87,7 @@ def run(mode, ground_truth, report_path):
                    "document_status": result["document_status"],
                    "rule_statuses": [r["result"]["status"] for r in result["rules"]],
                    "compiled": ready, "compile_ms": round(compile_ms, 2),
+                   "confirmations": [c["id"] for c in confirmations],
                    "expected_actions": sorted({r["action"] for r in item["expected_rules"]}),
                    "compiled_actions": sorted({r["action"] for _, r in typed}),
                    "findings": [(f["kind"], f["severity"]) for f in result["policy_findings"]],
@@ -172,9 +186,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("offline", "subq"), required=True)
     parser.add_argument("--ground-truth", type=Path, default=ROOT / "policy-state/nlp/holdout-v3.jsonl")
+    parser.add_argument("--auto-confirm", action="store_true",
+                        help="simulate YES to every single model-only candidate (upper bound)")
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
-    return run(args.mode, args.ground_truth, args.report)
+    return run(args.mode, args.ground_truth, args.report, auto_confirm=args.auto_confirm)
 
 
 if __name__ == "__main__":

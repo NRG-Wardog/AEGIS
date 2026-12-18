@@ -55,7 +55,7 @@
     "documents": 300,
     "requests": 2429,
     "runtime": "enforcement_core.authorize with real approval authority, temporal facts and HMAC audit (no HTTP transport)",
-    "offline": {"compiled_documents": 207, "TP": 1132, "FP": 0, "FN": 221, "TN": 962,
+    "offline": {"compiled_documents": 207, "TP": 1246, "FP": 0, "FN": 221, "TN": 962,
       "false_authorization_rate": 0.0, "recall": 0.8494, "true_denial_rate": 1.0},
     "subq": {"compiled_documents": 203, "TP": 1223, "FP": 0, "FN": 244, "TN": 962,
       "false_authorization_rate": 0.0, "recall": 0.8337, "true_denial_rate": 1.0},

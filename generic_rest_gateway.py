@@ -86,7 +86,9 @@ class RestIngress:
         payload=strict_json(result.content[0].text)
         if result.isError:
             status=payload.get("status",502)
-            if status not in (403,503): status=502
+            # Preserve gateway-owned client and authority errors; an upstream
+            # payload can never manufacture an authorization status.
+            if status not in (400,401,403,404,405,409,413,429,503): status=502
             return await JSONResponse(payload,status_code=status)(scope,receive,send)
         return await JSONResponse(payload,status_code=200)(scope,receive,send)
 

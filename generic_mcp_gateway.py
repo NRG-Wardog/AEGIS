@@ -151,19 +151,30 @@ class Proxy:
                 # Check the actual backend on every new call, including when
                 # the current policy was compiled against a different schema.
                 await self.checked_catalog()
+            except Exception:
+                if self.audit is not None:
+                    try:
+                        self.audit.record(event,None,name if name in self.registry["tools"] else "<unknown>",{},
+                                          "DENY","catalog_unavailable",subject=self.subject)
+                    except (sqlite3.Error,ValueError,TypeError):
+                        pass
+                return error(503,"catalog_or_policy_unavailable")
+            try:
                 if name not in self.registry["tools"]:
                     raise ValueError("unknown action")
                 if arguments is None:
                     arguments = {}
                 validate_values(self.registry["tools"][name]["args"], arguments)
-            except Exception:
+            except (ValueError,TypeError):
+                # Malformed or unmappable caller input is a 4xx, never an
+                # authority outage, and never a grant.
                 if self.audit is not None:
                     try:
                         self.audit.record(event,None,name if name in self.registry["tools"] else "<unknown>",{},
-                                          "DENY","catalog_or_argument_validation_failed",subject=self.subject)
+                                          "DENY","invalid_request",subject=self.subject)
                     except (sqlite3.Error,ValueError,TypeError):
                         pass
-                return error(503,"catalog_or_argument_validation_failed")
+                return error(400,"invalid_request")
             try:
                 with self.live.admission(self.registry) as (version,rules):
                     from enforcement_core import authorize

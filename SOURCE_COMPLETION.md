@@ -26,8 +26,8 @@ does not imply correctness, integration success or production readiness.
 | Distributed ingress | Caddy mTLS multi-edge template | real edges and same authority receipts |
 | Shared transactional admission authority | PostgreSQL candidate | cross-host policy/approval/audit and rollback gates |
 | Independent multi-primary / automatic HA | Open | database failover fencing, durability and external checkpoints |
-| Shared-state authoring/operations UX | CLI available; Studio integration pending | publish/approval/pause workflow with no split-brain |
-| Full acceptance and 10,000-case campaign | Deferred by owner | exact final SHA, actual reports, no omitted lanes |
+| Shared-state authoring/operations UX | Studio bound to PostgreSQL authority | cross-host operator workflow; see POSTGRES_AUTHORITY.md |
+| Full acceptance and 10,000-case campaign | Executed locally (no CI) | exact final SHA and reports in QUALIFICATION_REPORT.md |
 
 Do not restart CI or remove [skip ci] while budget is unavailable. Continue
 source changes on feature/policy-chatbot. No production-ready claim.

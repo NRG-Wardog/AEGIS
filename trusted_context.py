@@ -35,6 +35,11 @@ def temporal_argument_fields(fields,args):
                     if (key==name or key.rsplit(".",1)[-1]==name)
                     and type(value) in (int,float)]
         if len(candidates)==1:out[name]=candidates[0]
+    for name in temporal_facts.resource_fields(fields):
+        candidates=[key for key,value in args.items()
+                    if (key==name or key.rsplit(".",1)[-1]==name)
+                    and type(value) in (str,int,float)]
+        if len(candidates)==1:out[name]=candidates[0]
     return out
 
 def temporal_facts_for(fields,args):
@@ -84,13 +89,14 @@ def resolve(fields,subject,action,args,audit,transport,*,measured=None):
     import temporal_facts
     now_ns=int(now.timestamp()*1_000_000_000)
     events=[None]
+    current=temporal_facts_for(fields,args)
     def temporal(name):
         need(audit is not None,"audit required for stateful policy")
         if events[0] is None:
             windows=[temporal_facts.window_seconds(n) for n in fields]
             window=max([w for w in windows if w] or [0])
             events[0]=(audit.temporal_events(now_ns-window*1_000_000_000) if window and hasattr(audit,"temporal_events") else [])
-        return temporal_facts.value(name,events[0],now_ns,subject,action)
+        return temporal_facts.value(name,events[0],now_ns,subject,action,current=current)
     for k,s in fields.items():
         if k=="request_approved":continue
         v=temporal(k) if temporal_facts.is_temporal(k) else providers[k]()

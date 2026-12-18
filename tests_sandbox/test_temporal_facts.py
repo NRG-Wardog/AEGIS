@@ -61,6 +61,16 @@ class PureSemantics(unittest.TestCase):
         self.assertEqual(value("previous_outcome", empty, NOW, "alice", "transfer"), "DENY")
         self.assertEqual(value("seconds_since_previous_action", empty, NOW, "alice", "transfer"), None)
 
+    def test_resource_keyed_quota(self):
+        events = [event(3, facts={"customer_id": "a"}),
+                  event(2, facts={"customer_id": "b"}),
+                  event(1, facts={"customer_id": "a"})]
+        name = "resource_customer_id_calls_last_60s"
+        self.assertEqual(value(name, events, NOW, "alice", "transfer", current={"customer_id": "a"}), 2)
+        self.assertEqual(value(name, events, NOW, "alice", "transfer", current={"customer_id": "b"}), 1)
+        self.assertIsNone(value(name, events, NOW, "alice", "transfer", current=None))
+        self.assertEqual(describe(name), "integer")
+
     def test_subject_isolation_and_unknowns(self):
         self.assertEqual(value("calls_last_60s", EVENTS, NOW, "bob", "transfer"), 0)
         with self.assertRaises(ValueError):
@@ -97,6 +107,9 @@ class SQLiteJournal(unittest.TestCase):
             self.assertEqual(resolved["previous_action"], "transfer")
             self.assertEqual(temporal_facts_for(fields, {"amount": 5}), {"amount": 5})
             self.assertEqual(temporal_facts_for({"sum_amount_last_3600s": {"type": "integer"}}, {"other": 5}), {})
+            self.assertEqual(temporal_facts_for(
+                {"resource_customer_id_calls_last_60s": {"type": "integer"}},
+                {"customer_id": "acme"}), {"customer_id": "acme"})
 
     def test_admission_records_referenced_facts(self):
         import sqlite3

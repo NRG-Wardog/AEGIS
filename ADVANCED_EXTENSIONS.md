@@ -115,6 +115,39 @@ Remaining: full arbitrary JSON Schema including overlapping heterogeneous
 alternatives, mixed fixed/open object layouts, unrestricted recursive
 references and arbitrary pattern constraints; unrestricted WebSocket
 upstream semantics; rich temporal automata and arbitrary external data
-contracts; cross-host qualification and HA/failover fencing, independent rollback
-checkpoints and operator workflow integration; actual deployment and qualification of
+contracts; cross-host qualification and HA/failover fencing and operator workflow integration; actual deployment and qualification of
 external ClamAV, Redis, Caddy HTTP/3, identity and context providers.
+
+## Local qualification updates
+
+- JSON Schema: `const`, tuple arrays (`prefixItems`, 3.0 array-form `items`),
+  `uniqueItems`, `contains`/`minContains`/`maxContains`, `if`/`then`/`else`,
+  `dependentRequired` and `dependentSchemas` are enforced with shared
+  concrete/SMT semantics (`tests_sandbox/test_schema_extensions.py`). Still
+  rejected: `patternProperties`, `unevaluated*`, mixed fixed/open objects,
+  same-kind overlapping unions.
+- Operators: `NONE`, `MIN`, `MAX`, `AVG`, ordered string comparisons,
+  membership in a collection field and `HAS_KEY` are in the shared algebra
+  (`tests_sandbox/test_operator_extensions.py`). A regex time budget is an
+  unknown decision, never a grant.
+- Temporal facts: policy-referenced numeric facts are recorded with the
+  decision and exposed as bounded rolling-window counts, denials, violations,
+  distinct actions, UTC-day windows, sum/min/max/avg, seconds since the
+  previous admitted action and previous action/outcome. Missing facts are
+  unknown, never zero (`tests_sandbox/test_temporal_facts.py`).
+- WebSocket: an operator-owned `aegis-ws-v1` contract declares subprotocols,
+  envelope fields, message-type to action mappings with payload schemas,
+  binary message types, server event schemas, reauth/approval/error frames
+  and connection bounds. Every request still passes per-message admission
+  (`tests_sandbox/test_websocket_contract.py`).
+- System evolution: canonical fingerprints, field-level semantic diffs,
+  compatibility classification, affected-rule mapping, compatibility-aware
+  reuse and an expansion gate are wired into Studio publication
+  (`policy_evolution.py`, `tests_sandbox/test_policy_evolution.py`).
+- Shared authority: the Studio can read and mutate the PostgreSQL authority;
+  gateways can carry an independent keyed audit checkpoint; PostgreSQL
+  connections are pooled (`tests_sandbox/test_pg_distributed.py`).
+- Content inspection accepts a loopback TCP clamd endpoint as well as a Unix
+  socket (`tests_sandbox/test_content_inspection.py`).
+- OpenAPI 3.0 boolean exclusives, annotations and nullable unions are
+  normalized; explicitly declared cookie parameters are supported.

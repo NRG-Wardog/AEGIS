@@ -85,12 +85,12 @@ external service/authority that is not available here.
 
 | ID | Requirement | Status | Evidence / remaining |
 |---|---|---|---|
-| R9.1 | Rolling/fixed windows | PARTIAL | Rolling `calls_last_Ns` up to 86400 s (`trusted_context.py`); no fixed-period buckets. |
-| R9.2 | Per-subject/action/resource quotas | PARTIAL | Subject and action counts; no resource key. |
-| R9.3 | Cumulative amounts | OPEN | Decision rows store no argument values. |
-| R9.4 | Cooldowns, required/forbidden sequences | OPEN | Only counts exist; no last-action ordering facts. |
+| R9.1 | Rolling/fixed windows | DONE | Rolling windows 1..86400 s plus UTC-day buckets (`temporal_facts.py`, `test_temporal_facts`). |
+| R9.2 | Per-subject/action/resource quotas | DONE | Subject/action counts plus `resource_<field>_calls_last_<N>s` grouped by a declared resource key (`test_temporal_facts`). |
+| R9.3 | Cumulative amounts | DONE | Policy-referenced numeric facts: sum/min/max/avg over windows; missing facts are unknown (`test_temporal_facts`, PostgreSQL cross-instance test). |
+| R9.4 | Cooldowns, required/forbidden sequences | PARTIAL | `seconds_since_previous_action`, `previous_action`, `previous_outcome`; one-step constraints, not an automaton. |
 | R9.5 | Approval expiration/revocation | DONE | TTL in `operations.py`/`pg_state.py`, per-ticket revoke, pause revokes all; `test_pg_distributed`. |
-| R9.6 | Session constraints, repeated violations | OPEN | No generic session registry or violation counters. |
+| R9.6 | Session constraints, repeated violations | PARTIAL | `violations_last_Ns` covers repeated violations; no generic session registry. |
 | R9.7 | Atomic state updates with authorization | PARTIAL | PostgreSQL: one transaction (qualified); SQLite: authority and audit are separate commits. |
 | R9.8 | Trusted clock and concurrency semantics | PARTIAL | DB clock in PostgreSQL; wall clock in SQLite; one global writer. |
 | R9.9 | Domain-neutral, not banking-specific | DONE | All temporal facts are generic context names; no banking branch in the engine. |
@@ -125,7 +125,7 @@ external service/authority that is not available here.
 | R13.2 | Atomic single-use approvals, shared state | DONE | Exactly-once consumption across instances; shared pause/temporal counts; revoke. |
 | R13.3 | Consistent audit sequencing | DONE | Shared HMAC chain verified; tamper detected. |
 | R13.4 | Interrupted publication, connection loss | DONE | Injected failures roll back completely (`test_pg_distributed`). |
-| R13.5 | Independent audit checkpoints, rollback protection | PARTIAL | Keyed external checkpoint implemented and tested; approval-sequence anchoring beyond audit head is not. |
+| R13.5 | Independent audit checkpoints, rollback protection | DONE | Keyed external checkpoint (`pg_state.write_checkpoint/verify_checkpoint`, `--audit-checkpoint`) detects audit rollback and forgery (`test_pg_distributed`); policy-version rollback remains covered by the per-host watermark. |
 | R13.6 | Connection pooling | DONE | Bounded thread-safe pool with stale-connection recovery; reuse tested. |
 | R13.7 | Failover, primary fencing, split-brain prevention | BLOCKED | Requires production PostgreSQL replication/fencing (Patroni/STONITH/managed failover); not claimed by sharing one primary. |
 | R13.8 | Durable recovery / outbox reconciliation | OPEN | Admitted-but-not-dispatched rows are not reconciled automatically. |

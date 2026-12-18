@@ -71,14 +71,30 @@ is implemented.
 ## Context
 Pass --context-schema <path> to dynamic_discover.py. Available names:
 subject, request_approved, role, auth_method, source_ip, transport,
-utc_hour (0..23), utc_weekday (0..6), epoch_seconds, argument_bytes,
-calls_last_60s (per action), subject_calls_last_60s, session_age_seconds
-(JWT issue time; optional if not available). Context values are from trusted
-auth, server clock, canonical arguments or durable admitted-request audit.
-Rate counts exclude the current request and include prior admissions even
-if the backend later fails. Review captures the context snapshot and
-runtime re-evaluates current context on execution. State is single gateway
-trust domain with shared local SQLite; not distributed quota enforcement.
+utc_hour (0..23), utc_weekday (0..6), utc_minute_of_day, epoch_seconds,
+argument_bytes, session_age_seconds (JWT issue time; optional if not
+available), files_clean, file_count, file_bytes, external, external_live,
+and the durable temporal facts below (windows 1..86400 s):
+
+    calls_last_<N>s / subject_calls_last_<N>s        admitted calls
+    denials_last_<N>s / subject_denials_last_<N>s    denied requests
+    violations_last_<N>s                            denials of this action
+    distinct_actions_last_<N>s                      admitted action kinds
+    sum|min|max|avg_<field>_last_<N>s                over admitted numeric facts
+    subject_sum|min|max|avg_<field>_last_<N>s        across actions
+    calls_utc_day / subject_calls_utc_day / denials_utc_day
+    seconds_since_previous_action, previous_action, previous_outcome
+
+Aggregate fields are recorded only when a context field names them, and only
+their numeric values are retained with the decision (never the whole
+argument). A missing recorded fact makes the aggregate unknown, never zero.
+Context values come from trusted auth, the server clock (the shared database
+clock in PostgreSQL mode), canonical arguments or the durable admitted-event
+journal. Windows exclude the current request and include prior admissions even
+if the backend later fails. Review captures the context snapshot and runtime
+re-evaluates current context on execution. SMT treats temporal facts as
+unconstrained typed symbols: that is a sound over-approximation for finding
+contradictions, not a proof of temporal properties.
 
 ## Remaining bounded scope
 Not arbitrary JSON Schema/OpenAPI coverage: schema composition, arbitrary

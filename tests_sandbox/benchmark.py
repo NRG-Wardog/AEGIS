@@ -171,7 +171,9 @@ def pg_section(iterations):
 
 async def live_section(calls, concurrency):
     from tests_sandbox.product_harness import Harness
-    with tempfile.TemporaryDirectory(prefix="aegis-bench-live-") as temp:
+    # A terminated gateway can leave its stdio child briefly holding a log
+    # handle on Windows; cleanup failure must not discard measurements.
+    with tempfile.TemporaryDirectory(prefix="aegis-bench-live-", ignore_cleanup_errors=True) as temp:
         h = Harness(temp)
         try:
             await h.setup()
@@ -225,10 +227,13 @@ def main():
     if "compile" in selected: report["compile"] = compile_section(args.rounds)
     if "smt" in selected: report["smt"] = smt_section(args.rounds)
     if "catalog" in selected: report["catalog"] = catalog_section(args.rounds)
+    def guarded(section, function):
+        try: report[section] = function()
+        except Exception as exc: report[section] = {"status": "FAILED", "error": type(exc).__name__ + ": " + str(exc)}
     if args.pg:
-        report["shared_postgres"] = pg_section(args.rounds * 4)
+        guarded("shared_postgres", lambda: pg_section(args.rounds * 4))
     if args.live:
-        report["live"] = asyncio.run(live_section(args.calls, args.concurrency))
+        guarded("live", lambda: asyncio.run(live_section(args.calls, args.concurrency)))
     report["finished"] = dt.datetime.now(dt.timezone.utc).isoformat()
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

@@ -393,6 +393,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path not in ("/api/compile", "/api/confirm","/api/history/load","/api/simulate",
                         "/api/operations/pause","/api/operations/review"):
+            self._drain_body()
             raise BadRequest(404, "not found")
         body = self._read_json()
         if path not in ("/api/compile","/api/confirm"):

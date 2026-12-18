@@ -10,6 +10,7 @@ the fixed message, and errors never include the key or the response body.
 import json
 import time
 import threading
+import urllib.error
 import urllib.request
 
 from config import Settings
@@ -63,6 +64,7 @@ class LLM:
         self._lock = threading.Lock()
         self._retry_at = 0.0
         self._status = 'not_checked' if settings.llm_mode == 'real' else 'offline'
+        self.last_usage = None  # token accounting from the last successful call
 
     @property
     def mode(self) -> str:
@@ -97,15 +99,16 @@ class LLM:
             if s.llm_mode != 'real' or time.monotonic() < self._retry_at:
                 raise LLMError('LLM offline or in cooldown')
         body = json.dumps({"model": s.llm_model, "messages": messages,
-                           "temperature": 0, "max_tokens": max_tokens}).encode("utf-8")
-        request = urllib.request.Request(
-            s.llm_base_url + "/chat/completions",
-            data=body,
-            method="POST",
-            headers={"Content-Type": "application/json",
-                     "Authorization": "Bearer " + s.llm_api_key},
-        )
-        try:
+                           "temperature": s.llm_temperature, "max_tokens": max_tokens}).encode("utf-8")
+
+        def attempt():
+            request = urllib.request.Request(
+                s.llm_base_url + "/chat/completions",
+                data=body,
+                method="POST",
+                headers={"Content-Type": "application/json",
+                         "Authorization": "Bearer " + s.llm_api_key},
+            )
             with _OPENER.open(request, timeout=max(0.1,min(timeout,TIMEOUT_SECONDS))) as response:
                 raw = response.read(MAX_API_REPLY_BYTES + 1)
                 if len(raw) > MAX_API_REPLY_BYTES:
@@ -114,11 +117,31 @@ class LLM:
             content = data["choices"][0]["message"]["content"]
             if not isinstance(content, str) or not content.strip():
                 raise ValueError("LLM response has no text content")
-        except Exception as exc:
-            with self._lock:
-                self._status = "unavailable"
-                self._retry_at = time.monotonic() + 30
-            raise LLMError(f"LLM call failed ({type(exc).__name__})") from None
+            usage = data.get("usage") if isinstance(data, dict) else None
+            if isinstance(usage, dict):
+                with self._lock:
+                    self.last_usage = {k: usage[k] for k in
+                        ("prompt_tokens", "completion_tokens", "total_tokens") if type(usage.get(k)) is int}
+            return content
+
+        last = None
+        # One bounded retry for transient failures; a 4xx other than 429 is
+        # a contract error and is never retried.
+        for number in range(2):
+            try:
+                content = attempt()
+                break
+            except Exception as exc:
+                last = exc
+                retryable = not (isinstance(exc, urllib.error.HTTPError)
+                                 and 400 <= exc.code < 500 and exc.code != 429)
+                if number or not retryable:
+                    with self._lock:
+                        self._status = "unavailable"
+                        self._retry_at = time.monotonic() + 30
+                    detail = str(getattr(last, "code", "")) if isinstance(last, urllib.error.HTTPError) else ""
+                    raise LLMError(f"LLM call failed ({type(last).__name__}{' ' + detail if detail else ''})") from None
+                time.sleep(0.5)
         with self._lock:
             self._status = "available"
             self._retry_at = 0.0

@@ -13,8 +13,9 @@ ENV_PATH = Path(__file__).resolve().parent / ".env"
 MODES = ("mock", "real")
 LLM_MODES = ("mock", "real", "offline", "auto")
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
-KEYS = ("COMPILER_MODE", "LLM_MODE", "LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL",
-        "TF_API_KEY", "TF_BASE_URL", "TF_MODEL")
+KEYS = ("COMPILER_MODE", "LLM_MODE", "LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL", "LLM_TEMPERATURE",
+        "TF_API_KEY", "TF_BASE_URL", "TF_MODEL",
+        "SUBQ_API_KEY", "SUBQ_BASE_URL", "SUBQ_MODEL")
 
 
 class ConfigError(ValueError):
@@ -28,6 +29,7 @@ class Settings:
     llm_base_url: str = ""
     llm_model: str = ""
     llm_api_key: str = field(default="", repr=False)  # never shown in repr/logs
+    llm_temperature: float = 0.0
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
@@ -77,18 +79,29 @@ def load_settings(env_path: Path = ENV_PATH, environ=None) -> Settings:
             raise ConfigError(f"{key} must be one of: {', '.join(modes)}")
         return value
 
-    for target, alias in (("LLM_BASE_URL","TF_BASE_URL"), ("LLM_API_KEY","TF_API_KEY"), ("LLM_MODEL","TF_MODEL")):
+    # Explicit LLM_* values win; TF_* (Nebius) and SUBQ_* are accepted aliases.
+    for target, aliases in (("LLM_BASE_URL", ("TF_BASE_URL", "SUBQ_BASE_URL")),
+                            ("LLM_API_KEY", ("TF_API_KEY", "SUBQ_API_KEY")),
+                            ("LLM_MODEL", ("TF_MODEL", "SUBQ_MODEL"))):
         if not values.get(target, "").strip():
-            values[target] = values.get(alias, "")
+            values[target] = next((values[a] for a in aliases if values.get(a, "").strip()), "")
     llm_mode = mode("LLM_MODE")
     if llm_mode == "auto":
         llm_mode = "real" if all(values.get(k,"").strip() for k in ("LLM_BASE_URL","LLM_API_KEY","LLM_MODEL")) else "offline"
+    raw_temperature = values.get("LLM_TEMPERATURE", "").strip()
+    try:
+        temperature = float(raw_temperature) if raw_temperature else 0.0
+    except ValueError:
+        raise ConfigError("LLM_TEMPERATURE must be a number") from None
+    if not 0.0 <= temperature <= 2.0:
+        raise ConfigError("LLM_TEMPERATURE must be between 0 and 2")
     settings = Settings(
         compiler_mode=mode("COMPILER_MODE"),
         llm_mode=llm_mode,
         llm_base_url=values.get("LLM_BASE_URL", "").strip().rstrip("/"),
         llm_model=values.get("LLM_MODEL", "").strip(),
         llm_api_key=values.get("LLM_API_KEY", "").strip(),
+        llm_temperature=temperature,
     )
     if settings.llm_mode == "real":
         missing = [key for key, value in (("LLM_BASE_URL", settings.llm_base_url),

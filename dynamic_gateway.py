@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import json
 import sqlite3
+import time
 import uuid
 from contextlib import closing
 from pathlib import Path
@@ -19,7 +20,7 @@ from protocol_parser import parse_mcp, normalized, HTTPRequest, ClientError
 from http_transport import HTTPIngress, HTTPResult
 from dynamic_store import DynamicLive
 from dynamic_catalog import targets
-from dynamic_connectors import connect
+from dynamic_connectors import connect,PooledConnector
 from enforcement_core import authorize
 from auth_providers import CURRENT
 from trusted_context import resolve
@@ -71,6 +72,7 @@ class DynamicProxy:
             pass
 
     async def process(self,request,respond=None,transport=None):
+        print("PROCESS ENTER",time.time(),flush=True)
         http=isinstance(request,HTTPRequest)
         identity=CURRENT.get()
         if self.require_identity and identity is None:
@@ -127,6 +129,7 @@ class DynamicProxy:
                                 "content":[c.model_dump(mode="json") for c in result.content]})
                     return result
         except asyncio.CancelledError:
+            print("PROCESS CANCELLED",time.time(),action,admitted,flush=True)
             if admitted:
                 try: self.audit.finish(event,"unknown")
                 except Exception: pass
@@ -138,6 +141,7 @@ class DynamicProxy:
                 self.denied_event(event,action or "<unknown>",version,"invalid_request",subject)
             return reject(400,"invalid_request")
         except Exception:
+            import traceback; traceback.print_exc()
             if admitted:
                 try: self.audit.finish(event,"unknown")
                 except Exception: pass
@@ -145,27 +149,61 @@ class DynamicProxy:
             if not recorded:
                 self.denied_event(event,action or "<unknown>",version,"catalog_or_policy_unavailable",subject)
             return reject(503,"catalog_or_policy_unavailable")
+        finally:
+            print("PROCESS EXIT",time.time(),action,flush=True)
 
 async def run(a):
-    if getattr(a,"pg_state",False):
-        from deployment_state import require_state
-        from pg_state import from_env
-        require_state(a.watermark,{"policy_watermark"})
-        state=from_env(a.verify_key,a.audit_key,HighWater(a.watermark))
-        state.status()
-        state.verify_audit()
-        if a.audit_checkpoint is not None:
-            if a.audit_checkpoint.exists():state.verify_checkpoint(a.audit_checkpoint)
-            state.write_checkpoint(a.audit_checkpoint)
-        proxy=DynamicProxy(state,a.targets,a.subject,state,state)
-    else:
-        require_runtime(a.authority_db,a.watermark,a.audit)
-        live=DynamicLive(a.db,public_key(a.verify_key),HighWater(a.watermark))
-        proxy=DynamicProxy(live,a.targets,a.subject,Operations(a.authority_db),Audit(a.audit,read_key(a.audit_key)))
-    proxy.require_identity=bool(a.auth_config)
-    # A new gateway may start before the first publication, but /readyz and all
-    # tool calls remain fail-closed until a valid signed revision is available.
-    await serve_http(build_server(proxy),a,proxy,rest_adapter=HTTPIngress())
+    from anyio._backends import _asyncio as _ab
+    import sys as _sys
+    _enter, _exit = _ab.CancelScope.__enter__, _ab.CancelScope.__exit__
+    _history = {}
+    def _remember(task, event, scope):
+        import traceback
+        stack = [frame.name for frame in traceback.extract_stack(limit=9)[:-2]]
+        entry = (event, scope, " <- ".join(reversed(stack)))
+        _history.setdefault(id(task), []).append(entry)
+        del _history[id(task)][:-24]
+    def enter(self):
+        result = _enter(self)
+        _remember(_ab.current_task(), "enter", self)
+        return result
+    def exit(self, *args):
+        task = _ab.current_task()
+        try:
+            return _exit(self, *args)
+        except RuntimeError:
+            state = _ab._task_states.get(self._host_task)
+            print("SCOPE EXIT MISMATCH", id(self), "host", id(self._host_task), self._host_task.get_name(),
+                  "current", id(state.cancel_scope) if state and state.cancel_scope else None, flush=True)
+            for event, scope, caller in _history.get(id(task), []):
+                print("  ", event, id(scope), caller, flush=True)
+            raise
+        finally:
+            _remember(task, "exit", self)
+    _ab.CancelScope.__enter__, _ab.CancelScope.__exit__ = enter, exit
+    connector=PooledConnector()
+    try:
+        if getattr(a,"pg_state",False):
+            from deployment_state import require_state
+            from pg_state import from_env
+            require_state(a.watermark,{"policy_watermark"})
+            state=from_env(a.verify_key,a.audit_key,HighWater(a.watermark))
+            state.status()
+            state.verify_audit()
+            if a.audit_checkpoint is not None:
+                if a.audit_checkpoint.exists():state.verify_checkpoint(a.audit_checkpoint)
+                state.write_checkpoint(a.audit_checkpoint)
+            proxy=DynamicProxy(state,a.targets,a.subject,state,state,connector.connect)
+        else:
+            require_runtime(a.authority_db,a.watermark,a.audit)
+            live=DynamicLive(a.db,public_key(a.verify_key),HighWater(a.watermark))
+            proxy=DynamicProxy(live,a.targets,a.subject,Operations(a.authority_db),Audit(a.audit,read_key(a.audit_key)),connector.connect)
+        proxy.require_identity=bool(a.auth_config)
+        # A new gateway may start before the first publication, but /readyz and all
+        # tool calls remain fail-closed until a valid signed revision is available.
+        await serve_http(build_server(proxy),a,proxy,rest_adapter=HTTPIngress())
+    finally:
+        await connector.aclose()
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)

@@ -10,6 +10,9 @@ from .types import ambiguous, document_result, needs_info, ok, rephrase
 
 @lru_cache(maxsize=8)
 def language(names):
+    import os
+    if os.environ.get("AEGIS_SPACY") == "0":
+        return None, None  # measured ablation: action matching falls back to tokens
     import spacy
     from spacy.matcher import PhraseMatcher
     nlp=spacy.blank("en")
@@ -174,13 +177,48 @@ def prose_condition(text,action,registry):
     from schema_tree import layout
     plan=layout(registry,action);types=field_types(registry,action)
     parts=[]
-    numeric=re.compile(r"\b(amounts?|values?|totals?|salaries|salary|limits?)\s+(below|under|less than|at most|no more than|up to|above|over|greater than|more than|at least|no less than)\s+\$?([0-9][0-9,]*(?:\.[0-9]+)?)",re.I)
+    quantities={"one":1,"two":2,"three":3,"four":4,"five":5,"six":6,"seven":7,"eight":8,"nine":9,"ten":10}
+    def quantity(raw):
+        return int(raw) if raw.isdigit() else quantities[raw.lower()]
+    temporal=re.search(r"\bno more than\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+"
+        r"[A-Za-z_][A-Za-z0-9_]*\s+calls?\b[^.]*?\b(?:in|within)\s+the\s+last\s+(\d+)\s+"
+        r"(second|minute|hour)s?",text,re.I)
+    if temporal:
+        seconds=int(temporal.group(2))*{"second":1,"minute":60,"hour":3600}[temporal.group(3).lower()]
+        provider="calls_last_"+str(seconds)+"s"
+        if "ctx."+provider not in types:return None
+        parts.append({"op":"le","left":{"field":"ctx."+provider},"right":{"value":quantity(temporal.group(1))}})
+    for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)\s+is\s+one\s+of\s+([^.]*)",text,re.I):
+        tokens=[x.strip().strip('"\'') for x in re.split(r",|\bor\b|\band\b",m.group(2)) if x.strip()]
+        if not tokens:return None
+        candidates=[k for k,(spec,_) in plan.slots.items() if isinstance(spec.get("enum"),list)
+                    and all(tok.lower() in [str(v).lower() for v in spec["enum"]] for tok in tokens)]
+        if len(candidates)!=1:return None
+        values=[next(v for v in plan.slots[candidates[0]][0]["enum"] if str(v).lower()==tok.lower()) for tok in tokens]
+        parts.append({"op":"in","left":{"field":candidates[0]},"values":values})
+    units={"zero":0,"one":1,"two":2,"three":3,"four":4,"five":5,"six":6,"seven":7,"eight":8,
+           "nine":9,"ten":10,"eleven":11,"twelve":12,"thirteen":13,"fourteen":14,"fifteen":15,
+           "sixteen":16,"seventeen":17,"eighteen":18,"nineteen":19,"twenty":20,"thirty":30,
+           "forty":40,"fifty":50,"sixty":60,"seventy":70,"eighty":80,"ninety":90}
+    def number_words(raw):
+        total=current=0
+        for word in raw.lower().replace("-"," ").split():
+            if word in units:current+=units[word]
+            elif word=="hundred":current=max(1,current)*100
+            elif word=="thousand":total+=max(1,current)*1000;current=0
+            else:return None
+        return total+current
+    number_word=r"(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)"
+    numeric=re.compile(r"\b(amounts?|values?|totals?|salaries|salary|limits?)\s+(below|under|less than|at most|no more than|up to|above|over|greater than|more than|at least|no less than)\s+\$?([0-9][0-9,]*(?:\.[0-9]+)?|"+number_word+r"(?:\s+"+number_word+r"){0,4})",re.I)
     for m in numeric.finditer(text):
         noun,word,raw=m.group(1),m.group(2).lower(),m.group(3).replace(",","")
         wanted=stem(noun)
         fields=[k for k,t in types.items() if t in ("integer","number") and stem(k.rsplit(".",1)[-1])==wanted]
         if len(fields)!=1: return None
-        value=float(raw) if "." in raw else int(raw)
+        if raw[0].isdigit(): value=float(raw) if "." in raw else int(raw)
+        else:
+            value=number_words(raw)
+            if value is None: return None
         op=("lt" if word in ("below","under","less than") else "le" if word in ("at most","no more than","up to")
             else "gt" if word in ("above","over","greater than","more than") else "ge")
         parts.append({"op":op,"left":{"field":fields[0]},"right":{"value":value}})
@@ -199,18 +237,20 @@ def prose_condition(text,action,registry):
 
 def local_parse(source,registry):
     s=source.strip().removesuffix(".")
-    m=re.fullmatch(r"(?:Agents? (?:may|can) (?:call|use)|ALLOW|DENY|REQUIRE|ALLOW_ONLY|Agents? (?:must not|must never|cannot) (?:call|use))\s+(.+?)(?:\s+(only if|unless|if)\s+(.+))?",s,re.I)
+    m=re.fullmatch(r"(?:Agents? (?:may|can) (?:call|use)|ALLOW|DENY|REQUIRE|ALLOW_ONLY|Agents? (?:must not|must never|cannot) (?:call|use))\s+(.+?)(?:\s+(only if|only when|unless|provided that|as long as|so long as|if and only if|without|when|if)\s+(.+))?",s,re.I)
     prose=False
     if not m:
-        m=re.fullmatch(r"(.+?)(?:\s+(only if|unless|if)\s+(.+))?",s,re.I)
+        m=re.fullmatch(r"(.+?)(?:\s+(only if|only when|unless|provided that|as long as|so long as|if and only if|without|when|if)\s+(.+))?",s,re.I)
         if not m: return None
         prose=True
     target,qualifier,condition=m.groups()
     q=(qualifier or "").lower()
     target=target.strip().strip(chr(96))
     nlp,matcher=language(tuple(registry["tools"]))
-    doc=nlp(target)
-    names={nlp.vocab.strings[mid] for mid,start,end in matcher(doc) if start==0 and end==len(doc)}
+    names=set()
+    if nlp is not None and matcher is not None:
+        doc=nlp(target)
+        names={nlp.vocab.strings[mid] for mid,start,end in matcher(doc) if start==0 and end==len(doc)}
     if len(names)==1: action=next(iter(names))
     else:
         matches=matching_actions(target,registry["tools"])
@@ -220,33 +260,57 @@ def local_parse(source,registry):
         condition=prose_condition(s,action,registry)
     # A restrictive modal without a mapped condition would silently become an
     # unconditional grant; exceptions cannot be represented in one rule.
-    if (not condition and re.search(r"\b(?:only|except|without)\b",target,re.I)) or re.search(r"\bexcept\b",s,re.I):
+    if (not condition and re.search(
+            r"\b(?:only|except|without|no more than|at most|at least|in the last|within the last|"
+            r"provided|as long as|so long as)\b",target,re.I)) or re.search(r"\bexcept\b",s,re.I):
         return None
     if prose:
         lower=s.lower()
-        if re.search(r"\b(?:must not|must never|cannot|can not|may not|never|prohibited|forbidden|not permitted|not allowed|denied)\b",lower): effect="deny"
+        if re.search(r"\b(?:must not|must never|cannot|can not|may not|never|prohibited|forbidden|"
+                     r"not permitted|not allowed|denied|under no circumstances)\b",lower): effect="deny"
         elif re.search(r"\b(?:must|required|requires)\b",lower): effect="require"
         elif re.search(r"\bonly\b",lower): effect="allow_only"
-        else: effect="allow"
+        elif re.search(r"\b(?:may|can|is allowed|are allowed|is permitted|are permitted)\b",lower): effect="allow"
+        else:
+            # A vague directive ("should be limited appropriately") must never
+            # become an unconditional grant.
+            return None
+        if q=="unless" and effect=="deny": effect="allow_only"  # "prohibited unless P" == only P
+        if q=="without" and effect=="deny": effect="allow_only"  # "not permitted without P" == only P
+        if q in ("provided that","as long as","so long as") and effect=="allow": effect="allow_only"
+        def mentions(node, field):
+            if isinstance(node,list): return any(mentions(x, field) for x in node)
+            if not isinstance(node,dict): return False
+            if node.get("field")==field: return True
+            return any(mentions(v, field) for v in node.values())
+        if effect=="require" and mentions(condition,"ctx.request_approved"):
+            effect="allow_only"  # approval gates execution; require alone would never proceed
     else:
         prefix=s[:m.start(1)].strip().lower()
         effect=("deny" if prefix=="deny" or any(x in prefix for x in ("must not","must never","cannot"))
                 else "require" if prefix=="require" else "allow_only" if prefix=="allow_only" else "allow")
-        if q=="only if":
+        if q in ("only if","only when"):
             if effect!="allow": return None
             effect="allow_only"
         if q=="unless" and effect!="deny": return None
     if effect in ("require","allow_only") and not condition: return None
     if isinstance(condition,str):
+        # "is one of a, b" is membership, not a comparison with a field a.
+        condition=re.sub(r"\bis\s+one\s+of\s+([A-Za-z0-9_]+(?:\s*(?:,|or|and)\s*[A-Za-z0-9_]+)*)",
+            lambda m: "in ["+", ".join('"'+x+'"' for x in re.split(r"\s*(?:,|\bor\b|\band\b)\s*",m.group(1)))+"]",
+            condition,flags=re.I)
         # Controlled English comparison synonyms, outside quoted strings.
         parts=re.split(r'("(?:\\.|[^"\\])*")',condition)
         phrases=[(r"\bis at most\b","<="),(r"\bis at least\b",">="),(r"\bis less than\b","<"),
                  (r"\bis greater than\b",">"),(r"\bis below\b","<"),(r"\bis above\b",">"),
+                 (r"\bis under\b","<"),(r"\bis over\b",">"),
                  (r"\bis not\b","!="),(r"\bis\b","==")]
         for i in range(0,len(parts),2):
             for pattern,replacement in phrases: parts[i]=re.sub(pattern,replacement,parts[i],flags=re.I)
         predicate=ConditionParser("".join(parts),field_types(registry,action)).parse()
-        if q=="unless": predicate={"op":"not","arg":predicate}
+        # "prohibited unless P" was already turned into allow-only P above;
+        # only a genuine deny-unless keeps the negated trigger.
+        if q in ("unless","without") and effect=="deny": predicate={"op":"not","arg":predicate}
     elif condition is None: predicate=True
     else: predicate=condition  # already a typed predicate from controlled prose
     return validate_rule({"effect":effect,"action":action,"condition":predicate},registry)

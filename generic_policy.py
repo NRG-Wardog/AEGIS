@@ -109,6 +109,12 @@ def validate_scalar(field,value):
             if key in field: need(pred(n,number(field[key])),"numeric bound")
     elif kind=="string":
         need(field.get("minLength",0)<=len(value)<=field.get("maxLength",4096),"string bound")
+        if "pattern" in field:
+            # Only propertyNames/key schemas carry a pattern; JSON Schema
+            # pattern is unanchored search. A regex budget exhaustion is a
+            # ValueError and therefore never a grant.
+            from schema_tree import regex_matches
+            need(regex_matches(value,field["pattern"]),"pattern mismatch")
     from schema_composition import KEYS,concrete
     if any(k in field for k in KEYS):need(concrete(field,value),"composition mismatch")
 

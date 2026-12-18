@@ -8,6 +8,8 @@ from decimal import Decimal
 from aegis_limits import MAX_SCHEMA_FIELDS,MAX_SCHEMA_DEPTH,DEFAULT_ARRAY_ITEMS,MAX_SYMBOLS
 OPTIONAL="x-aegis-optional"
 ABSENT="x-aegis-absent"
+VIEW="x-aegis-view"
+TAIL="@tail"
 RESERVED={"__present","__null","__count","__variant"}
 SCALARS={"boolean","integer","number","string"}
 DEPENDENT=("dependentRequired","dependentSchemas")
@@ -15,10 +17,18 @@ CONDITIONAL=("if","then","else")
 COMPOSITION=("allOf","anyOf","oneOf")
 
 def is_map(s):
-    return s.get("type")=="object" and isinstance(s.get("additionalProperties"),dict)
+    """A pure bounded dictionary: no fixed fields and a typed value schema."""
+    return (s.get("type")=="object" and isinstance(s.get("additionalProperties"),dict)
+            and not s.get("properties"))
 
 def map_items(s):
-    return {"type":"object","properties":{"key":s["propertyNames"],"value":s["additionalProperties"]},"required":["key","value"],"additionalProperties":False}
+    return {"type":"object","properties":{"key":s["propertyNames"],"value":map_value(s)},
+            "required":["key","value"],"additionalProperties":False}
+
+def map_value(s):
+    """Value schema for a dictionary entry: patternProperties refine it."""
+    if not s.get("patternProperties"): return s["additionalProperties"]
+    return tail_carrier(s)
 
 def item_at(s,i):
     prefix=s.get("prefixItems") or []
@@ -46,16 +56,11 @@ def scalar_key(v):
     if isinstance(v,(int,float)): return ("number",Decimal(str(v)).normalize())
     return (type(v).__name__,v)
 
-def fields(raw,depth=0):
+def normalize_properties(props,required,depth):
     from generic_policy import FIELD
-    require(isinstance(raw,dict) and raw.get("type")=="object","expected object schema")
-    require(set(raw)<={"type","properties","required","additionalProperties","description","title","$schema"},"unsupported object schema")
-    props=raw.get("properties",{})
-    required=raw.get("required",[])
     require(isinstance(props,dict) and len(props)<=MAX_SCHEMA_FIELDS and isinstance(required,list)
         and all(isinstance(k,str) for k in required) and len(set(required))==len(required)
         and set(required)<=set(props),"invalid object properties")
-    require(raw.get("additionalProperties",False) is False,"top-level or mixed open object requires an explicit bounded dictionary field")
     out={}
     for name,s in sorted(props.items()):
         require(isinstance(name,str) and FIELD.fullmatch(name) and name not in RESERVED,"unsupported property name")
@@ -70,6 +75,13 @@ def fields(raw,depth=0):
         if name not in required: out[name][OPTIONAL]=True
     return out
 
+def fields(raw,depth=0):
+    """Legacy closed-object helper used by the registry root and XML mapping."""
+    require(isinstance(raw,dict) and raw.get("type")=="object","expected object schema")
+    require(set(raw)<={"type","properties","required","additionalProperties","description","title","$schema"},"unsupported object schema")
+    require(raw.get("additionalProperties",False) is False,"top-level or mixed open object requires an explicit bounded dictionary field")
+    return normalize_properties(raw.get("properties",{}),raw.get("required",[]),depth)
+
 def to_object(specs):
     return {"type":"object","properties":{k:strip_optional(s) for k,s in specs.items()},
         "required":sorted(k for k,s in specs.items() if not s.get(OPTIONAL)),
@@ -79,9 +91,245 @@ def strip_optional(s):
     return {k:v for k,v in s.items() if k!=OPTIONAL}
 
 def object_fields(s):
-    """Declared fields of an object schema, ignoring dependent/conditional keys."""
+    """Declared fixed fields with internal presence markers; tail entries are separate."""
+    if isinstance(s,dict) and s.get("type")=="object" and not is_map(s) and "properties" in s:
+        required=set(s.get("required",[]))
+        out={}
+        for k,child in s["properties"].items():
+            c=dict(child)
+            if k not in required: c[OPTIONAL]=True
+            out[k]=c
+        return out
     from structured_composition import base
     return fields(strip_nullable({k:v for k,v in base(s).items() if k not in DEPENDENT}))
+
+def regex_matches(value,pattern):
+    """JSON Schema `pattern` semantics: unanchored search in the fragment."""
+    import regex
+    from formal_regex import parsed
+    parsed(pattern)
+    try:
+        return regex.search(pattern,value,flags=regex.ASCII|regex.VERSION0,timeout=0.05) is not None
+    except TimeoutError as exc:
+        raise ValueError("regex runtime budget exhausted") from exc
+
+def key_schema(raw):
+    """propertyNames schema: string constraints plus an optional regex pattern.
+
+    The pattern is carried as a key on the normalized scalar schema.  Ordinary
+    scalar fields never carry it; the symbolic encoders for dictionary and
+    dynamic-tail keys translate it with formal_regex.symbolic.
+    """
+    from generic_policy import scalar_schema
+    require(isinstance(raw,dict),"invalid propertyNames schema")
+    require(set(raw)<={"type","description","title","pattern","minLength","maxLength","enum"},
+            "unsupported propertyNames schema")
+    require(raw.get("type","string")=="string","propertyNames must constrain strings")
+    pattern=raw.get("pattern")
+    if pattern is not None:
+        from formal_regex import parsed
+        parsed(pattern)
+    core={k:v for k,v in raw.items() if k!="pattern"}
+    core["type"]="string"
+    out=scalar_schema(core)
+    if pattern is not None: out["pattern"]=pattern
+    return out
+
+def pattern_names(s):
+    """Every patternProperties pattern reachable through composition/conditionals."""
+    out=[]
+    for pat in s.get("patternProperties",{}): out.append(pat)
+    for key in COMPOSITION:
+        for child in s.get(key,[]): out.extend(pattern_names(child))
+    if "if" in s: out.extend(pattern_names(s["if"]))
+    for key in ("then","else"):
+        if key in s: out.extend(pattern_names(s[key]))
+    for child in s.get("dependentSchemas",{}).values(): out.extend(pattern_names(child))
+    return out
+
+def pattern_schemas(s):
+    out=[]
+    for child in s.get("patternProperties",{}).values(): out.append(child)
+    for key in COMPOSITION:
+        for child in s.get(key,[]): out.extend(pattern_schemas(child))
+    if "if" in s: out.extend(pattern_schemas(s["if"]))
+    for key in ("then","else"):
+        if key in s: out.extend(pattern_schemas(s[key]))
+    for child in s.get("dependentSchemas",{}).values(): out.extend(pattern_schemas(child))
+    return out
+
+def family(s):
+    kind=s.get("type")
+    require(isinstance(kind,str),"heterogeneous tail value unsupported")
+    require(not s.get("nullable"),"nullable tail value unsupported")
+    if kind in ("integer","number"): return "number"
+    return kind
+
+def tail_carrier(s):
+    """One symbolic carrier schema for every value a dynamic tail can hold.
+
+    Pattern and additionalProperties schemas must agree on a scalar JSON kind.
+    Structured values are only carried by an explicit additionalProperties
+    schema with no pattern refinement.
+    """
+    schemas=[]
+    ap=s.get("additionalProperties",True)
+    if isinstance(ap,dict): schemas.append(ap)
+    schemas.extend(pattern_schemas(s))
+    require(schemas,"untyped dynamic tail")
+    families={family(x) for x in schemas}
+    require(len(families)==1,"heterogeneous dynamic tail value schemas")
+    fam=families.pop()
+    patterns=bool(pattern_schemas(s))
+    if patterns:
+        require(fam in ("string","boolean","number","null"),"pattern-refined tail requires scalar values")
+        kinds={x["type"] for x in schemas if x.get("type") in ("integer","number")}
+        require(len(kinds)<=1 or fam!="number","inconsistent numeric tail schemas")
+        kind="number" if fam=="number" and any(x.get("type")=="number" for x in schemas) else \
+             "integer" if fam=="number" else fam
+        return {"type":kind}
+    return schemas[0]
+
+def effective_max(s):
+    if "maxProperties" in s: return s["maxProperties"]
+    return min(MAX_SYMBOLS,max(len(s.get("required",[])),len(s.get("properties",{})))+DEFAULT_ARRAY_ITEMS)
+
+def tail_spec(s):
+    """Dynamic tail layout for a normalized general object, or None.
+
+    Returns {"max", "key", "value"} where value is the symbolic carrier.
+    """
+    require(isinstance(s,dict) and s.get("type")=="object" and not is_map(s),"expected general object")
+    props=s.get("properties",{})
+    required=s.get("required",[])
+    hi=effective_max(s)
+    require(hi>=len(required),"maxProperties below required count")
+    bound=hi-len(required)
+    if bound<=0: return None
+    ap_present="additionalProperties" in s
+    ap=s.get("additionalProperties",True)
+    ev=s.get("unevaluatedProperties",None)
+    patterns=s.get("patternProperties",{})
+    all_patterns=pattern_schemas(s)
+    if ap is True or not ap_present:
+        if ev is not False:
+            raise ValueError("open object tail requires typed additionalProperties or unevaluatedProperties:false")
+        if ap_present and not pattern_coverage(s):
+            # additionalProperties:true evaluates unmatched keys, but their
+            # values have no representable type.
+            raise ValueError("additionalProperties:true tail requires pattern coverage")
+    if ap is False and not all_patterns: return None
+    if not all_patterns and not isinstance(ap,dict): return None
+    return {"max":bound,"key":s.get("propertyNames",{"type":"string"}),"value":tail_carrier(s)}
+
+def tail_path(path,i):
+    return path+TAIL+"."+str(i)
+
+def tail_item(tail):
+    return {"type":"object","properties":{"key":tail["key"],"value":tail["value"]},
+            "required":["key","value"],"additionalProperties":False}
+
+def pattern_coverage(s):
+    """Conservatively prove every admissible key matches a pattern.
+
+    Only finite/explicit propertyNames cases are proved; anything else is
+    reported as uncovered and therefore rejected by the caller.
+    """
+    key=s.get("propertyNames")
+    patterns=list(s.get("patternProperties",{}))+[p for p in pattern_names(s) if p not in s.get("patternProperties",{})]
+    if not patterns: return False
+    if key is None: return False
+    if "enum" in key:
+        return all(any(regex_matches(v,p) for p in patterns) for v in key["enum"])
+    if key.get("maxLength")==0:
+        return any(regex_matches("",p) for p in patterns)
+    if "pattern" in key and key["pattern"] in patterns: return True
+    return False
+
+def intersect_schema(a,b,depth):
+    """Exact normalized intersection for the schema shapes we can represent."""
+    require(not a.get(ABSENT) and not b.get(ABSENT),"absence in pattern intersection")
+    fa,fb=a.get("type"),b.get("type")
+    require(not isinstance(fa,list) and not isinstance(fb,list),"union in pattern intersection unsupported")
+    require(not a.get("nullable") and not b.get("nullable"),"nullable in pattern intersection unsupported")
+    if fa=="null" or fb=="null":
+        require(fa==fb=="null","incompatible pattern property type")
+        return {"type":"null"}
+    if fa in SCALARS and fb in SCALARS:
+        require(fa==fb or {fa,fb}<={"integer","number"},"incompatible pattern property type")
+        kind=fa if fa==fb else "number"
+        from schema_composition import normalize as scalar_normalize
+        return scalar_normalize({"type":kind,"allOf":[a,b]},depth+1)
+    if fa!=fb: raise ValueError("incompatible pattern property type")
+    from structured_composition import branch_schema
+    return branch_schema(a,b,depth)
+
+def object_schema(raw,depth=0):
+    """Normalize a general object: fixed fields, patterns and a bounded tail."""
+    require(isinstance(raw,dict) and raw.get("type","object")=="object","expected object schema")
+    require(set(raw)<={"type","properties","required","additionalProperties","patternProperties",
+        "propertyNames","minProperties","maxProperties","unevaluatedProperties","description","title","$schema"},"unsupported object schema")
+    props=normalize_properties(raw.get("properties",{}),raw.get("required",[]),depth)
+    required=set(raw.get("required",[]))
+    patterns={}
+    if "patternProperties" in raw:
+        spec=raw["patternProperties"]
+        require(isinstance(spec,dict) and spec,"empty patternProperties is meaningless")
+        from formal_regex import parsed
+        for pat,child in sorted(spec.items()):
+            require(isinstance(pat,str) and isinstance(child,dict),"invalid patternProperties")
+            parsed(pat)
+            require(OPTIONAL not in child and ABSENT not in child,"internal marker in pattern schema")
+            patterns[pat]=normalize(child,depth+1)
+    key=None
+    if "propertyNames" in raw: key=key_schema(raw["propertyNames"])
+    ap_present="additionalProperties" in raw
+    ap=raw.get("additionalProperties",True)
+    if ap is True or ap is False: pass
+    elif isinstance(ap,dict):
+        ap=normalize(ap,depth+1)
+        require(not ap.get(OPTIONAL) and not ap.get(ABSENT),"invalid additionalProperties")
+    else: raise ValueError("invalid additionalProperties")
+    lo=raw.get("minProperties",0)
+    require(type(lo) is int and 0<=lo<=MAX_SYMBOLS,"invalid minProperties")
+    hi=raw.get("maxProperties")
+    require(hi is None or (type(hi) is int and lo<=hi<=MAX_SYMBOLS),"invalid maxProperties")
+    # propertyNames applies to fixed names too.
+    for name in list(props):
+        child=props[name]
+        if key is not None and not matches(key,name):
+            require(not child.get(OPTIONAL) and name not in required,"required property name violates propertyNames")
+            props[name]={**child,ABSENT:True,OPTIONAL:True}
+            continue
+        for pat,ps in patterns.items():
+            if regex_matches(name,pat):
+                optional=bool(child.get(OPTIONAL))
+                plain={k:v for k,v in child.items() if k!=OPTIONAL}
+                try:
+                    merged=intersect_schema(plain,ps,depth)
+                except ValueError:
+                    require(not optional and name not in required,"required property violates patternProperties")
+                    props[name]={**plain,ABSENT:True,OPTIONAL:True}
+                    break
+                if optional: merged[OPTIONAL]=True
+                props[name]=merged
+    canonical={}
+    final_required=set()
+    for name,child in props.items():
+        if not child.get(OPTIONAL): final_required.add(name)
+        canonical[name]=strip_optional(child)
+    result={"type":"object","properties":canonical,"required":sorted(final_required)}
+    if patterns: result["patternProperties"]=patterns
+    if key is not None: result["propertyNames"]=key
+    if ap_present: result["additionalProperties"]=ap
+    if "minProperties" in raw: result["minProperties"]=lo
+    if hi is not None: result["maxProperties"]=hi
+    if "unevaluatedProperties" in raw:
+        require(raw["unevaluatedProperties"] is False,"only unevaluatedProperties:false is supported")
+        result["unevaluatedProperties"]=False
+    # Fail closed on a tail whose values cannot be represented.
+    tail_spec(result)
+    return result
 
 def dependents(raw,result,depth):
     from structured_composition import branch_schema
@@ -109,7 +357,7 @@ def dependents(raw,result,depth):
         if dep: out["dependentSchemas"]=dep
     return out
 
-def normalize(raw,depth=0):
+def normalize(raw,depth=0,allow_unevaluated=False):
     from generic_policy import scalar_schema
     require(depth<=MAX_SCHEMA_DEPTH and isinstance(raw,dict),"schema depth/type limit")
     data=dict(raw)
@@ -143,19 +391,31 @@ def normalize(raw,depth=0):
         from schema_composition import normalize as scalar_composition
         result=scalar_composition(data,depth)
     elif is_map(data):
-        require(set(data)<={"type","properties","required","additionalProperties","propertyNames","minProperties","maxProperties","description","title"},"unsupported map schema")
+        require(set(data)<={"type","properties","required","additionalProperties","patternProperties",
+            "propertyNames","minProperties","maxProperties","description","title"},"unsupported map schema")
         require(not data.get("properties") and not data.get("required"),"mixed fixed/open properties unsupported")
         lo,hi=data.get("minProperties",0),data.get("maxProperties",DEFAULT_ARRAY_ITEMS)
         require(type(lo) is int and type(hi) is int and 0<=lo<=hi<=MAX_SYMBOLS,"map bound")
-        key=data.get("propertyNames",{})
-        require(isinstance(key,dict) and key.get("type","string")=="string","invalid dictionary key schema")
-        key=scalar_schema({"type":"string",**key})
+        key=key_schema(data.get("propertyNames",{"type":"string"}))
         result={"type":"object","additionalProperties":normalize(data["additionalProperties"],depth+1),
                 "propertyNames":key,"minProperties":lo,"maxProperties":hi}
+        if "patternProperties" in data:
+            spec=data["patternProperties"]
+            require(isinstance(spec,dict) and spec,"empty patternProperties is meaningless")
+            from formal_regex import parsed
+            patterns={}
+            for pat,child in sorted(spec.items()):
+                require(isinstance(pat,str) and isinstance(child,dict),"invalid patternProperties")
+                parsed(pat)
+                require(OPTIONAL not in child and ABSENT not in child,"internal marker in pattern schema")
+                patterns[pat]=normalize(child,depth+1)
+            result["patternProperties"]=patterns
         require(not result["additionalProperties"].get(OPTIONAL),"map values cannot be absent")
+        tail_carrier(result)
     elif kind=="object":
         deps={k:data.pop(k) for k in DEPENDENT if k in data}
-        result=to_object(fields(data,depth))
+        require(allow_unevaluated or "unevaluatedProperties" not in data,"unevaluatedProperties requires composition or conditional")
+        result=object_schema(data,depth)
         result.update(dependents(deps,result,depth))
     elif kind=="array":
         require(set(data)<={"type","items","prefixItems","additionalItems","minItems","maxItems",
@@ -236,6 +496,9 @@ def apply_const(s,value):
     if kind=="array": return const_array(s,value)
     if kind=="object":
         if is_map(s): return {**s,"const":value}
+        require(not s.get("patternProperties") and "propertyNames" not in s
+                and s.get("additionalProperties",False) is False and tail_spec(s) is None,
+                "const on open or pattern object unsupported")
         return const_object(s,value)
     raise ValueError("unsupported const target")
 
@@ -281,6 +544,52 @@ def matches(s,v):
     except ValueError:
         return False
 
+def evaluated_keys(s,v):
+    """Property names evaluated by s and by successful in-place subschemas."""
+    require(s.get("type")=="object" and not is_map(s),"expected general object")
+    props=s.get("properties",{})
+    patterns=s.get("patternProperties",{})
+    out=set()
+    for k in v:
+        if k in props: out.add(k)
+        if any(regex_matches(k,p) for p in patterns): out.add(k)
+    if "additionalProperties" in s:
+        for k in v:
+            if k not in props and not any(regex_matches(k,p) for p in patterns): out.add(k)
+    for key in COMPOSITION:
+        for x in s.get(key,[]):
+            if matches(x,v): out |= evaluated_keys(x,v)
+    if "if" in s:
+        cond=matches(s["if"],v)
+        if cond: out |= evaluated_keys(s["if"],v)
+        chosen=s.get("then") if cond else s.get("else")
+        if chosen is not None and matches(chosen,v): out |= evaluated_keys(chosen,v)
+    for trigger,dep in s.get("dependentSchemas",{}).items():
+        if trigger in v and matches(dep,v): out |= evaluated_keys(dep,v)
+    if "unevaluatedProperties" in s: out |= set(v)
+    return out
+
+def validate_object(s,v):
+    require(isinstance(v,dict),"object type mismatch")
+    props=s.get("properties",{})
+    require(all(k in v for k in s.get("required",[])),"missing required field")
+    if "propertyNames" in s:
+        for k in v: validate_node(s["propertyNames"],k)
+    patterns=s.get("patternProperties",{})
+    ap=s.get("additionalProperties",True)
+    for k,x in v.items():
+        if k in props: validate_node(props[k],x)
+        matched=[ps for pat,ps in patterns.items() if regex_matches(k,pat)]
+        for ps in matched: validate_node(ps,x)
+        if k not in props and not matched:
+            if ap is False: raise ValueError("unexpected object property")
+            if isinstance(ap,dict): validate_node(ap,x)
+    lo=s.get("minProperties",0); hi=s.get("maxProperties")
+    require(lo<=len(v) and (hi is None or len(v)<=hi),"object property bound")
+    if s.get("unevaluatedProperties") is False:
+        require(set(v)<=evaluated_keys(s,v),"unevaluated object property")
+    if "const" in s: require(json_equal(v,s["const"]),"const mismatch")
+
 def validate_node(s,v):
     from generic_policy import validate_scalar
     from schema_union import is_union,selected
@@ -293,12 +602,17 @@ def validate_node(s,v):
     if kind in SCALARS: validate_scalar(s,v)
     elif is_map(s):
         require(isinstance(v,dict) and s["minProperties"]<=len(v)<=s["maxProperties"],"dictionary bound/type mismatch")
+        patterns=s.get("patternProperties",{})
         for k,x in v.items():
             validate_node(s["propertyNames"],k)
-            validate_node(s["additionalProperties"],x)
+            matched=[ps for pat,ps in patterns.items() if regex_matches(k,pat)]
+            if matched:
+                for ps in matched: validate_node(ps,x)
+            else:
+                validate_node(s["additionalProperties"],x)
         if "const" in s: require(json_equal(v,s["const"]),"const mismatch")
     elif kind=="object":
-        validate(object_fields(s),v)
+        validate_object(s,v)
         for trigger,deps in s.get("dependentRequired",{}).items():
             if trigger in v: require(all(x in v for x in deps),"dependentRequired mismatch")
         for trigger,dep in s.get("dependentSchemas",{}).items():
@@ -335,9 +649,15 @@ def symbolic_view(s):
     declare allOf/anyOf/oneOf. Advanced constraints are conjoined as an
     additional allOf branch without changing the runtime schema.
     """
-    advanced=("prefixItems","uniqueItems","contains","if","dependentRequired","dependentSchemas")
-    if s.get("type") in ("object","array") and any(k in s for k in advanced):
+    advanced=("prefixItems","uniqueItems","contains","if","dependentRequired","dependentSchemas",
+              "patternProperties","unevaluatedProperties","minProperties","maxProperties","x-aegis-map")
+    needs=any(k in s for k in advanced)
+    if s.get("type")=="object":
+        needs=needs or ("additionalProperties" in s and s["additionalProperties"] is not False)
+        needs=needs or ("propertyNames" in s and "pattern" in s["propertyNames"])
+    if s.get("type") in ("object","array") and needs:
         view={k:v for k,v in s.items() if k not in COMPOSITION}
+        view[VIEW]=True
         return {**s,"allOf":list(s.get("allOf",[]))+[view]}
     return s
 
@@ -382,7 +702,9 @@ class Layout:
         original=s
         if is_map(s):
             self.maps[path]=s
+            advanced=bool(s.get("patternProperties")) or "pattern" in s.get("propertyNames",{})
             s={"type":"array","items":map_items(s),"minItems":s["minProperties"],"maxItems":s["maxProperties"]}
+            if advanced: s["x-aegis-map"]=True
             if "const" in original:
                 s=apply_const(s,[{"key":k,"value":v} for k,v in sorted(original["const"].items())])
         self.nodes[path]=(symbolic_view(s),exists,guards)
@@ -391,6 +713,13 @@ class Layout:
         if kind in SCALARS: self.slot(path,strip_nullable(s),guards)
         elif kind=="object":
             for k,child in object_fields(s).items(): self.walk(path+"."+k,child,guards,depth+1)
+            tail=tail_spec(s)
+            if tail:
+                count=path+TAIL+".__count"
+                self.slot(count,{"type":"integer","minimum":0,"maximum":tail["max"]},guards)
+                item=tail_item(tail)
+                for i in range(tail["max"]):
+                    self.walk(tail_path(path,i),item,guards+((count,"gt",i),),depth+1)
         elif kind=="array":
             self.slot(path+".__count",{"type":"integer","minimum":s["minItems"],"maximum":s["maxItems"]},guards)
             for i in range(s["maxItems"]):
@@ -423,6 +752,13 @@ class Layout:
                 for i,(k,v) in enumerate(sorted(value.items())):walk(p+"."+str(i),item,{"key":k,"value":v},True)
             elif kind=="object":
                 for k,child in object_fields(s).items(): walk(p+"."+k,child,value.get(k),k in value)
+                tail=tail_spec(s)
+                if tail:
+                    declared=object_fields(s)
+                    rest=sorted(k for k in value if k not in declared)
+                    out[p+TAIL+".__count"]=len(rest)
+                    item=tail_item(tail)
+                    for i,k in enumerate(rest): walk(tail_path(p,i),item,{"key":k,"value":value[k]},True)
             elif kind=="array":
                 out[p+".__count"]=len(value)
                 for i,v in enumerate(value): walk(p+"."+str(i),item_at(s,i),v,True)
@@ -444,7 +780,16 @@ class Layout:
                 require(len({x["key"] for x in items})==len(items),"duplicate symbolic dictionary key")
                 return {x["key"]:x["value"] for x in items}
             if s["type"]=="array": return [node(p+"."+str(i),item_at(s,i)) for i in range(vals[p+".__count"])]
-            return obj(p,object_fields(s))
+            result=obj(p,object_fields(s))
+            tail=tail_spec(s)
+            if tail:
+                item=tail_item(tail)
+                for i in range(vals[p+TAIL+".__count"]):
+                    k=node(tail_path(p,i)+".key",item["properties"]["key"])
+                    v=node(tail_path(p,i)+".value",item["properties"]["value"])
+                    require(k not in result,"duplicate symbolic object key")
+                    result[k]=v
+            return result
         def obj(prefix,specs):
             return {k:node(prefix+"."+k,s) for k,s in specs.items() if not s.get(OPTIONAL) or vals[prefix+"."+k+".__present"]}
         args,ctx=obj("arg",self.roots["arg"]),obj("ctx",self.roots["ctx"])

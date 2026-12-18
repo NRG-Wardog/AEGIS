@@ -12,7 +12,7 @@ def base(s):
     return {k:v for k,v in s.items() if k not in KEYS and k not in CONDITIONAL}
 
 def compatible_shape(parent,child):
-    from schema_tree import fields,is_map,item_at,ABSENT
+    from schema_tree import is_map,item_at,ABSENT,object_fields,tail_spec,pattern_schemas
     if parent.get(ABSENT) or child.get(ABSENT):
         need(parent.get(ABSENT) and child.get(ABSENT),"absence mismatch in composition branch")
         return child
@@ -21,9 +21,13 @@ def compatible_shape(parent,child):
     need(not child.get("nullable") or parent.get("nullable"),"branch introduces null outside base")
     if parent["type"]=="object":
         need(not is_map(parent) and not is_map(child),"map composition unsupported")
-        a,b=fields(strip_nullable({k:v for k,v in base(parent).items() if k not in DEPENDENT})),fields(strip_nullable({k:v for k,v in base(child).items() if k not in DEPENDENT}))
+        a,b=object_fields(parent),object_fields(child)
         need(set(b)<=set(a),"composition branch introduces unmodeled field")
         for k in b:compatible_shape(a[k],b[k])
+        pa,pb=tail_spec(parent),tail_spec(child)
+        if pb and pa is not None:
+            need(pb["max"]<=pa["max"],"branch exceeds object tail")
+            for ps in pattern_schemas(child):compatible_shape(pa["value"],ps)
     elif parent["type"]=="array":
         need(child["maxItems"]<=parent["maxItems"],"branch exceeds array layout")
         for i in range(child["maxItems"]):compatible_shape(item_at(parent,i),item_at(child,i))
@@ -31,7 +35,7 @@ def compatible_shape(parent,child):
 
 def branch_schema(parent,child,depth):
     """Normalize a conditional/contains branch against the parent's finite layout."""
-    from schema_tree import normalize,strip_nullable,strip_optional,is_map,item_at,ABSENT
+    from schema_tree import normalize,strip_nullable,strip_optional,is_map,item_at,ABSENT,regex_matches
     from aegis_limits import MAX_SCHEMA_DEPTH
     need(depth<=MAX_SCHEMA_DEPTH,"conditional branch depth limit")
     need(isinstance(child,dict),"invalid conditional branch")
@@ -42,18 +46,26 @@ def branch_schema(parent,child,depth):
             and all(isinstance(k,str) for k in child.get("required",[])),"invalid conditional branch")
         openness=child.get("additionalProperties",None)
         need(openness is None or openness is False,"conditional object openness unsupported")
-        props={} if openness is False else {k:strip_optional(v) for k,v in p.get("properties",{}).items()}
-        need(not any(k in child for k in ("propertyNames","minProperties","maxProperties")),"conditional object openness unsupported")
+        patterns=child.get("patternProperties",{})
+        need(isinstance(patterns,dict),"invalid conditional patternProperties")
+        need(not any(k in child for k in ("propertyNames","minProperties","maxProperties","unevaluatedProperties")),"conditional object openness unsupported")
+        parent_props=p.get("properties",{})
+        if openness is False:
+            props={k:strip_optional(v) for k,v in parent_props.items()
+                  if any(regex_matches(k,pat) for pat in patterns)}
+        else:
+            props={k:strip_optional(v) for k,v in parent_props.items()}
         merged=dict(props)
         for k,v in child.get("properties",{}).items():
-            need(k in p.get("properties",{}),"conditional branch introduces unmodeled field")
-            if p["properties"][k].get(ABSENT):
+            need(k in parent_props,"conditional branch introduces unmodeled field")
+            if parent_props[k].get(ABSENT):
                 need(k not in child.get("required",[]),"conditional requires absent field")
                 continue
-            merged[k]=branch_schema(p["properties"][k],v,depth+1)
+            merged[k]=branch_schema(parent_props[k],v,depth+1)
         branch={"type":"object","properties":merged,"required":list(child.get("required",[])),"additionalProperties":False}
+        if patterns: branch["patternProperties"]=patterns
         for k,v in child.items():
-            if k not in ("properties","required"):branch[k]=v
+            if k not in ("properties","required","patternProperties"):branch[k]=v
         need(branch.get("type")=="object","heterogeneous conditional branch unsupported")
     elif p["type"]=="array":
         branch={k:p[k] for k in ("type","items","prefixItems","minItems","maxItems") if k in p}
@@ -78,8 +90,10 @@ def normalize(raw,depth):
     from schema_tree import normalize,is_map
     from aegis_limits import MAX_SCHEMA_DEPTH
     need(depth<=MAX_SCHEMA_DEPTH,"composition nesting limit")
-    result=normalize(base(raw),depth)
+    raw=dict(raw)
+    result=normalize(base(raw),depth,allow_unevaluated=True)
     need(result["type"] in ("array","object") and not result.get("nullable"),"structured composition needs nonnullable base")
+    need(result["type"]=="object" or "unevaluatedProperties" not in result,"unevaluatedProperties applies to objects")
     for key in KEYS:
         if key not in raw:continue
         children=raw[key]
@@ -92,7 +106,7 @@ def normalize(raw,depth):
             # by the branch (but still validated by the base).
             if result["type"]=="object":
                 need(not is_map(result),"map composition unsupported")
-                need(child.get("additionalProperties") is False and not any(k in child for k in ("propertyNames","minProperties","maxProperties")),"branch object openness unsupported")
+                need(child.get("additionalProperties") is False and not any(k in child for k in ("propertyNames","minProperties","maxProperties","unevaluatedProperties")),"branch object openness unsupported")
                 branch={"type":"object","properties":{}, "required":[]}
                 branch.update(child)
                 need(branch["type"]=="object","heterogeneous composition unsupported")
@@ -127,12 +141,27 @@ def concrete(s,v):
 
 def symbolic(plan,path,s,symbols,literal):
     import z3
-    from schema_tree import fields,SCALARS,item_at,object_fields,ABSENT
+    from schema_tree import (fields,SCALARS,item_at,object_fields,ABSENT,VIEW,TAIL,
+                             tail_spec,tail_path,effective_max,pattern_schemas,is_map)
     from schema_composition import symbolic as scalar_constraints
+    from formal_regex import symbolic as regex_symbolic
+    def regex(pattern):
+        # JSON Schema pattern/patternProperties semantics are unanchored
+        # search, unlike the MATCHES operator's full-string fragment.
+        body=regex_symbolic(pattern)
+        any_char=z3.Star(z3.AllChar(z3.ReSort(z3.StringSort())))
+        return z3.Concat(any_char,body,any_char)
+    def strval(value):
+        return z3.StringVal(value)
     def guard(gs):
         return z3.And(*[symbols[k]==literal(v) if op=="eq" else symbols[k]>literal(v) for k,op,v in gs])
     def present(p,k):
         return guard(plan.nodes[p+"."+k][1])
+    def in_re(key,pattern):
+        return z3.InRe(strval(key) if isinstance(key,str) else key,regex(pattern))
+    def key_matches(spec,key):
+        patterns=list(spec.get("patternProperties",{}))
+        return z3.Or(*[in_re(key,p) for p in patterns]) if patterns else z3.BoolVal(False)
     def extra(p,spec):
         terms=[]
         for trigger,deps in spec.get("dependentRequired",{}).items():
@@ -158,6 +187,55 @@ def symbolic(plan,path,s,symbols,literal):
             found=[z3.And(count>i,branch(p+"."+str(i),spec["contains"])) for i in range(spec["maxItems"])]
             total=z3.Sum(*[z3.If(x,1,0) for x in found]) if found else z3.IntVal(0)
             terms.extend([total>=spec["minContains"],total<=spec["maxContains"]])
+        if spec.get("type")=="array" and p in plan.maps:
+            m=plan.maps[p]
+            patterns=m.get("patternProperties",{})
+            key_schema=m["propertyNames"]
+            count=symbols[p+".__count"]
+            for i in range(m["maxProperties"]):
+                active=count>i
+                k=symbols[p+"."+str(i)+".key"]
+                if "pattern" in key_schema:
+                    terms.append(z3.Implies(active,in_re(k,key_schema["pattern"])))
+                for pat,ps in patterns.items():
+                    terms.append(z3.Implies(active,z3.Implies(in_re(k,pat),branch(p+"."+str(i)+".value",ps))))
+        if spec.get("type")=="object" and not is_map(spec):
+            terms.extend(object_extra(p,spec))
+        return terms
+    def object_extra(p,spec):
+        terms=[]
+        full=object_fields(plan.nodes[p][0])
+        presence=[guard(plan.nodes[p+"."+k][1]) for k in full]
+        total=z3.Sum(*[z3.If(x,1,0) for x in presence]) if presence else z3.IntVal(0)
+        count_path=p+TAIL+".__count"
+        if count_path in symbols:
+            limit=plan.slots[count_path][0]["maximum"]
+            count=symbols[count_path]
+            total=total+count
+            tail=tail_spec(spec)
+            if tail is None:
+                if spec.get("additionalProperties") is False: terms.append(count==0)
+            else:
+                for i in range(limit):
+                    active=count>i
+                    ip=tail_path(p,i); k=symbols[ip+".key"]
+                    for name in full:
+                        terms.append(z3.Implies(active,k!=strval(name)))
+                    if i: terms.append(z3.Implies(active,symbols[tail_path(p,i-1)+".key"]<k))
+                    key_schema=tail["key"]
+                    if "pattern" in key_schema: terms.append(z3.Implies(active,in_re(k,key_schema["pattern"])))
+                    if "additionalProperties" in spec and spec["additionalProperties"] is False:
+                        terms.append(z3.Implies(active,key_matches(spec,k)))
+                    for pat,ps in spec.get("patternProperties",{}).items():
+                        terms.append(z3.Implies(active,z3.Implies(in_re(k,pat),branch(ip+".value",ps))))
+                    if isinstance(spec.get("additionalProperties"),dict):
+                        terms.append(z3.Implies(active,z3.Implies(z3.Not(key_matches(spec,k)),
+                            branch(ip+".value",spec["additionalProperties"]))))
+            if "minProperties" in spec: terms.append(total>=spec["minProperties"])
+            if spec.get(VIEW): terms.append(total<=effective_max(spec))
+        elif "minProperties" in spec or "maxProperties" in spec:
+            if "minProperties" in spec: terms.append(total>=spec["minProperties"])
+            if "maxProperties" in spec: terms.append(total<=spec["maxProperties"])
         return terms
     def branch(p,spec):
         parent,exists,known=plan.nodes[p]
@@ -195,4 +273,43 @@ def symbolic(plan,path,s,symbols,literal):
             xs=[branch(p,x) for x in spec[key]]
             terms.append(z3.And(*xs) if key=="allOf" else z3.Or(*xs) if key=="anyOf" else z3.Sum(*[z3.If(x,1,0) for x in xs])==1)
         return z3.And(*terms)
-    return composition(path,s)
+    def evaluated(p,spec,key):
+        """Formula: key is evaluated by spec and its successful subschemas."""
+        terms=[]
+        props=object_fields(spec)
+        if isinstance(key,str):
+            if key in props: terms.append(z3.BoolVal(True))
+        matched=key_matches(spec,key)
+        terms.append(matched)
+        if "additionalProperties" in spec:
+            if isinstance(key,str) and key in props: terms.append(z3.BoolVal(False))
+            else: terms.append(z3.Not(matched))
+        for comp in KEYS:
+            for x in spec.get(comp,[]):
+                if x.get(VIEW): continue
+                bx=branch(p,x)
+                ex=evaluated(p,x,key)
+                terms.append(ex if comp=="allOf" else z3.And(bx,ex))
+        if "if" in spec:
+            cond=branch(p,spec["if"])
+            terms.append(z3.And(cond,evaluated(p,spec["if"],key)))
+            if "then" in spec: terms.append(z3.And(cond,evaluated(p,spec["then"],key)))
+            if "else" in spec: terms.append(z3.And(z3.Not(cond),evaluated(p,spec["else"],key)))
+        for trigger,dep in spec.get("dependentSchemas",{}).items():
+            terms.append(z3.And(present(p,trigger),evaluated(p,dep,key)))
+        if "unevaluatedProperties" in spec: terms.append(z3.BoolVal(True))
+        return z3.Or(*terms)
+    def unevaluated(p,spec):
+        count_path=p+TAIL+".__count"
+        if count_path not in symbols: return z3.BoolVal(True)
+        limit=plan.slots[count_path][0]["maximum"]
+        terms=[]
+        for i in range(limit):
+            active=symbols[count_path]>i
+            key=symbols[tail_path(p,i)+".key"]
+            terms.append(z3.Implies(active,evaluated(p,spec,key)))
+        return z3.And(*terms)
+    result=composition(path,s)
+    if s.get("type")=="object" and not is_map(s) and s.get("unevaluatedProperties") is False:
+        result=z3.And(result,unevaluated(path,s))
+    return result

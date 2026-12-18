@@ -256,6 +256,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json(200,{"active_version":version,
                 "signed_authoring":self.server.policy_signer is not None,
                 "llm_status":self.server.llm.availability,
+                "llm_model":self.server.settings.llm_model if self.server.settings.llm_mode=="real" else None,
                 "catalog_size":len(self.server.registry["tools"]) if self.server.registry else None,**extra})
         if path == "/api/history" and self.server.registry is not None:
             shared=self._pg()

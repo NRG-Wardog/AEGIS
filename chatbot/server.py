@@ -157,6 +157,26 @@ class Handler(BaseHTTPRequestHandler):
     def _send_json(self, status: int, payload: dict) -> None:
         self._send(status, json.dumps(payload).encode("utf-8"), "application/json")
 
+    def _drain_body(self) -> None:
+        """Consume a bounded unread request body before answering early.
+
+        Without this the client can be still writing when the connection is
+        closed, which Windows reports as an aborted connection instead of the
+        intended 4xx response.
+        """
+        lengths = self.headers.get_all("Content-Length", [])
+        if self.headers.get("Transfer-Encoding") or len(lengths) != 1:
+            return
+        try:
+            length = int(lengths[0])
+        except ValueError:
+            return
+        if 0 <= length <= MAX_BODY_BYTES:
+            try:
+                self.rfile.read(length)
+            except OSError:
+                pass
+
     def _identity(self):
         token = self.server.author_token
         headers=self.headers.get_all("Authorization",[])
@@ -172,6 +192,7 @@ class Handler(BaseHTTPRequestHandler):
             expected="Basic "+base64.b64encode((self.server.author_name+":"+token).encode()).decode()
             if len(headers)==1 and hmac.compare_digest(headers[0].encode(),expected.encode()):
                 return roles.legacy_identity(self.server.author_name)
+        self._drain_body()
         self.send_response(401)
         self.send_header("WWW-Authenticate",'Basic realm="AEGIS Policy Studio"')
         self.send_header("Content-Length","0")
@@ -221,13 +242,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle(self, route, permission="read") -> None:
         try:
-            self._check_host()
+            try:
+                self._check_host()
+            except BadRequest:
+                self._drain_body(); raise
             self.identity=self._identity()
             if self.identity is None:
                 return
             if not roles.allowed(self.identity,permission):
+                self._drain_body()
                 raise BadRequest(403,"forbidden for role "+self.identity["role"])
             if self.headers.get("Sec-Fetch-Site") == "cross-site":
+                self._drain_body()
                 raise BadRequest(403,"cross-site request")
             route()
         except BadRequest as exc:

@@ -33,3 +33,6 @@ host-notes/
 *.sqlite-shm
 *.sqlite3-shm
 /secrets/
+
+# Local presentation artifacts are published via the demo link, not the repo
+*.pptx

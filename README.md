@@ -6,6 +6,13 @@
 **Challenge:** Challenge #4 — Policy Compiler ([GUIDE.md](GUIDE.md))  
 **Historical presentation:** [demo.pdf](demo.pdf) ([slides.html](slides.html)) · **Research Paper (4 pages):** [research-paper.pdf](research-paper.pdf) ([research-paper.html](research-paper.html)) · **Evidence:** [evidence/README.md](evidence/README.md)
 
+## Submission artifacts
+
+- Scenario card (organization, use case, 3 policies): [SCENARIO.md](SCENARIO.md)
+- Executed allow/deny traces and residual gaps: [TRACE.md](TRACE.md)
+- Demo: _link to the slides or recording is added before submission_
+- Full qualification evidence: [QUALIFICATION_REPORT.md](QUALIFICATION_REPORT.md)
+
 ## Protocol adapters: MCP and JSON HTTP
 
 See [EXTENDED_GATEWAY.md](EXTENDED_GATEWAY.md) for the dynamic gateway's expanded structured policy, payload codecs, authentication, and streaming implementation, and [RESOURCE_LIMITS.md](RESOURCE_LIMITS.md) for operator resource budgets. [REST_GUIDE.md](REST_GUIDE.md) describes the legacy bounded adapter. Full transport qualification remains pending.
@@ -14,7 +21,14 @@ See [EXTENDED_GATEWAY.md](EXTENDED_GATEWAY.md) for the dynamic gateway's expande
 
 See [CONTROL_CATALOG.md](CONTROL_CATALOG.md) for signed export, independent verification and deployment of the exact approved runtime IR. Banking is an example; the compiler is registry-driven.
 
-## Product quickstart — local release candidate
+## Quick start (offline, no API key required)
+
+Everything needed to compile, verify, publish and enforce policies runs
+locally without a model key: the deterministic offline grammar, Z3
+verification, scenario generation, the signed policy catalog, the MCP/HTTP
+gateway and the Policy Studio. A SubQ key is optional and only enables
+LLM-assisted interpretation of clauses the offline grammar cannot parse; the
+LLM is never in the runtime authorization path.
 
 Install Python 3.12 dependencies:
 ```bash

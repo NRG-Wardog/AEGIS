@@ -28,6 +28,26 @@
   </header>
 
   <main class="grid">
+    <section class="panel wide playground">
+      <div class="playground-head">
+        <h2><span class="num">◎</span> Interactive scenario playground</h2>
+        <div class="modes" id="modes">
+          <button class="btn mode on" data-mode="explore">Explore</button>
+          <button class="btn mode" data-mode="guided">Guided demo</button>
+          <button class="btn mode" data-mode="judge">Judge mode</button>
+        </div>
+        <div class="tour-controls" id="tour-controls" hidden>
+          <button class="btn ghost" id="tour-prev">◀ Previous</button>
+          <button class="btn" id="tour-next">Next ▶</button>
+          <button class="btn ghost" id="tour-pause" hidden>Pause</button>
+          <button class="btn ghost" id="tour-restart">Restart</button>
+          <span id="tour-progress" class="hint"></span>
+        </div>
+      </div>
+      <div id="tour-narration" class="narration" hidden></div>
+      <div class="tabs" id="tabs"></div>
+      <div class="example-grid" id="examples"></div>
+    </section>
     <section class="panel">
       <h2><span class="num">1</span> Natural-language policy</h2>
       <p class="hint">Plain English. The offline compiler runs first; SubQ is optional assistance, never the runtime authority.</p>
@@ -106,5 +126,7 @@ Wire transfers are permitted only for amounts below 5,000 and after a human appr
     </section>
   </main>
   <script src="/app.js"></script>
+  <script src="/authoring.js"></script>
+  <script src="/playground.js"></script>
 </body>
 </html>

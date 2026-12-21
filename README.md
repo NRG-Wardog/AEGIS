@@ -19,6 +19,14 @@ shows the typed IR, shows Z3 rejecting a contradictory policy, publishes a
 signed revision, executes allowed and denied requests through the real MCP
 gateway, and prints backend receipts and the verified audit chain.
 
+For the interactive browser console (compiler, Z3 playground, enforcement,
+approval, audit and policy-lifecycle examples):
+
+```bash
+python demo/visual_demo.py --port 8899
+python demo/visual/validate_playground.py --base http://127.0.0.1:8899
+```
+
 ## Submission artifacts
 
 - Scenario card (organization, use case, 3 policies): [SCENARIO.md](SCENARIO.md)

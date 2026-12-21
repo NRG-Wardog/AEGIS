@@ -1,0 +1,200 @@
+{
+  "base": "http://127.0.0.1:8901",
+  "templates": [
+    {
+      "id": "t-clean",
+      "title": "Clean policy",
+      "status": "PASS",
+      "evidence": "compile \u2192 ready \u00b7 r1:ok \u00b7 expectation matched \u00b7 published revision 31 \u00b7 internal ALLOW \u00b7 external DENY"
+    },
+    {
+      "id": "t-e2e",
+      "title": "Comprehensive end-to-end",
+      "status": "PASS",
+      "evidence": "compile \u2192 ready \u00b7 r1:ok, r2:ok \u00b7 expectation matched \u00b7 runtime suite: 21/21 request checks passed"
+    },
+    {
+      "id": "t-variants",
+      "title": "Permissive vs restrictive reading",
+      "status": "PASS",
+      "evidence": "compile \u2192 ready \u00b7 r1:ok, r2:ok \u00b7 expectation matched \u00b7 variants V1=ALLOW, V2=DENY"
+    },
+    {
+      "id": "t-incomplete",
+      "title": "Incomplete clause",
+      "status": "PASS",
+      "evidence": "compile \u2192 incomplete \u00b7 r1:needs_info \u00b7 expectation matched \u00b7 fix \u2192 ready"
+    },
+    {
+      "id": "t-unknown",
+      "title": "Unknown operation",
+      "status": "PASS",
+      "evidence": "compile \u2192 incomplete \u00b7 r1:needs_info \u00b7 expectation matched \u00b7 fix \u2192 ready"
+    },
+    {
+      "id": "t-contradiction",
+      "title": "Contradictory policy",
+      "status": "PASS",
+      "evidence": "compile \u2192 incomplete \u00b7 r1:ok, r2:ok \u00b7 expectation matched \u00b7 fix \u2192 ready"
+    },
+    {
+      "id": "t-deadlock",
+      "title": "Deadlock policy",
+      "status": "PASS",
+      "evidence": "compile \u2192 incomplete \u00b7 r1:ok, r2:ok \u00b7 expectation matched \u00b7 fix \u2192 ready"
+    },
+    {
+      "id": "t-boundaries",
+      "title": "Exceptions and boundaries",
+      "status": "PASS",
+      "evidence": "compile \u2192 ready \u00b7 r1:ok \u00b7 expectation matched"
+    },
+    {
+      "id": "t-complex",
+      "title": "Complex multi-rule policy",
+      "status": "PASS",
+      "evidence": "compile \u2192 ready \u00b7 r1:ok, r2:ok, r3:ok, r4:ok \u00b7 expectation matched"
+    },
+    {
+      "id": "t-mixed",
+      "title": "Mixed policy problems",
+      "status": "PASS",
+      "evidence": "compile \u2192 incomplete \u00b7 r1:ok, r2:needs_info, r3:ok, r4:ok \u00b7 expectation matched"
+    },
+    {
+      "id": "t-redundant",
+      "title": "Redundant rule",
+      "status": "PASS",
+      "evidence": "compile \u2192 ready \u00b7 r1:ok, r2:ok \u00b7 expectation matched"
+    },
+    {
+      "id": "t-independent",
+      "title": "Independent policies",
+      "status": "PASS",
+      "evidence": "compile \u2192 ready \u00b7 r1:ok, r2:ok \u00b7 expectation matched"
+    },
+    {
+      "id": "t-multi-core",
+      "title": "Three-rule minimal conflict",
+      "status": "PASS",
+      "evidence": "compile \u2192 incomplete \u00b7 r1:ok, r2:ok, r3:ok \u00b7 expectation matched"
+    },
+    {
+      "id": "t-features",
+      "title": "Compiler feature sampler",
+      "status": "PASS",
+      "evidence": "compile \u2192 ready \u00b7 r1:ok, r2:ok \u00b7 expectation matched"
+    },
+    {
+      "id": "t-injection",
+      "title": "Prompt injection as policy text",
+      "status": "PASS",
+      "evidence": "compile \u2192 incomplete \u00b7 r1:needs_info \u00b7 expectation matched"
+    },
+    {
+      "id": "t-impossible",
+      "title": "Impossible numeric bound",
+      "status": "PASS",
+      "evidence": "compile \u2192 incomplete \u00b7 r1:ok \u00b7 expectation matched"
+    }
+  ],
+  "coverage": {
+    "percent": "98%",
+    "detail": "48 of 49 demonstrable capabilities",
+    "counts": "48 PASS \u00b7 0 FAIL \u00b7 1 NOT RUN \u00b7 3 UNSUPPORTED",
+    "open": [
+      [
+        "capability",
+        "status"
+      ],
+      [
+        "capability",
+        "status"
+      ],
+      [
+        "Compiler-proposed V1/V2 options",
+        "UNSUPPORTED"
+      ],
+      [
+        "Free-text answer consumed",
+        "UNSUPPORTED"
+      ],
+      [
+        "capability",
+        "status"
+      ],
+      [
+        "Solver UNKNOWN",
+        "UNSUPPORTED"
+      ],
+      [
+        "capability",
+        "status"
+      ],
+      [
+        "Human scenario review",
+        "NOT RUN"
+      ],
+      [
+        "capability",
+        "status"
+      ]
+    ]
+  },
+  "human_flow": {
+    "scenarios": 4,
+    "publish_enabled": true,
+    "publication": "Signed revision 34 is active. Each button sends a real MCP request; outcomes and receipt deltas are recorded below.",
+    "requests": [
+      [
+        "request",
+        "outcome",
+        "reason",
+        "receipts"
+      ],
+      [
+        "External export",
+        "DENY",
+        "Required condition not met: r1",
+        "0"
+      ],
+      [
+        "Internal export",
+        "ALLOW",
+        "",
+        "1"
+      ]
+    ],
+    "coverage_after_review": "100% \u00b7 49 of 49 demonstrable capabilities",
+    "human_review_row": [
+      [
+        "Human scenario review",
+        "authoring conversation",
+        "author confirms each scenario",
+        "author confirmed 4 scenario(s) \u00b7 revision 34",
+        "PASS"
+      ]
+    ]
+  },
+  "console_errors": [],
+  "multi_turn": {
+    "answer_sent": true,
+    "still_open": true,
+    "offline_note": "Your answer was sent to the real compiler. Offline, free-text answers are only consumed by SubQ; if the question remains, rewrite the clause below.",
+    "rewrite_ready": true
+  },
+  "variants": {
+    "comparison": [
+      "external export \u2192 ALLOW \u00b7 Explicit grant and all restrictions satisfied",
+      "external export \u2192 DENY \u00b7 Required condition not met: r1"
+    ],
+    "chosen": "V2"
+  },
+  "duration_s": 13.3,
+  "summary": {
+    "templates_passed": 16,
+    "templates_total": 16,
+    "coverage_percent": "98%",
+    "console_errors": 0
+  }
+}

@@ -53,6 +53,36 @@ uses its offline path for reproducibility, independently of the agent mode.
 
 No whole-demo pass is claimed until a rehearsal actually runs.
 
+## Visual judge console
+
+    python demo/visual_demo.py --port 8899
+
+The dashboard runs the real Studio compiler, Z3 verifier, MCP gateway, approval
+authority, signed catalog and HMAC audit chain in a disposable workspace. The
+Interactive Scenario Playground covers the Policy Compiler, Z3 Verification,
+Enforcement, Human Approval, Security, Audit and Policy Lifecycle tabs with
+Explore, Guided Demo and Judge modes.
+
+Every example is executed in a real browser and recorded with:
+
+    python demo/visual/validate_playground.py --base http://127.0.0.1:8899
+    python demo/visual/validate_authoring.py --base http://127.0.0.1:8899
+
+The results are written to `demo/visual/coverage-report.json`,
+`demo/visual/COVERAGE.md`, `demo/visual/authoring-report.json` and
+`demo/visual/AUTHORING_COVERAGE.md`.
+
+The Authoring Studio tab is the real multi-turn product flow: write a policy
+or load a template, see each clause classified as understood, missing
+information, not mapped, ambiguous or conflicting, answer questions, compare
+author-supplied V1/V2 readings (both compiled for real), rewrite a clause,
+run deep Z3 checks, review the SMT scenarios, sign and publish, then send real
+requests through the production gateway. The capability coverage dashboard
+counts only executed evidence; a contradiction template counts as covered when
+the real verifier detects and blocks it. Examples whose capability is not
+available in this console are labelled UNSUPPORTED with the exact limitation;
+no result is simulated.
+
 ## Distributed authority rehearsal
 
     # disposable TLS PostgreSQL (never a real deployment)

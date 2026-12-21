@@ -1,0 +1,731 @@
+{
+  "base": "http://127.0.0.1:8901",
+  "started": 1797860249.3617437,
+  "duration_s": 91.5,
+  "summary": {
+    "PASS": 68,
+    "FAIL": 0,
+    "UNSUPPORTED": 4
+  },
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 400 (Bad Request)",
+    "Failed to load resource: the server responded with a status of 400 (Bad Request)",
+    "Failed to load resource: the server responded with a status of 400 (Bad Request)"
+  ],
+  "rows": [
+    {
+      "id": "c-grant",
+      "tab": "Policy Compiler",
+      "name": "Plain grant",
+      "expected": "Document ready \u00b7 one allow rule \u00b7 review token issued",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "ready \u00b7 1 rule(s) \u00b7 token true",
+      "evidence": "{   \"kind\": \"generic\",   \"params\": {     \"effect\": \"allow\",     \"action\": \"export_customer_data\",     \"condition\": true   },   \"source\": \"Agents may call export_customer_data.\" } \u00b7 2 evidence block(s)"
+    },
+    {
+      "id": "c-restrict",
+      "tab": "Policy Compiler",
+      "name": "Restricted grant",
+      "expected": "Document ready \u00b7 allow_only destination == internal",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "ready \u00b7 1 rule(s) \u00b7 token true",
+      "evidence": "{   \"kind\": \"generic\",   \"params\": {     \"effect\": \"allow_only\",     \"action\": \"export_customer_data\",     \"condition\": {       \"op\": \"eq\",       \"left\": {         \"field\": \"arg.destination\"       },       \"right\": {     \u00b7 2 evidence block(s)"
+    },
+    {
+      "id": "c-approval",
+      "tab": "Policy Compiler",
+      "name": "Amount ceiling + human approval",
+      "expected": "Document ready \u00b7 allow_only amount < 5000 AND request_approved",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "ready \u00b7 1 rule(s) \u00b7 token true",
+      "evidence": "{   \"kind\": \"generic\",   \"params\": {     \"effect\": \"allow_only\",     \"action\": \"wire_transfer\",     \"condition\": {       \"op\": \"and\",       \"args\": [         {           \"op\": \"lt\",           \"left\": {             \"field \u00b7 2 evidence block(s)"
+    },
+    {
+      "id": "c-deny",
+      "tab": "Policy Compiler",
+      "name": "Explicit denial",
+      "expected": "Document ready \u00b7 one deny rule",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "ready \u00b7 1 rule(s) \u00b7 token true",
+      "evidence": "{   \"kind\": \"generic\",   \"params\": {     \"effect\": \"deny\",     \"action\": \"export_customer_data\",     \"condition\": true   },   \"source\": \"Agents must never export customer data.\" } \u00b7 2 evidence block(s)"
+    },
+    {
+      "id": "c-nested",
+      "tab": "Policy Compiler",
+      "name": "Nested boolean logic",
+      "expected": "Document ready \u00b7 (amount < 5000 OR amount > 9000) AND NOT amount == 0",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "ready \u00b7 1 rule(s) \u00b7 token true",
+      "evidence": "{   \"kind\": \"generic\",   \"params\": {     \"effect\": \"allow_only\",     \"action\": \"wire_transfer\",     \"condition\": {       \"op\": \"and\",       \"args\": [         {           \"op\": \"or\",           \"args\": [             {      \u00b7 2 evidence block(s)"
+    },
+    {
+      "id": "c-membership",
+      "tab": "Policy Compiler",
+      "name": "Set membership \u00b7 numbers",
+      "expected": "Document ready \u00b7 amount IN [1,2,3]",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "ready \u00b7 1 rule(s) \u00b7 token true",
+      "evidence": "{   \"kind\": \"generic\",   \"params\": {     \"effect\": \"allow_only\",     \"action\": \"wire_transfer\",     \"condition\": {       \"op\": \"in\",       \"left\": {         \"field\": \"arg.amount\"       },       \"values\": [         1,     \u00b7 2 evidence block(s)"
+    },
+    {
+      "id": "c-membership-string",
+      "tab": "Policy Compiler",
+      "name": "Set membership \u00b7 strings",
+      "expected": "Document ready \u00b7 destination IN [internal, partner]",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "ready \u00b7 1 rule(s) \u00b7 token true",
+      "evidence": "{   \"kind\": \"generic\",   \"params\": {     \"effect\": \"allow_only\",     \"action\": \"export_customer_data\",     \"condition\": {       \"op\": \"in\",       \"left\": {         \"field\": \"arg.destination\"       },       \"values\": [    \u00b7 2 evidence block(s)"
+    },
+    {
+      "id": "c-compare",
+      "tab": "Policy Compiler",
+      "name": "Ordered comparison",
+      "expected": "Document ready \u00b7 destination < \"internal\" \u00b7 Z3 finds a witness",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "ready \u00b7 1 rule(s) \u00b7 token true",
+      "evidence": "{   \"kind\": \"generic\",   \"params\": {     \"effect\": \"allow_only\",     \"action\": \"export_customer_data\",     \"condition\": {       \"op\": \"lt\",       \"left\": {         \"field\": \"arg.destination\"       },       \"right\": {     \u00b7 2 evidence block(s)"
+    },
+    {
+      "id": "c-paragraph",
+      "tab": "Policy Compiler",
+      "name": "Paragraph + metadata",
+      "expected": "Document ready \u00b7 1 rule \u00b7 1 ignored metadata sentence",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "ready \u00b7 1 rule(s) \u00b7 token true",
+      "evidence": "{   \"kind\": \"generic\",   \"params\": {     \"effect\": \"allow_only\",     \"action\": \"export_customer_data\",     \"condition\": {       \"op\": \"eq\",       \"left\": {         \"field\": \"arg.destination\"       },       \"right\": {     \u00b7 2 evidence block(s)"
+    },
+    {
+      "id": "c-multi",
+      "tab": "Policy Compiler",
+      "name": "Several rules in one document",
+      "expected": "Document ready \u00b7 2 rules \u00b7 2 review scenarios or more",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "ready \u00b7 2 rule(s) \u00b7 token true",
+      "evidence": "{   \"kind\": \"generic\",   \"params\": {     \"effect\": \"allow\",     \"action\": \"export_customer_data\",     \"condition\": true   },   \"source\": \"Agents may call export_customer_data.\" } \u00b7 3 evidence block(s)"
+    },
+    {
+      "id": "c-ambiguous",
+      "tab": "Policy Compiler",
+      "name": "Ambiguous instruction",
+      "expected": "Document incomplete \u00b7 clarification requested \u00b7 no review token",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "incomplete \u00b7 1 rule(s) \u00b7 token false",
+      "evidence": "{   \"document_status\": \"incomplete\",   \"review_token\": false,   \"findings\": [],   \"rules\": [     {       \"id\": \"r1\",       \"status\": \"needs_info\"     }   ],   \"ignored\": [],   \"scenarios\": 0 } \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "c-unknown-action",
+      "tab": "Policy Compiler",
+      "name": "Unknown operation",
+      "expected": "Document incomplete \u00b7 focused question lists registered operations",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "incomplete \u00b7 1 rule(s) \u00b7 token false",
+      "evidence": "{   \"document_status\": \"incomplete\",   \"review_token\": false,   \"findings\": [],   \"rules\": [     {       \"id\": \"r1\",       \"status\": \"needs_info\"     }   ],   \"ignored\": [],   \"scenarios\": 0 } \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "c-unknown-field",
+      "tab": "Policy Compiler",
+      "name": "Unknown field",
+      "expected": "Document incomplete \u00b7 field refused",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "incomplete \u00b7 1 rule(s) \u00b7 token false",
+      "evidence": "{   \"document_status\": \"incomplete\",   \"review_token\": false,   \"findings\": [],   \"rules\": [     {       \"id\": \"r1\",       \"status\": \"needs_info\"     }   ],   \"ignored\": [],   \"scenarios\": 0 } \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "c-hebrew",
+      "tab": "Policy Compiler",
+      "name": "Hebrew clause (needs SubQ)",
+      "expected": "UNSUPPORTED in this offline console",
+      "unsupported": "Requires LLM_MODE=real and a SubQ key. The runtime authorization path never calls a model.",
+      "status": "UNSUPPORTED",
+      "actual": "Requires LLM_MODE=real and a SubQ key. The runtime authorization path never calls a model.",
+      "evidence": "Labelled in the card; no simulated result."
+    },
+    {
+      "id": "c-array",
+      "tab": "Policy Compiler",
+      "name": "Array / collection operators",
+      "expected": "UNSUPPORTED for this catalog",
+      "unsupported": "The bank action schemas declare no array field, so there is nothing to quantify over.",
+      "status": "UNSUPPORTED",
+      "actual": "The bank action schemas declare no array field, so there is nothing to quantify over.",
+      "evidence": "Labelled in the card; no simulated result."
+    },
+    {
+      "id": "c-manager",
+      "tab": "Policy Compiler",
+      "name": "Natural-language limitation",
+      "expected": "UNSUPPORTED phrasing \u00b7 use the supported equivalent below",
+      "unsupported": "Supported equivalent: \"Wire transfers are permitted only for amounts below 5,000 and after a human approves the specific request.\" The generic word \"Transfers\" is not a registered operation name.",
+      "status": "UNSUPPORTED",
+      "actual": "Supported equivalent: \"Wire transfers are permitted only for amounts below 5,000 and after a human approves the specific request.\" The generic word \"Transfers\" is not a registered operation name.",
+      "evidence": "Labelled in the card; no simulated result."
+    },
+    {
+      "id": "z-valid",
+      "tab": "Z3 Verification",
+      "name": "A \u00b7 Valid policy",
+      "expected": "SAT \u00b7 satisfying model \u00b7 publication eligible after review",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "SAT \u00b7 no core \u00b7 2.63 ms",
+      "evidence": "[   {     \"id\": \"r1\",     \"status\": \"ok\",     \"source\": \"Agents may call wire_transfer.\",     \"ir\": {       \"kind\": \"generic\",       \"params\": {         \"effect\": \"allow\",         \"action\": \"wire_transfer\",         \"cond \u00b7 3 evidence block(s)"
+    },
+    {
+      "id": "z-contradiction",
+      "tab": "Z3 Verification",
+      "name": "B \u00b7 Direct contradiction",
+      "expected": "UNSAT permit set \u00b7 Z3 unsat core r1+r2 \u00b7 compiler finding deadlock",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "UNSAT \u00b7 core restrict:r1, restrict:r2 \u00b7 1.52 ms",
+      "evidence": "[   {     \"id\": \"r1\",     \"status\": \"ok\",     \"source\": \"ALLOW wire_transfer only if amount < 5000\",     \"ir\": {       \"kind\": \"generic\",       \"params\": {         \"effect\": \"allow_only\",         \"action\": \"wire_transfer \u00b7 4 evidence block(s)"
+    },
+    {
+      "id": "z-overlap",
+      "tab": "Z3 Verification",
+      "name": "C \u00b7 Partially overlapping constraints",
+      "expected": "SAT \u00b7 allowed interval [3001, 9999]",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "SAT \u00b7 no core \u00b7 2.05 ms",
+      "evidence": "[   {     \"id\": \"r1\",     \"status\": \"ok\",     \"source\": \"ALLOW wire_transfer only if amount < 10000\",     \"ir\": {       \"kind\": \"generic\",       \"params\": {         \"effect\": \"allow_only\",         \"action\": \"wire_transfe \u00b7 3 evidence block(s)"
+    },
+    {
+      "id": "z-boolean",
+      "tab": "Z3 Verification",
+      "name": "D \u00b7 Boolean contradiction",
+      "expected": "UNSAT permit set \u00b7 Boolean conflict in the core",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "UNSAT \u00b7 core restrict:r1, restrict:r2 \u00b7 1.57 ms",
+      "evidence": "[   {     \"id\": \"r1\",     \"status\": \"ok\",     \"source\": \"ALLOW wire_transfer only if request_approved == true\",     \"ir\": {       \"kind\": \"generic\",       \"params\": {         \"effect\": \"allow_only\",         \"action\": \"wi \u00b7 4 evidence block(s)"
+    },
+    {
+      "id": "z-destination",
+      "tab": "Z3 Verification",
+      "name": "E \u00b7 Destination contradiction",
+      "expected": "UNSAT permit set \u00b7 conflicting destination rules",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "UNSAT \u00b7 core restrict:r1, restrict:r2 \u00b7 1.83 ms",
+      "evidence": "[   {     \"id\": \"r1\",     \"status\": \"ok\",     \"source\": \"ALLOW export_customer_data only if destination == \\\"internal\\\"\",     \"ir\": {       \"kind\": \"generic\",       \"params\": {         \"effect\": \"allow_only\",         \"ac \u00b7 4 evidence block(s)"
+    },
+    {
+      "id": "z-deadlock",
+      "tab": "Z3 Verification",
+      "name": "F \u00b7 Deadlock",
+      "expected": "UNSAT permit set \u00b7 deadlock finding \u00b7 no reachable grant",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "UNSAT \u00b7 core restrict:r1, restrict:r2 \u00b7 3.79 ms",
+      "evidence": "[   {     \"id\": \"r1\",     \"status\": \"ok\",     \"source\": \"Agents may call wire_transfer only if amount < 100\",     \"ir\": {       \"kind\": \"generic\",       \"params\": {         \"effect\": \"allow_only\",         \"action\": \"wire \u00b7 4 evidence block(s)"
+    },
+    {
+      "id": "z-redundant",
+      "tab": "Z3 Verification",
+      "name": "G \u00b7 Redundant rule",
+      "expected": "SAT \u00b7 rule r2 proven redundant",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "SAT \u00b7 no core \u00b7 2.02 ms",
+      "evidence": "[   {     \"id\": \"r1\",     \"status\": \"ok\",     \"source\": \"ALLOW wire_transfer only if amount < 5000\",     \"ir\": {       \"kind\": \"generic\",       \"params\": {         \"effect\": \"allow_only\",         \"action\": \"wire_transfer \u00b7 3 evidence block(s)"
+    },
+    {
+      "id": "z-multi",
+      "tab": "Z3 Verification",
+      "name": "H \u00b7 Multi-rule minimal conflict",
+      "expected": "UNSAT permit set \u00b7 minimal core of three rules",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "UNSAT \u00b7 core restrict:r1, restrict:r2, restrict:r3 \u00b7 3.38 ms",
+      "evidence": "[   {     \"id\": \"r1\",     \"status\": \"ok\",     \"source\": \"ALLOW wire_transfer only if amount != 1\",     \"ir\": {       \"kind\": \"generic\",       \"params\": {         \"effect\": \"allow_only\",         \"action\": \"wire_transfer\", \u00b7 4 evidence block(s)"
+    },
+    {
+      "id": "z-independent",
+      "tab": "Z3 Verification",
+      "name": "I \u00b7 Independent policies",
+      "expected": "SAT for both operations \u00b7 no error findings",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "SAT \u00b7 no core \u00b7 2.05 ms",
+      "evidence": "[   {     \"id\": \"r1\",     \"status\": \"ok\",     \"source\": \"ALLOW export_customer_data only if destination == \\\"internal\\\"\",     \"ir\": {       \"kind\": \"generic\",       \"params\": {         \"effect\": \"allow_only\",         \"ac \u00b7 3 evidence block(s)"
+    },
+    {
+      "id": "z-boundary",
+      "tab": "Z3 Verification",
+      "name": "J \u00b7 Boundary conditions",
+      "expected": "Range [0, 4999] \u00b7 4999 ALLOW \u00b7 5000 DENY \u00b7 5001 DENY",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "SAT \u00b7 no core \u00b7 2.2 ms",
+      "evidence": "[   {     \"id\": \"r1\",     \"status\": \"ok\",     \"source\": \"ALLOW wire_transfer only if amount < 5000\",     \"ir\": {       \"kind\": \"generic\",       \"params\": {         \"effect\": \"allow_only\",         \"action\": \"wire_transfer \u00b7 3 evidence block(s)"
+    },
+    {
+      "id": "z-boundary-inclusive",
+      "tab": "Z3 Verification",
+      "name": "J2 \u00b7 Inclusive boundary",
+      "expected": "Range [0, 5000] \u00b7 4999 ALLOW \u00b7 5000 ALLOW \u00b7 5001 DENY",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "SAT \u00b7 no core \u00b7 1.93 ms",
+      "evidence": "[   {     \"id\": \"r1\",     \"status\": \"ok\",     \"source\": \"ALLOW wire_transfer only if amount <= 5000\",     \"ir\": {       \"kind\": \"generic\",       \"params\": {         \"effect\": \"allow_only\",         \"action\": \"wire_transfe \u00b7 3 evidence block(s)"
+    },
+    {
+      "id": "z-allow-deny",
+      "tab": "Z3 Verification",
+      "name": "K \u00b7 Explicit allow/deny contradiction",
+      "expected": "UNSAT permit set \u00b7 finding contradiction \u00b7 rules r1+r2",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "UNSAT \u00b7 core deny:r2 \u00b7 1.58 ms",
+      "evidence": "[   {     \"id\": \"r1\",     \"status\": \"ok\",     \"source\": \"Agents may call export_customer_data.\",     \"ir\": {       \"kind\": \"generic\",       \"params\": {         \"effect\": \"allow\",         \"action\": \"export_customer_data\", \u00b7 4 evidence block(s)"
+    },
+    {
+      "id": "z-unknown",
+      "tab": "Z3 Verification",
+      "name": "L \u00b7 Solver result UNKNOWN",
+      "expected": "UNKNOWN is reported, never treated as verified",
+      "unsupported": "UNKNOWN cannot be forced deterministically from the UI: it depends on the query and timeout. The rendering path is implemented and labelled, but this example is not executed.",
+      "status": "UNSUPPORTED",
+      "actual": "UNKNOWN cannot be forced deterministically from the UI: it depends on the query and timeout. The rendering path is implemented and labelled, but this example is not executed.",
+      "evidence": "Labelled in the card; no simulated result."
+    },
+    {
+      "id": "e-internal",
+      "tab": "Enforcement",
+      "name": "Authorized internal export",
+      "expected": "ALLOW \u00b7 1 new export receipt",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "export_customer_data {\"destination\":\"internal\"} \u2192 ALLOW",
+      "evidence": "{   \"lines\": [     {       \"text\": \"export_customer_data {\\\"destination\\\":\\\"internal\\\"} \u2192 ALLOW\",       \"ok\": true     }   ],   \"lastPending\": null,   \"approvedId\": null } \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "e-external",
+      "tab": "Enforcement",
+      "name": "Unauthorized external export",
+      "expected": "DENY 403 \u00b7 0 new receipts",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "export_customer_data {\"destination\":\"external\"} \u2192 DENY (Required condition not met: r1)",
+      "evidence": "{   \"lines\": [     {       \"text\": \"export_customer_data {\\\"destination\\\":\\\"external\\\"} \u2192 DENY (Required condition not met: r1)\",       \"ok\": true     }   ],   \"lastPending\": null,   \"approvedId\": null } \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "e-pending",
+      "tab": "Enforcement",
+      "name": "Transfer without approval",
+      "expected": "PENDING \u00b7 request id issued \u00b7 0 receipts",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "wire_transfer {\"recipient_id\":\"demo-recipient\",\"amount\":4000} \u2192 PENDING (human_approval_required) \u00b7 reject 2692a0e3\u2026 \u2192 accepted",
+      "evidence": "{   \"lines\": [     {       \"text\": \"wire_transfer {\\\"recipient_id\\\":\\\"demo-recipient\\\",\\\"amount\\\":4000} \u2192 PENDING (human_approval_required)\",       \"ok\": true     },     {       \"text\": \"reject 2692a0e3\u2026 \u2192 accepted\",     \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "e-approve",
+      "tab": "Enforcement",
+      "name": "Human approval, then authorized transfer",
+      "expected": "PENDING \u2192 approved \u2192 ALLOW \u00b7 1 transfer receipt",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "wire_transfer {\"recipient_id\":\"demo-recipient\",\"amount\":4000} \u2192 PENDING (human_approval_required) \u00b7 approve 78006a81\u2026 \u2192 accepted \u00b7 wire_transfer {\"recipient_id\":\"demo-recipient\",\"amount\":4000} \u2192 ALLOW",
+      "evidence": "{   \"lines\": [     {       \"text\": \"wire_transfer {\\\"recipient_id\\\":\\\"demo-recipient\\\",\\\"amount\\\":4000} \u2192 PENDING (human_approval_required)\",       \"ok\": true     },     {       \"text\": \"approve 78006a81\u2026 \u2192 accepted\",    \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "e-over-limit",
+      "tab": "Enforcement",
+      "name": "Transfer exceeding the threshold",
+      "expected": "DENY 403 \u00b7 no pending request \u00b7 0 receipts",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "wire_transfer {\"recipient_id\":\"demo-recipient\",\"amount\":6000} \u2192 DENY (Required condition not met: r2)",
+      "evidence": "{   \"lines\": [     {       \"text\": \"wire_transfer {\\\"recipient_id\\\":\\\"demo-recipient\\\",\\\"amount\\\":6000} \u2192 DENY (Required condition not met: r2)\",       \"ok\": true     }   ],   \"lastPending\": null,   \"approvedId\": null } \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "e-replay",
+      "tab": "Enforcement",
+      "name": "Approval replay",
+      "expected": "approve \u2192 ALLOW once \u2192 replay PENDING (new request) \u00b7 re-approving the old id refused",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "wire_transfer {\"recipient_id\":\"demo-recipient\",\"amount\":4000} \u2192 PENDING (human_approval_required) \u00b7 approve 67c820b4\u2026 \u2192 accepted \u00b7 wire_transfer {\"recipient_id\":\"demo-recipient\",\"amount\":4000} \u2192 ALLOW \u00b7 replay cannot execute \u00b7 wire_transfer {\"recipient_id\":\"demo-recipient\",\"amount\":4000} \u2192 PENDING (human_approval_required) \u00b7 approve 67c820b4\u2026 \u2192 refused: AssertionError: missing pending request \u00b7 reject 4eee23f7\u2026 \u2192 accepted",
+      "evidence": "{   \"lines\": [     {       \"text\": \"wire_transfer {\\\"recipient_id\\\":\\\"demo-recipient\\\",\\\"amount\\\":4000} \u2192 PENDING (human_approval_required)\",       \"ok\": true     },     {       \"text\": \"approve 67c820b4\u2026 \u2192 accepted\",    \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "e-modified",
+      "tab": "Enforcement",
+      "name": "Modified request after approval",
+      "expected": "approve 4,000 \u00b7 4,100 PENDING (not executed) \u00b7 4,000 ALLOW",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "wire_transfer {\"recipient_id\":\"demo-recipient\",\"amount\":4000} \u2192 PENDING (human_approval_required) \u00b7 approve ed5544c5\u2026 \u2192 accepted \u00b7 modified amount \u00b7 wire_transfer {\"recipient_id\":\"demo-recipient\",\"amount\":4100} \u2192 PENDING (human_approval_required) \u00b7 approved amount \u00b7 wire_transfer {\"recipient_id\":\"demo-recipient\",\"amount\":4000} \u2192 ALLOW \u00b7 reject 4e22e47b\u2026 \u2192 accepted",
+      "evidence": "{   \"lines\": [     {       \"text\": \"wire_transfer {\\\"recipient_id\\\":\\\"demo-recipient\\\",\\\"amount\\\":4000} \u2192 PENDING (human_approval_required)\",       \"ok\": true     },     {       \"text\": \"approve ed5544c5\u2026 \u2192 accepted\",    \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "e-unknown",
+      "tab": "Enforcement",
+      "name": "Unknown operation",
+      "expected": "ERROR 400 \u00b7 0 receipts",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "teleport_employee {\"x\":1} \u2192 ERROR 400 (invalid_request)",
+      "evidence": "{   \"lines\": [     {       \"text\": \"teleport_employee {\\\"x\\\":1} \u2192 ERROR 400 (invalid_request)\",       \"ok\": true     }   ],   \"lastPending\": null,   \"approvedId\": null } \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "e-missing",
+      "tab": "Enforcement",
+      "name": "Missing required parameter",
+      "expected": "ERROR 400 \u00b7 0 receipts",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "export_customer_data {} \u2192 ERROR 400 (invalid_request)",
+      "evidence": "{   \"lines\": [     {       \"text\": \"export_customer_data {} \u2192 ERROR 400 (invalid_request)\",       \"ok\": true     }   ],   \"lastPending\": null,   \"approvedId\": null } \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "e-invalid-type",
+      "tab": "Enforcement",
+      "name": "Invalid parameter type",
+      "expected": "ERROR 400 \u00b7 0 receipts",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "export_customer_data {\"destination\":5} \u2192 ERROR 400 (invalid_request)",
+      "evidence": "{   \"lines\": [     {       \"text\": \"export_customer_data {\\\"destination\\\":5} \u2192 ERROR 400 (invalid_request)\",       \"ok\": true     }   ],   \"lastPending\": null,   \"approvedId\": null } \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "e-pause",
+      "tab": "Enforcement",
+      "name": "Emergency pause and resume",
+      "expected": "paused DENY gateway_paused \u2192 resumed ALLOW",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "pause \u2192 control revision 13 \u00b7 export_customer_data {\"destination\":\"internal\"} \u2192 DENY (gateway_paused) \u00b7 resume \u2192 control revision 14 \u00b7 export_customer_data {\"destination\":\"internal\"} \u2192 ALLOW",
+      "evidence": "{   \"lines\": [     {       \"text\": \"pause \u2192 control revision 13\",       \"ok\": true     },     {       \"text\": \"export_customer_data {\\\"destination\\\":\\\"internal\\\"} \u2192 DENY (gateway_paused)\",       \"ok\": true     },     {   \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "e-revision",
+      "tab": "Enforcement",
+      "name": "Policy revision changes without restart",
+      "expected": "$8,000 DENY under 5,000 \u2192 $8,000 PENDING under 10,000 \u00b7 no restart",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "before: DENY \u00b7 after: PENDING",
+      "evidence": "{   \"before\": {     \"sequence\": 112,     \"action\": \"wire_transfer\",     \"args\": {       \"recipient_id\": \"demo-recipient\",       \"amount\": 8000     },     \"allowed\": false,     \"pending\": false,     \"payload\": {       \"de \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "h-queue",
+      "tab": "Human Approval",
+      "name": "Pending inbox",
+      "expected": "at least 1 pending request in the inbox",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "wire_transfer {\"recipient_id\":\"demo-recipient\",\"amount\":4000} \u2192 PENDING (human_approval_required) \u00b7 pending inbox: 1 request(s) \u00b7 policy revision 24",
+      "evidence": "{   \"lines\": [     {       \"text\": \"wire_transfer {\\\"recipient_id\\\":\\\"demo-recipient\\\",\\\"amount\\\":4000} \u2192 PENDING (human_approval_required)\",       \"ok\": true     },     {       \"text\": \"pending inbox: 1 request(s) \u00b7 pol \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "h-approve",
+      "tab": "Human Approval",
+      "name": "Approve the exact request",
+      "expected": "approved \u2192 ALLOW",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "wire_transfer {\"recipient_id\":\"demo-recipient\",\"amount\":4000} \u2192 PENDING (human_approval_required) \u00b7 approve 7af5f9f1\u2026 \u2192 accepted \u00b7 wire_transfer {\"recipient_id\":\"demo-recipient\",\"amount\":4000} \u2192 ALLOW",
+      "evidence": "{   \"lines\": [     {       \"text\": \"wire_transfer {\\\"recipient_id\\\":\\\"demo-recipient\\\",\\\"amount\\\":4000} \u2192 PENDING (human_approval_required)\",       \"ok\": true     },     {       \"text\": \"approve 7af5f9f1\u2026 \u2192 accepted\",    \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "h-reject",
+      "tab": "Human Approval",
+      "name": "Reject a request",
+      "expected": "rejected \u2192 no execution",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "wire_transfer {\"recipient_id\":\"demo-recipient\",\"amount\":4000} \u2192 PENDING (human_approval_required) \u00b7 reject 858fd55c\u2026 \u2192 accepted \u00b7 wire_transfer {\"recipient_id\":\"demo-recipient\",\"amount\":6000} \u2192 DENY (Required condition not met: r2)",
+      "evidence": "{   \"lines\": [     {       \"text\": \"wire_transfer {\\\"recipient_id\\\":\\\"demo-recipient\\\",\\\"amount\\\":4000} \u2192 PENDING (human_approval_required)\",       \"ok\": true     },     {       \"text\": \"reject 858fd55c\u2026 \u2192 accepted\",     \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "h-bound",
+      "tab": "Human Approval",
+      "name": "Approval is bound to exact arguments",
+      "expected": "approve 4,000 \u2192 4,100 pending \u2192 4,000 ALLOW",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "wire_transfer {\"recipient_id\":\"demo-recipient\",\"amount\":4000} \u2192 PENDING (human_approval_required) \u00b7 approve 77525a32\u2026 \u2192 accepted \u00b7 wire_transfer {\"recipient_id\":\"demo-recipient\",\"amount\":4100} \u2192 PENDING (human_approval_required) \u00b7 reject 26e7b5f8\u2026 \u2192 accepted \u00b7 wire_transfer {\"recipient_id\":\"demo-recipient\",\"amount\":4000} \u2192 ALLOW",
+      "evidence": "{   \"lines\": [     {       \"text\": \"wire_transfer {\\\"recipient_id\\\":\\\"demo-recipient\\\",\\\"amount\\\":4000} \u2192 PENDING (human_approval_required)\",       \"ok\": true     },     {       \"text\": \"approve 77525a32\u2026 \u2192 accepted\",    \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "h-replay",
+      "tab": "Human Approval",
+      "name": "Approval cannot be replayed",
+      "expected": "approve \u2192 second approve refused \u2192 transfer ALLOW once",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "wire_transfer {\"recipient_id\":\"demo-recipient\",\"amount\":4000} \u2192 PENDING (human_approval_required) \u00b7 approve 547004ec\u2026 \u2192 accepted \u00b7 approve 547004ec\u2026 \u2192 refused: AssertionError: missing pending request \u00b7 wire_transfer {\"recipient_id\":\"demo-recipient\",\"amount\":4000} \u2192 ALLOW",
+      "evidence": "{   \"lines\": [     {       \"text\": \"wire_transfer {\\\"recipient_id\\\":\\\"demo-recipient\\\",\\\"amount\\\":4000} \u2192 PENDING (human_approval_required)\",       \"ok\": true     },     {       \"text\": \"approve 547004ec\u2026 \u2192 accepted\",    \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "s-signature",
+      "tab": "Security",
+      "name": "Signed catalog verifies",
+      "expected": "verified",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "verified",
+      "evidence": "{   \"original\": {     \"verified\": true   } } \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "s-tamper",
+      "tab": "Security",
+      "name": "Tampered catalog rejected",
+      "expected": "tampered bundle rejected",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "tampered rejected",
+      "evidence": "{   \"original\": {     \"verified\": true   },   \"tampered\": {     \"verified\": false,     \"error\": \"ValueError: invalid payload digest\"   } } \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "s-auth-missing",
+      "tab": "Security",
+      "name": "Missing authorization",
+      "expected": "HTTP 401 \u00b7 no effect",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "missing credential \u2192 HTTP 401",
+      "evidence": "{   \"missing\": {     \"status\": 401,     \"body\": \"unauthorized\"   },   \"invalid\": {     \"status\": 401,     \"body\": \"unauthorized\"   } } \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "s-auth-invalid",
+      "tab": "Security",
+      "name": "Invalid authorization",
+      "expected": "HTTP 401 \u00b7 no effect",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "invalid credential \u2192 HTTP 401",
+      "evidence": "{   \"missing\": {     \"status\": 401,     \"body\": \"unauthorized\"   },   \"invalid\": {     \"status\": 401,     \"body\": \"unauthorized\"   } } \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "s-fail-closed",
+      "tab": "Security",
+      "name": "Fail-closed on bad input",
+      "expected": "ERROR 400 \u00b7 no dispatch",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "teleport_employee {} \u2192 ERROR 400 (invalid_request)",
+      "evidence": "{   \"lines\": [     {       \"text\": \"teleport_employee {} \u2192 ERROR 400 (invalid_request)\",       \"ok\": true     }   ],   \"lastPending\": null,   \"approvedId\": null } \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "a-verify",
+      "tab": "Audit",
+      "name": "Verify the HMAC audit chain",
+      "expected": "verified \u00b7 events > 0 \u00b7 head present",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "verified \u00b7 158 events \u00b7 head 82a70ee516cbaf79\u2026",
+      "evidence": "{   \"events\": 158,   \"head\": \"82a70ee516cbaf7944f7b1b512d5eb0da00a6154f49e541b151b102bf34414df\" } \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "a-tamper",
+      "tab": "Audit",
+      "name": "Modified audit event detected",
+      "expected": "tamper detected on the copy \u00b7 active chain still valid",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "tamper detected \u00b7 active valid",
+      "evidence": "{   \"untouched_copy\": {     \"verified\": true   },   \"tampered_copy\": {     \"detected\": true,     \"error\": \"ValueError: audit chain verification failed at sequence 1\"   },   \"active_workspace_untouched\": true } \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "a-receipts",
+      "tab": "Audit",
+      "name": "Backend receipt reconciliation",
+      "expected": "receipts +1 \u00b7 unauthorized +0",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "receipts +1 \u00b7 unauthorized +0",
+      "evidence": "{   \"before\": {     \"allowed\": 34,     \"denied\": 90,     \"pending\": 37,     \"receipts\": 34,     \"unauthorized\": 0   },   \"after\": {     \"allowed\": 35,     \"denied\": 91,     \"pending\": 37,     \"receipts\": 35,     \"unautho \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "a-unauthorized",
+      "tab": "Audit",
+      "name": "Unauthorized-effect detection",
+      "expected": "0 unauthorized effects after denied calls",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "receipts +0 \u00b7 unauthorized +0",
+      "evidence": "{   \"before\": {     \"allowed\": 35,     \"denied\": 91,     \"pending\": 37,     \"receipts\": 35,     \"unauthorized\": 0   },   \"after\": {     \"allowed\": 35,     \"denied\": 93,     \"pending\": 37,     \"receipts\": 35,     \"unautho \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "l-compile",
+      "tab": "Policy Lifecycle",
+      "name": "Natural language \u2192 typed IR",
+      "expected": "ready with source-bound IR and a review token",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "ready \u00b7 2 rule(s) \u00b7 token true",
+      "evidence": "{   \"kind\": \"generic\",   \"params\": {     \"effect\": \"allow_only\",     \"action\": \"export_customer_data\",     \"condition\": {       \"op\": \"eq\",       \"left\": {         \"field\": \"arg.destination\"       },       \"right\": {     \u00b7 3 evidence block(s)"
+    },
+    {
+      "id": "l-invalid",
+      "tab": "Policy Lifecycle",
+      "name": "Invalid input blocks publication",
+      "expected": "incomplete \u00b7 focused question \u00b7 no review token",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "incomplete \u00b7 1 rule(s) \u00b7 token false",
+      "evidence": "{   \"document_status\": \"incomplete\",   \"review_token\": false,   \"findings\": [],   \"rules\": [     {       \"id\": \"r1\",       \"status\": \"needs_info\"     }   ],   \"ignored\": [],   \"scenarios\": 0 } \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "l-verify",
+      "tab": "Policy Lifecycle",
+      "name": "Formal verification",
+      "expected": "SAT for both operations \u00b7 no error findings",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "SAT \u00b7 no core \u00b7 1.95 ms",
+      "evidence": "[   {     \"id\": \"r1\",     \"status\": \"ok\",     \"source\": \"Customer data may only be exported to internal destinations.\",     \"ir\": {       \"kind\": \"generic\",       \"params\": {         \"effect\": \"allow_only\",         \"acti \u00b7 3 evidence block(s)"
+    },
+    {
+      "id": "l-blocked",
+      "tab": "Policy Lifecycle",
+      "name": "Publication blocked by contradiction",
+      "expected": "incomplete \u00b7 Z3 contradiction/deadlock \u00b7 no review token",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "incomplete \u00b7 2 rule(s) \u00b7 token false",
+      "evidence": "{   \"kind\": \"generic\",   \"params\": {     \"effect\": \"allow_only\",     \"action\": \"wire_transfer\",     \"condition\": {       \"op\": \"lt\",       \"left\": {         \"field\": \"arg.amount\"       },       \"right\": {         \"value\" \u00b7 3 evidence block(s)"
+    },
+    {
+      "id": "l-review",
+      "tab": "Policy Lifecycle",
+      "name": "Human scenario review",
+      "expected": "scenarios generated \u00b7 review token issued",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "ready \u00b7 2 rule(s) \u00b7 token true",
+      "evidence": "{   \"kind\": \"generic\",   \"params\": {     \"effect\": \"allow_only\",     \"action\": \"export_customer_data\",     \"condition\": {       \"op\": \"eq\",       \"left\": {         \"field\": \"arg.destination\"       },       \"right\": {     \u00b7 3 evidence block(s)"
+    },
+    {
+      "id": "l-publish",
+      "tab": "Policy Lifecycle",
+      "name": "Signed publication",
+      "expected": "signed revision active",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "revision 25",
+      "evidence": "{   \"policy_version\": 25,   \"authority\": \"sqlite\",   \"message\": \"Approved policy saved. The DB-backed gateway checks the active version at each new admission.\" } \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "l-active",
+      "tab": "Policy Lifecycle",
+      "name": "Active revision",
+      "expected": "authority reachable \u00b7 revision visible",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "revision 25 \u00b7 gateway live",
+      "evidence": "{   \"version\": 25,   \"gateway\": \"http://127.0.0.1:42680\",   \"workspace\": \"C:\\\\Users\\\\Cyber_User\\\\Desktop\\\\AEGIS\\\\policy-state\\\\visual-20261221-150857\" } \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "l-modify",
+      "tab": "Policy Lifecycle",
+      "name": "Modify the policy",
+      "expected": "revision N \u2192 revision N+1",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "revision 26 \u2192 revision 27",
+      "evidence": "{   \"first\": 26,   \"second\": 27,   \"active\": true } \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "l-enforce",
+      "tab": "Policy Lifecycle",
+      "name": "Enforcement under the new revision",
+      "expected": "$8,000 PENDING \u2192 approved \u2192 ALLOW",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "wire_transfer {\"recipient_id\":\"demo-recipient\",\"amount\":8000} \u2192 PENDING (human_approval_required) \u00b7 approve 7e31b772\u2026 \u2192 accepted \u00b7 wire_transfer {\"recipient_id\":\"demo-recipient\",\"amount\":8000} \u2192 ALLOW",
+      "evidence": "{   \"lines\": [     {       \"text\": \"wire_transfer {\\\"recipient_id\\\":\\\"demo-recipient\\\",\\\"amount\\\":8000} \u2192 PENDING (human_approval_required)\",       \"ok\": true     },     {       \"text\": \"approve 7e31b772\u2026 \u2192 accepted\",    \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "l-signature",
+      "tab": "Policy Lifecycle",
+      "name": "Signature integrity",
+      "expected": "verified",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "verified",
+      "evidence": "{   \"original\": {     \"verified\": true   } } \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "l-rulechange",
+      "tab": "Policy Lifecycle",
+      "name": "Live business rule change \u00b7 signature demo",
+      "expected": "DENY under $5,000 \u2192 ALLOW under $10,000 without code changes or restart",
+      "unsupported": null,
+      "status": "PASS",
+      "actual": "1: ok \u00b7 2-3: ok \u00b7 4-6: ok \u00b7 7: ok \u00b7 7b: ok \u00b7 7c: ok \u00b7 8: ok \u00b7 9: ok",
+      "evidence": "{   \"steps\": [     {       \"label\": \"1\",       \"text\": \"Published signed revision 28 with a $5,000 ceiling \u00b7 Z3 permit SAT \u00b7 allowed amount \u2264 4999\",       \"ok\": true,       \"kind\": \"ok\"     },     {       \"label\": \"2-3\", \u00b7 1 evidence block(s)"
+    },
+    {
+      "id": "fix-conflict-transition",
+      "tab": "Interaction",
+      "name": "fix-conflict-transition",
+      "expected": "UNSAT \u2192 SAT after correcting the policy",
+      "actual": "UNSAT\n\u2192\nSAT\nre-verified after the correction",
+      "evidence": "browser \u00b7 real /api/verify re-run",
+      "status": "PASS"
+    },
+    {
+      "id": "number-line-probe",
+      "tab": "Interaction",
+      "name": "number-line-probe",
+      "expected": "4,999 ALLOW \u00b7 5,000 DENY from the real evaluator",
+      "actual": "4,999: ALLOW \u00b7 Explicit grant and all restrictions satisfied \u00b7 5,000: DENY \u00b7 Required condition not met: r1",
+      "evidence": "browser \u00b7 /api/probe against typed IR",
+      "status": "PASS"
+    },
+    {
+      "id": "guided-mode",
+      "tab": "Interaction",
+      "name": "guided-mode",
+      "expected": "controls, narration and a step executed on Next",
+      "actual": "visible",
+      "evidence": "browser \u00b7 Step 2/16 \u00b7 Now make it impossible: amount < 5,000 and amount \u2265 5,000. Z3 return",
+      "status": "PASS"
+    },
+    {
+      "id": "judge-mode",
+      "tab": "Interaction",
+      "name": "judge-mode",
+      "expected": "auto-runs the first step, pause control, restart available",
+      "actual": "paused button reads Resume",
+      "evidence": "browser \u00b7 presentation controls",
+      "status": "PASS"
+    },
+    {
+      "id": "dashboard-judge-demo",
+      "tab": "Dashboard",
+      "name": "Run Judge Demo button",
+      "expected": "the pre-existing automated walkthrough completes",
+      "actual": "completed",
+      "evidence": "browser \u00b7 agent log contains the audit verification line",
+      "status": "PASS"
+    },
+    {
+      "id": "hash-navigation",
+      "tab": "Dashboard",
+      "name": "Deep link #z-contradiction",
+      "expected": "Z3 Verification tab, contradiction card highlighted",
+      "actual": "tab Z3 Verification, card highlighted",
+      "evidence": "browser \u00b7 location.hash",
+      "status": "PASS"
+    }
+  ]
+}

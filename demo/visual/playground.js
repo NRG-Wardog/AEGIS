@@ -7,7 +7,8 @@
  * visible and labelled UNSUPPORTED with the exact limitation.
  */
 
-const TABS = ["Authoring Studio", "Policy Compiler", "Z3 Verification", "Enforcement", "Human Approval",
+/* The Authoring Studio now has its own top-level area (Studio); the Lab shows the rest. */
+const TABS = ["Policy Compiler", "Z3 Verification", "Enforcement", "Human Approval",
   "Security", "Audit", "Policy Lifecycle", "Coverage Matrix"];
 
 const limitPolicy = (n) =>
@@ -557,7 +558,7 @@ const TOUR_TEXT = {
 
 const ui = {
   tab: TABS[0], mode: "explore", tourIndex: 0, paused: false, timer: null,
-  activeDocument: null, results: new Map()
+  activeDocument: null, results: new Map(), selected: {}
 };
 
 function exampleById(id) { return EXAMPLES.find((item) => item.id === id); }
@@ -624,11 +625,48 @@ function renderExamples() {
   box.replaceChildren();
   if (ui.tab === "Authoring Studio") { window.renderAuthoringTab(box); return; }
   if (ui.tab === "Coverage Matrix") { renderCoverageTab(box); return; }
-  if (ui.tab === "Z3 Verification") box.appendChild(renderZ3Legend());
-  for (const example of EXAMPLES.filter((item) => item.tab === ui.tab)) {
-    box.appendChild(renderCard(example));
+  const examples = EXAMPLES.filter((item) => item.tab === ui.tab);
+  if (!ui.selected[ui.tab] || !examples.some((item) => item.id === ui.selected[ui.tab])) ui.selected[ui.tab] = examples.length ? examples[0].id : null;
+  const split = el("div", "lab-split");
+  const list = el("nav", "lab-list");
+  list.setAttribute("aria-label", ui.tab + " examples");
+  list.appendChild(el("p", "lab-list-head", examples.length + " examples"));
+  for (const example of examples) {
+    const item = el("button", "lab-item");
+    item.dataset.testid = "lab-item-" + example.id;
+    item.dataset.item = example.id;
+    item.append(el("span", "lab-dot"), el("span", "lab-name", example.name));
+    item.onclick = () => selectExample(example.id);
+    list.appendChild(item);
   }
+  const detail = el("section", "lab-detail");
+  if (ui.tab === "Z3 Verification") detail.appendChild(renderZ3Legend());
+  for (const example of examples) detail.appendChild(renderCard(example));
+  split.append(list, detail);
+  box.appendChild(split);
+  selectExample(ui.selected[ui.tab]);
   applyMode();
+}
+
+/* Show one example in the detail pane; the others stay in the DOM (hidden) so tours and "run all" keep working. */
+function selectExample(id) {
+  if (!id) return;
+  ui.selected[ui.tab] = id;
+  document.querySelectorAll("#examples .example").forEach((card) => { card.hidden = card.dataset.exampleId !== id; });
+  refreshLabList();
+}
+
+function refreshLabList() {
+  document.querySelectorAll("#examples .lab-item").forEach((item) => {
+    const id = item.dataset.item;
+    const result = ui.results.get(id);
+    const example = exampleById(id);
+    const status = example && example.unsupported ? "UNSUPPORTED" : result ? result.status : "";
+    item.classList.toggle("on", ui.selected[ui.tab] === id);
+    item.setAttribute("aria-current", ui.selected[ui.tab] === id ? "true" : "false");
+    item.dataset.verdict = status;
+    item.querySelector(".lab-dot").title = status || "not run yet";
+  });
 }
 
 function renderZ3Legend() {
@@ -718,6 +756,9 @@ async function runExample(example, card, options = {}) {
   card.dataset.exampleStatus = outcome.status;
   statusBox.replaceChildren(statusBadge(outcome.status));
   resultBox.replaceChildren();
+  resultBox.appendChild(el("p", "plain-verdict " + outcome.status,
+    outcome.status === "PASS" ? "✓ AEGIS behaved as expected." :
+    outcome.status === "FAIL" ? "✗ AEGIS did not behave as expected." : "Result: " + outcome.status));
   const head = el("div", "result-head");
   head.appendChild(statusBadge(outcome.status));
   head.appendChild(el("span", "hint", "expected: " + (outcome.expected || example.expected)));
@@ -730,6 +771,7 @@ async function runExample(example, card, options = {}) {
   ui.results.set(example.id, { status: outcome.status, expected: outcome.expected || example.expected,
     actual: outcome.actual || "", evidence: outcome.evidence });
   buttons.forEach((button) => { button.disabled = false; });
+  refreshLabList();
   if (example.unsupported) {
     card.querySelector(".run-example").disabled = true;
   }
@@ -1433,6 +1475,7 @@ async function showTourStep(runIt) {
   const example = exampleById(id);
   if (!example) return;
   ui.tab = example.tab;
+  ui.selected[example.tab] = id;
   renderTabs();
   renderExamples();
   const card = document.querySelector('[data-example-id="' + id + '"]');
@@ -1520,7 +1563,7 @@ function renderCoverageTab(box) {
         continue;
       }
       progress.textContent = "running " + example.name + "…";
-      ui.tab = example.tab; renderTabs(); renderExamples();
+      ui.tab = example.tab; ui.selected[example.tab] = example.id; renderTabs(); renderExamples();
       const card = document.querySelector('[data-example-id="' + example.id + '"]');
       if (card) await runExample(example, card);
     }
@@ -1561,7 +1604,9 @@ function openHash() {
   const hash = (location.hash || "").replace("#", "");
   const example = hash && exampleById(hash);
   if (!example) return;
+  if (window.showArea) window.showArea("lab");
   ui.tab = example.tab;
+  ui.selected[example.tab] = hash;
   renderTabs();
   renderExamples();
   const card = document.querySelector('[data-example-id="' + hash + '"]');
@@ -1574,6 +1619,7 @@ function openHash() {
 
 function startPlayground() {
   wirePlayground();
+  if (window.renderAuthoringTab && $("studio-root")) window.renderAuthoringTab($("studio-root"));
   renderTabs();
   renderExamples();
   openHash();

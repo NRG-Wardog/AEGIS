@@ -16,6 +16,19 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def wait_compiled(page, timeout=180000):
+    """Wait until the Studio has finished the compile that "Use template" started.
+
+    "Use template" re-renders the author view at once, so the previous template's
+    review is still on screen until the new compile returns; while it runs the
+    send button reads "Working…". Waiting for that to clear avoids confirming the
+    previous template's scenarios.
+    """
+    page.wait_for_function(
+        "() => ![...document.querySelectorAll('#authoring-root button')].some(b => b.textContent.trim() === 'Working…')",
+        timeout=timeout)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default="http://127.0.0.1:8901")
@@ -33,6 +46,8 @@ def main(argv=None):
                 if message.type == "error" and "Failed to load resource" not in message.text else None)
         page.on("pageerror", lambda error: report["console_errors"].append("pageerror: " + str(error)))
         page.goto(args.base, wait_until="networkidle")
+        # The Authoring Studio lives in the "Studio" area of the top navigation.
+        page.get_by_role("button", name="Studio", exact=True).click()
         page.wait_for_selector("#authoring-root")
 
         # 1. Template gallery sweep.
@@ -65,9 +80,11 @@ def main(argv=None):
         report["multi_turn"] = {}
         page.get_by_role("button", name="Template gallery").click()
         page.locator('[data-template-id="t-incomplete"]').get_by_role("button", name="Use template").click()
+        wait_compiled(page)
         page.wait_for_selector(".au-questions input")
         page.locator(".au-questions input").first.fill("Use the bank wire transfer with approval")
         page.get_by_role("button", name="Send answer").click()
+        wait_compiled(page)
         page.wait_for_selector(".au-note.warn", timeout=120000)
         report["multi_turn"]["answer_sent"] = True
         report["multi_turn"]["still_open"] = page.locator(".au-questions").count() > 0
@@ -76,6 +93,7 @@ def main(argv=None):
         page.locator(".au-rewrite textarea").first.fill(
             "Wire transfers are permitted only for amounts below 5,000 and after a human approves the specific request.")
         page.get_by_role("button", name="Recompile corrected clause").click()
+        wait_compiled(page)
         page.wait_for_selector(".au-review", timeout=180000)
         report["multi_turn"]["rewrite_ready"] = True
         print("multi-turn:", report["multi_turn"], flush=True)
@@ -84,12 +102,14 @@ def main(argv=None):
         report["variants"] = {}
         page.get_by_role("button", name="Template gallery").click()
         page.locator('[data-template-id="t-variants"]').get_by_role("button", name="Use template").click()
+        wait_compiled(page)
         page.wait_for_selector(".au-variants")
         page.get_by_role("button", name="Compare behavior of V1 / V2").click()
         page.wait_for_function("() => document.querySelectorAll('.au-variant .au-note').length >= 2", timeout=120000)
         report["variants"]["comparison"] = page.eval_on_selector_all(
             ".au-variant .au-note", "els => els.map(e => e.textContent)")
         page.locator(".au-variant").nth(1).get_by_role("button", name="Use this reading").click()
+        wait_compiled(page)
         page.wait_for_selector(".au-review", timeout=180000)
         report["variants"]["chosen"] = "V2"
         print("variants:", report["variants"], flush=True)
@@ -97,6 +117,7 @@ def main(argv=None):
         # 5. Human review, signed publication and real gateway requests.
         page.get_by_role("button", name="Template gallery").click()
         page.locator('[data-template-id="t-clean"]').get_by_role("button", name="Use template").click()
+        wait_compiled(page)
         page.wait_for_selector(".au-review")
         report["human_flow"]["scenarios"] = page.locator(".au-scenario").count()
         page.get_by_role("button", name="Confirm all SMT proposals").click()

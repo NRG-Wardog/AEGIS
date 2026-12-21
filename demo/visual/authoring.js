@@ -363,24 +363,41 @@
 
   /* ------------------------------------------------------------ author view */
 
+  /* Three panes: the conversation, what AEGIS understood, and the check / publish / test column. */
+  function pane(cls, testid, title, hint) {
+    const col = node("section", "au-pane " + cls);
+    col.dataset.testid = testid;
+    const head = node("div", "au-pane-head");
+    head.append(node("h4", "", title), node("p", "hint", hint));
+    col.appendChild(head);
+    return col;
+  }
+
   function renderAuthorView() {
-    const wrap = node("div", "au-author");
-    wrap.appendChild(renderChat());
-    wrap.appendChild(renderComposer());
-    if (S.variants) wrap.appendChild(renderVariants());
+    const wrap = node("div", "au-author au-three");
+    const talk = pane("au-pane-talk", "studio-pane-talk", "1 · Conversation", "Write or answer in plain English.");
+    talk.appendChild(renderChat());
+    talk.appendChild(renderComposer());
+    if (S.variants) talk.appendChild(renderVariants());
+    const rules = pane("au-pane-rules", "studio-pane-rules", "2 · What AEGIS understood", "One typed rule per sentence, and any open questions.");
+    const check = pane("au-pane-check", "studio-pane-check", "3 · Verify, review, publish", "Z3 findings, your review, the signed revision and live requests.");
     if (S.compiled) {
       const result = S.compiled.result;
-      wrap.appendChild(renderSummary(result));
-      wrap.appendChild(renderRules(result));
-      wrap.appendChild(renderFindings(result));
+      rules.appendChild(renderSummary(result));
+      rules.appendChild(renderRules(result));
+      check.appendChild(renderFindings(result));
       if (result.document_status === "ready") {
-        wrap.appendChild(renderReview(result));
-        wrap.appendChild(renderPublish());
+        check.appendChild(renderReview(result));
+        check.appendChild(renderPublish());
       } else {
-        wrap.appendChild(renderBlocked(result));
+        check.appendChild(renderBlocked(result));
       }
+    } else {
+      rules.appendChild(node("p", "au-empty", S.busy ? "Compiling…" : "Send a policy, or pick a template, to see each sentence turned into a rule."));
+      check.appendChild(node("p", "au-empty", "Verification and review appear once the policy is understood."));
     }
-    if (S.published) wrap.appendChild(renderRequests());
+    if (S.published) check.appendChild(renderRequests());
+    wrap.append(talk, rules, check);
     return wrap;
   }
 

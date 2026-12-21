@@ -34,6 +34,7 @@ def record(rows, name, expected, actual, evidence, ok):
 def check_extras(page, rows, timeout):
     """Exercise the fix-transition, the live number line and the three modes."""
     page.get_by_role("button", name="Z3 Verification", exact=True).click()
+    page.locator('[data-testid="lab-item-z-contradiction"]').click()
     card = page.locator('[data-example-id="z-contradiction"]')
     card.get_by_role("button", name="Load example").click()
     card.locator("button.run-example").click()
@@ -45,6 +46,7 @@ def check_extras(page, rows, timeout):
            transition, "browser · real /api/verify re-run", "UNSAT" in transition and "SAT" in transition)
 
     page.get_by_role("button", name="Z3 Verification", exact=True).click()
+    page.locator('[data-testid="lab-item-z-boundary"]').click()
     card = page.locator('[data-example-id="z-boundary"]')
     card.get_by_role("button", name="Load example").click()
     card.locator("button.run-example").click()
@@ -64,7 +66,7 @@ def check_extras(page, rows, timeout):
            "4,999: " + allow_text + " · 5,000: " + deny_text,
            "browser · /api/probe against typed IR", "ALLOW" in allow_text and "DENY" in deny_text)
 
-    page.get_by_role("button", name="Guided demo").click()
+    page.locator('[data-testid="lab-mode-guided"]').click()
     guided_visible = page.locator("#tour-controls").is_visible() and page.locator("#tour-narration").is_visible()
     page.get_by_role("button", name="Next ▶").click()
     page.locator('[data-example-id="z-contradiction"] .example-result .status.PASS').first.wait_for(timeout=timeout * 1000)
@@ -73,12 +75,12 @@ def check_extras(page, rows, timeout):
            "visible" if guided_visible else "not visible", "browser · " + guided_text[:80],
            guided_visible)
 
-    page.get_by_role("button", name="Judge mode").click()
+    page.locator('[data-testid="lab-mode-judge"]').click()
     page.locator("#tour-pause").wait_for(state="visible", timeout=15000)
     page.locator('[data-example-id="z-valid"] .example-result .status.PASS').first.wait_for(timeout=timeout * 1000)
     page.locator("#tour-pause").click()
     paused = page.locator("#tour-pause").inner_text().strip()
-    page.get_by_role("button", name="Explore").click()
+    page.locator('[data-testid="lab-mode-explore"]').click()
     record(rows, "judge-mode", "auto-runs the first step, pause control, restart available",
            "paused button reads " + paused, "browser · presentation controls",
            paused == "Resume" and page.locator("#tour-restart").count() == 1)
@@ -108,6 +110,8 @@ def main(argv=None):
                 if message.type == "error" else None)
         page.on("pageerror", lambda error: console_errors.append("pageerror: " + str(error)))
         page.goto(args.base, wait_until="networkidle")
+        # The playground lives in the "Lab" area of the top navigation.
+        page.get_by_role("button", name="Lab", exact=True).click()
         page.wait_for_selector("#tabs .tab")
         examples = page.evaluate("window.AEGIS.EXAMPLES.map(e => ({id:e.id, tab:e.tab, name:e.name, expected:e.expected, unsupported:e.unsupported || null}))")
         print(f"discovered {len(examples)} examples", flush=True)
@@ -121,6 +125,7 @@ def main(argv=None):
                 print(f"UNSUPPORTED {example['id']}", flush=True)
                 continue
             page.get_by_role("button", name=example["tab"], exact=True).click()
+            page.locator(f'[data-testid="lab-item-{example["id"]}"]').click()
             card = page.locator(f'[data-example-id="{example["id"]}"]')
             card.wait_for(state="visible", timeout=15000)
             card.get_by_role("button", name="Load example").click()

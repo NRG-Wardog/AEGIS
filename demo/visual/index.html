@@ -3,128 +3,269 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AEGIS · Live Policy Compiler &amp; Enforcement Console</title>
+  <title>AEGIS · Policy Compiler &amp; Enforcement Gateway</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/styles.css">
 </head>
-<body>
-  <header class="topbar">
+<body data-area="demo">
+  <!-- Inline icon set (the demo server serves only five files, so icons live here). -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4z M14 6l4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z M8.5 12l2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+    <symbol id="i-stamp" viewBox="0 0 24 24"><path d="M9 3h6v4l-1.5 5h-3L9 7V3z M5 13h14v4H5z M4 21h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M3 12h16 M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+    <symbol id="i-receipt" viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3z M9 8h6 M9 12h6 M9 16h3" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  </svg>
+
+  <div class="chrome">
+  <div class="brandbar"></div>
+  <header class="appbar">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2l12 4.5v8.8c0 7-5.1 13-12 14.7C9.1 28.3 4 22.3 4 15.3V6.5L16 2z" fill="#fff"/><path d="M10.5 16l4 4 7-8" fill="none" stroke="#185FA5" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <div class="brand">
-      <div class="mark">A</div>
-      <div>
-        <h1>AEGIS</h1>
-        <p>Policy compiler &amp; enforcement gateway · live console</p>
-      </div>
+      <strong>AEGIS</strong>
+      <span>English policy → verified, signed rules → enforced at the gateway</span>
     </div>
-    <div class="status">
-      <span class="pill" id="pill-revision">revision ·</span>
-      <span class="pill" id="pill-gateway">gateway ·</span>
-      <span class="pill" id="pill-llm">runtime LLM · none</span>
-    </div>
+    <nav class="areas" aria-label="Areas">
+      <button class="area-btn on" data-area="demo" aria-pressed="true">Demo</button>
+      <button class="area-btn" data-area="lab" aria-pressed="false">Lab</button>
+      <button class="area-btn" data-area="studio" aria-pressed="false">Studio</button>
+    </nav>
     <div class="actions">
-      <button class="btn primary" id="auto">▶ Run Judge Demo</button>
+      <button class="btn outline" id="auto">▶ Run Judge Demo</button>
+      <button class="btn ghost" id="present" title="Presenter mode: full screen, Space advances, ← → change steps, N shows notes">⛶ Present</button>
       <button class="btn ghost" id="reset">⟲ Reset Demo</button>
     </div>
   </header>
 
-  <main class="grid">
-    <section class="panel wide playground">
-      <div class="playground-head">
-        <h2><span class="num">◎</span> Interactive scenario playground</h2>
+  <section class="statusbar" aria-label="Live status">
+    <div class="stat"><span class="stat-label">Active policy</span><strong id="pill-revision">none</strong></div>
+    <div class="stat"><span class="stat-label">Gateway</span><strong id="pill-gateway">idle</strong></div>
+    <div class="stat"><span class="stat-label">Runtime LLM</span><strong id="pill-llm">none</strong></div>
+    <div class="stat-sep"></div>
+    <div class="stat"><span class="stat-label">Requests allowed</span><strong id="s-allowed">0</strong></div>
+    <div class="stat"><span class="stat-label">Requests stopped</span><strong id="s-denied">0</strong></div>
+    <div class="stat"><span class="stat-label">…of which held for approval</span><strong id="s-pending">0</strong></div>
+    <div class="stat"><span class="stat-label">Bank actions executed</span><strong id="s-receipts">0</strong></div>
+    <div class="stat good" id="s-unauthorized-box"><span class="stat-label">Unauthorized bank actions</span><strong id="s-unauthorized">0</strong></div>
+  </section>
+  </div>
+
+  <main>
+    <!-- ============================== DEMO ============================== -->
+    <section class="area" id="area-demo">
+      <ol class="progress" id="progress">
+        <li data-goto="1"><button><svg class="icon"><use href="#i-pen"/></svg><span class="ptext"><span class="plabel"><span class="pnum">1</span> Write policy</span><span class="pstatus" id="ps-1">Not started</span></span></button></li>
+        <li data-goto="2"><button><svg class="icon"><use href="#i-shield"/></svg><span class="ptext"><span class="plabel"><span class="pnum">2</span> Verify (Z3)</span><span class="pstatus" id="ps-2">Not started</span></span></button></li>
+        <li data-goto="3"><button><svg class="icon"><use href="#i-stamp"/></svg><span class="ptext"><span class="plabel"><span class="pnum">3</span> Review &amp; publish</span><span class="pstatus" id="ps-3">Not started</span></span></button></li>
+        <li data-goto="4"><button><svg class="icon"><use href="#i-arrow"/></svg><span class="ptext"><span class="plabel"><span class="pnum">4</span> Agent requests</span><span class="pstatus" id="ps-4">Not started</span></span></button></li>
+        <li data-goto="5"><button><svg class="icon"><use href="#i-receipt"/></svg><span class="ptext"><span class="plabel"><span class="pnum">5</span> Evidence</span><span class="pstatus" id="ps-5">Not started</span></span></button></li>
+      </ol>
+      <div class="judge-banner" id="judge-banner" hidden></div>
+      <aside class="notes" id="notes" hidden></aside>
+
+      <!-- Step 1 -->
+      <div class="step" data-step="1">
+        <header class="step-head">
+          <svg class="icon lg"><use href="#i-pen"/></svg>
+          <div><h2>Write the policy in plain English</h2>
+            <p class="lead">AEGIS compiles each sentence into a typed rule. An offline compiler does this; no AI model decides at runtime.</p></div>
+        </header>
+        <div class="two-col">
+          <div class="card">
+            <h3>Policy text</h3>
+            <div class="hl-wrap">
+              <div class="hl-backdrop" id="policy-hl" aria-hidden="true"></div>
+              <textarea id="policy" spellcheck="false">Customer data may only be exported to internal destinations.
+Wire transfers are permitted only for amounts below 5,000 and after a human approves the specific request.</textarea>
+            </div>
+            <p class="muted hl-hint">Point at a rule on the right, or click inside a sentence, to see how they match.</p>
+            <div class="row">
+              <button class="btn primary" id="compile">Compile policy</button>
+              <button class="btn" id="conflict">Add a conflicting sentence</button>
+              <button class="btn ghost" id="correct">Restore valid policy</button>
+            </div>
+          </div>
+          <div class="card">
+            <h3>What AEGIS understood</h3>
+            <div id="compile-result" class="stack empty">Compile the policy to see each sentence translated into a rule.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Step 2 -->
+      <div class="step" data-step="2" hidden>
+        <header class="step-head">
+          <svg class="icon lg"><use href="#i-shield"/></svg>
+          <div><h2>Verify the rules with Z3</h2>
+            <p class="lead">A theorem prover checks that the rules do not contradict each other before anything can be published.</p></div>
+        </header>
+        <div id="verification" class="stack empty">Compile a policy in step 1 to see the verification result.</div>
+      </div>
+
+      <!-- Step 3 -->
+      <div class="step" data-step="3" hidden>
+        <header class="step-head">
+          <svg class="icon lg"><use href="#i-stamp"/></svg>
+          <div><h2>Review the scenarios and publish</h2>
+            <p class="lead">A human checks what the policy will do in concrete cases. Only then is a signed revision activated.</p></div>
+        </header>
+        <div id="scenarios" class="stack empty">Scenarios appear here after a successful compile.</div>
+        <div class="row">
+          <button class="btn primary" id="publish" disabled>Publish signed revision</button>
+          <button class="btn" id="publish-auto" disabled>Publish with synthetic oracle</button>
+        </div>
+        <div id="publish-result" class="stack"></div>
+      </div>
+
+      <!-- Step 4 -->
+      <div class="step" data-step="4" hidden>
+        <header class="step-head">
+          <svg class="icon lg"><use href="#i-arrow"/></svg>
+          <div><h2>An AI agent sends requests</h2>
+            <p class="lead">Every request goes through the AEGIS gateway. The bank only acts if the published policy allows it.</p></div>
+        </header>
+        <div class="flow-card">
+        <div class="agent-say">
+          <span class="agent-avatar">AI</span>
+          <div><span class="say-label">Agent says <em>(scripted intent; the request it sends is real)</em></span>
+            <p id="agent-say-text">Waiting for the agent's first request.</p></div>
+        </div>
+        <div class="flow" id="flow">
+          <div class="node" data-node="agent"><strong>AI agent</strong><span>sends a request</span></div>
+          <div class="link"><i></i></div>
+          <div class="node" data-node="gateway"><strong>AEGIS gateway</strong><span>checks identity</span></div>
+          <div class="link"><i></i></div>
+          <div class="node" data-node="engine"><strong>Policy engine</strong><span>applies the rules</span></div>
+          <div class="link"><i></i></div>
+          <div class="node" data-node="backend"><strong>Bank</strong><span>executes the action</span></div>
+          <div class="packet" id="packet"></div>
+        </div>
+        </div>
+        <div class="request-grid">
+        <div class="calls">
+          <button class="btn call" data-call="export_internal"><span class="cnum">1</span>Export to an internal destination</button>
+          <button class="btn call" data-call="export_external"><span class="cnum">2</span>Export to an external destination</button>
+          <button class="btn call" data-call="transfer" id="transfer-first"><span class="cnum">3</span>Request a wire transfer</button>
+          <button class="btn call" id="approve" disabled><span class="cnum">4</span><span class="approve-label">Approve as a human</span></button>
+          <button class="btn call" data-call="transfer" id="transfer-again" disabled><span class="cnum">5</span>Send the approved transfer</button>
+          <button class="btn call" data-call="replay" id="replay" disabled><span class="cnum">6</span>Reuse the same approval</button>
+        </div>
+        <div class="request-side">
+          <div id="decision" class="stack empty">Choose a request on the left to see where it is decided.</div>
+          <div class="card ledger">
+            <h3>Request log</h3>
+            <div id="request-log" class="ledger-rows"><p class="muted">No requests yet.</p></div>
+          </div>
+        </div>
+        </div>
+        <details class="tech">
+          <summary>Request settings</summary>
+          <div class="params">
+            <label>Transfer amount<input id="p-amount" type="number" value="4000" min="0"></label>
+            <label>Recipient<input id="p-recipient" value="demo-recipient"></label>
+            <label>Destination<select id="p-destination"><option>internal</option><option>external</option></select></label>
+          </div>
+        </details>
+      </div>
+
+      <!-- Step 5 -->
+      <div class="step" data-step="5" hidden>
+        <header class="step-head">
+          <svg class="icon lg"><use href="#i-receipt"/></svg>
+          <div><h2>Evidence</h2>
+            <p class="lead">What the bank actually did, and a tamper-evident audit log of every decision.</p></div>
+        </header>
+        <div class="scoreboard" id="counters">
+          <div class="score"><strong id="c-total">0</strong><span>requests sent</span></div>
+          <div class="score"><strong id="c-allowed">0</strong><span>allowed</span></div>
+          <div class="score"><strong id="c-denied">0</strong><span>stopped by the gateway</span><em>incl. held for approval</em></div>
+          <div class="score"><strong id="c-pending">0</strong><span>held for human approval</span></div>
+          <div class="score"><strong id="c-receipts">0</strong><span>bank actions executed</span></div>
+          <div class="score good" id="c-unauthorized-box"><strong id="c-unauthorized">0</strong><span>unauthorized bank actions</span></div>
+          <div class="score" id="c-audit-box"><strong id="c-audit">—</strong><span>audit chain</span></div>
+        </div>
+        <div class="two-col">
+          <div class="card">
+            <h3>Bank receipts</h3>
+            <p class="muted">Every action the bank executed. Nothing else reached it.</p>
+            <table class="receipts">
+              <thead><tr><th>#</th><th>Action</th><th>Details</th></tr></thead>
+              <tbody id="receipt-rows"></tbody>
+            </table>
+          </div>
+          <div class="card">
+            <h3>Audit log</h3>
+            <p class="muted">Each decision is chained with an HMAC, so any edit to the log is detectable.</p>
+            <div class="row">
+              <button class="btn primary" id="verify-audit">Verify audit chain</button>
+              <button class="btn" id="tamper-audit">Try tampering (on a copy)</button>
+            </div>
+            <div id="chain" class="chain" aria-label="Audit chain"></div>
+            <div id="audit-result" class="audit-result"></div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Activity</h3>
+          <div id="agent-log" class="log"></div>
+        </div>
+        <details class="tech"><summary>Technical details (last response, workspace, raw receipts)</summary>
+          <pre id="raw"></pre>
+        </details>
+      </div>
+
+      <nav class="wizard-nav">
+        <button class="btn" id="step-back">← Back</button>
+        <span id="step-count" class="muted">Step 1 of 5</span>
+        <button class="btn" id="step-next">Next step →</button>
+      </nav>
+    </section>
+
+    <!-- ============================== LAB ============================== -->
+    <section class="area playground" id="area-lab" hidden>
+      <div class="area-head">
+        <div>
+          <h2>Lab</h2>
+          <p class="lead">Every capability, one runnable example at a time. Each result comes from the running backend.</p>
+        </div>
         <div class="modes" id="modes">
-          <button class="btn mode on" data-mode="explore">Explore</button>
-          <button class="btn mode" data-mode="guided">Guided demo</button>
-          <button class="btn mode" data-mode="judge">Judge mode</button>
+          <button class="btn mode on" data-mode="explore" data-testid="lab-mode-explore">Explore</button>
+          <button class="btn mode" data-mode="guided" data-testid="lab-mode-guided">Guided demo</button>
+          <button class="btn mode" data-mode="judge" data-testid="lab-mode-judge" title="Runs every example in order, hands-free">Autoplay</button>
         </div>
-        <div class="tour-controls" id="tour-controls" hidden>
-          <button class="btn ghost" id="tour-prev">◀ Previous</button>
-          <button class="btn" id="tour-next">Next ▶</button>
-          <button class="btn ghost" id="tour-pause" hidden>Pause</button>
-          <button class="btn ghost" id="tour-restart">Restart</button>
-          <span id="tour-progress" class="hint"></span>
-        </div>
+      </div>
+      <div class="tour-controls" id="tour-controls" hidden>
+        <button class="btn ghost" id="tour-prev">◀ Previous</button>
+        <button class="btn" id="tour-next">Next ▶</button>
+        <button class="btn ghost" id="tour-pause" hidden>Pause</button>
+        <button class="btn ghost" id="tour-restart">Restart</button>
+        <span id="tour-progress" class="muted"></span>
       </div>
       <div id="tour-narration" class="narration" hidden></div>
       <div class="tabs" id="tabs"></div>
       <div class="example-grid" id="examples"></div>
     </section>
-    <section class="panel">
-      <h2><span class="num">1</span> Natural-language policy</h2>
-      <p class="hint">Plain English. The offline compiler runs first; SubQ is optional assistance, never the runtime authority.</p>
-      <textarea id="policy" spellcheck="false">Customer data may only be exported to internal destinations.
-Wire transfers are permitted only for amounts below 5,000 and after a human approves the specific request.</textarea>
-      <div class="row">
-        <button class="btn" id="compile">Compile policy</button>
-        <button class="btn danger" id="conflict">Insert conflicting clause</button>
-        <button class="btn ghost" id="correct">Restore valid policy</button>
-      </div>
-      <div id="compile-result" class="stack"></div>
 
-      <h2><span class="num">2</span> Formal verification</h2>
-      <div id="verification" class="stack empty">Compile a policy to see Z3 findings.</div>
-
-      <h2><span class="num">3</span> Publication</h2>
-      <div id="scenarios" class="stack empty">Reviewed scenarios appear here after a successful compile.</div>
-      <div class="row">
-        <button class="btn primary" id="publish" disabled>Publish signed revision</button>
-        <button class="btn ghost" id="publish-auto" disabled>Publish with synthetic oracle</button>
-      </div>
-      <div id="publish-result" class="stack"></div>
-    </section>
-
-    <section class="panel">
-      <h2><span class="num">4</span> Live agent simulation</h2>
-      <p class="hint">The AI agent calls the real MCP gateway; the bank backend executes only authorized effects.</p>
-      <div class="params">
-        <label>amount<input id="p-amount" type="number" value="4000" min="0"></label>
-        <label>recipient<input id="p-recipient" value="demo-recipient"></label>
-        <label>destination<select id="p-destination"><option>internal</option><option>external</option></select></label>
-      </div>
-      <div class="row wrap">
-        <button class="btn ok" data-call="export_internal">Internal export</button>
-        <button class="btn danger" data-call="export_external">External export</button>
-        <button class="btn warn" data-call="transfer">Unapproved transfer</button>
-        <button class="btn ghost" id="approve" disabled>Approve pending</button>
-        <button class="btn danger" data-call="replay" id="replay" disabled>Replay approval</button>
-      </div>
-
-      <h2><span class="num">5</span> Request path</h2>
-      <div class="flow" id="flow">
-        <div class="node" data-node="agent"><strong>AI agent</strong><span>MCP request</span></div>
-        <div class="link"><i></i></div>
-        <div class="node" data-node="gateway"><strong>AEGIS gateway</strong><span>authenticate · normalize</span></div>
-        <div class="link"><i></i></div>
-        <div class="node" data-node="engine"><strong>Policy engine</strong><span>typed IR · decide</span></div>
-        <div class="link"><i></i></div>
-        <div class="node" data-node="backend"><strong>Banking backend</strong><span>synthetic ledger</span></div>
-        <div class="packet" id="packet"></div>
-      </div>
-      <div id="decision" class="stack empty">Send a request to see where it is decided.</div>
-      <div id="agent-log" class="log"></div>
-    </section>
-
-    <section class="panel wide">
-      <h2><span class="num">6</span> Evidence &amp; audit</h2>
-      <div class="counters" id="counters">
-        <div class="counter"><span>Allowed</span><strong id="c-allowed">0</strong></div>
-        <div class="counter"><span>Denied</span><strong id="c-denied">0</strong></div>
-        <div class="counter"><span>Pending</span><strong id="c-pending">0</strong></div>
-        <div class="counter"><span>Backend receipts</span><strong id="c-receipts">0</strong></div>
-        <div class="counter bad"><span>Unauthorized effects</span><strong id="c-unauthorized">0</strong></div>
-      </div>
-      <div class="row">
-        <button class="btn" id="verify-audit">Verify HMAC audit chain</button>
-        <span id="audit-result" class="hint"></span>
-      </div>
-      <table class="receipts">
-        <thead><tr><th>#</th><th>Backend tool</th><th>Arguments</th></tr></thead>
-        <tbody id="receipt-rows"></tbody>
-      </table>
-      <details><summary>Technical details (last response, workspace, raw receipts)</summary>
-        <pre id="raw"></pre>
-      </details>
+    <!-- ============================== STUDIO ============================== -->
+    <section class="area" id="area-studio" hidden>
+      <div id="studio-root"></div>
     </section>
   </main>
+
+  <div class="modal" id="approver" hidden>
+    <div class="approver-card" role="dialog" aria-modal="true" aria-labelledby="approver-title">
+      <p class="say-label">Human approver</p>
+      <h3 id="approver-title">Approve this transfer?</h3>
+      <p class="approver-what" id="approver-text"></p>
+      <p class="muted" id="approver-id"></p>
+      <p class="muted">This approval covers this one request only.</p>
+      <div class="row">
+        <button class="btn primary" id="approver-approve">Approve</button>
+        <button class="btn" id="approver-reject">Reject</button>
+        <button class="btn ghost" id="approver-cancel">Cancel</button>
+      </div>
+      <p class="approver-note" id="approver-note" hidden></p>
+    </div>
+  </div>
   <script src="/app.js"></script>
   <script src="/authoring.js"></script>
   <script src="/playground.js"></script>

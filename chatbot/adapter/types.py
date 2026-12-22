@@ -7,6 +7,7 @@ INTERFACE_VERSION = 2
 
 # --- input ---------------------------------------------------------------------
 
+
 class Answer(TypedDict):
     rule_id: str
     id: str
@@ -19,6 +20,7 @@ class Choice(TypedDict):
 
 
 # --- per-rule result (section 4) -------------------------------------------------
+
 
 class IR(TypedDict):
     kind: str
@@ -57,6 +59,7 @@ RuleResult = OkResult | NeedsInfoResult | AmbiguousResult
 
 
 # --- whole-document output (section 3) -------------------------------------------
+
 
 class Rule(TypedDict):
     id: str
@@ -111,12 +114,16 @@ def rephrase() -> NeedsInfoResult:
 
 def is_ready(rules: list[Rule], findings: list[Finding]) -> bool:
     """Section 3: every rule ok and no error finding (an empty policy is never ready)."""
-    return (bool(rules) and all(r["result"]["status"] == "ok" for r in rules)
-            and not any(f["severity"] == "error" for f in findings))
+    return (
+        bool(rules)
+        and all(r["result"]["status"] == "ok" for r in rules)
+        and not any(f["severity"] == "error" for f in findings)
+    )
 
 
-def document_result(rules: list[Rule], ignored: list[Ignored],
-                    findings: list[Finding]) -> DocumentResult:
+def document_result(
+    rules: list[Rule], ignored: list[Ignored], findings: list[Finding]
+) -> DocumentResult:
     return {
         "interface_version": INTERFACE_VERSION,
         "document_status": "ready" if is_ready(rules, findings) else "incomplete",

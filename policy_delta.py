@@ -53,23 +53,40 @@ def member(name, values):
 
 
 def provenance(ir):
-    return {field for rule in ir["controls"] if rule["kind"] == "provenance"
-            for field in rule["params"]["required"]}
+    return {
+        field
+        for rule in ir["controls"]
+        if rule["kind"] == "provenance"
+        for field in rule["params"]["required"]
+    }
 
 
 def query_basis(old, new):
-    names = {field: f"prov_{i}" for i, field in enumerate(sorted(provenance(old) | provenance(new)))}
+    names = {
+        field: f"prov_{i}" for i, field in enumerate(sorted(provenance(old) | provenance(new)))
+    }
     variables = {name for group in SORTS.values() for name in group}
     decl = [f"(declare-const {name} {sort})" for sort, group in SORTS.items() for name in group]
     decl.extend(f"(declare-const {name} Bool)" for name in names.values())
-    domain = app("and", "(>= weekday 0)", "(<= weekday 6)", "(>= hour 0)", "(<= hour 23)",
-                 "(= revocation_delay 0)", member("tool", TOOLS),
-                 app("=", "mutates", member("tool", [k for k, v in TOOLS.items() if v["mutates"]])),
-                 app("=", "elevated", member("tool", [k for k, v in TOOLS.items() if v["elevated"]])),
-                 '(= classification (ite (= tool "read_pii") "PII" (ite (= tool "route_pan") "PAN" "PUBLIC")))')
+    domain = app(
+        "and",
+        "(>= weekday 0)",
+        "(<= weekday 6)",
+        "(>= hour 0)",
+        "(<= hour 23)",
+        "(= revocation_delay 0)",
+        member("tool", TOOLS),
+        app("=", "mutates", member("tool", [k for k, v in TOOLS.items() if v["mutates"]])),
+        app("=", "elevated", member("tool", [k for k, v in TOOLS.items() if v["elevated"]])),
+        '(= classification (ite (= tool "read_pii") "PII" (ite (= tool "route_pan") "PAN" "PUBLIC")))',
+    )
 
     def formula(ir):
-        reviewed = app("and", *(names[field] for field in sorted(provenance(ir)))) if provenance(ir) else "false"
+        reviewed = (
+            app("and", *(names[field] for field in sorted(provenance(ir))))
+            if provenance(ir)
+            else "false"
+        )
 
         def translate(expr):
             if not isinstance(expr, tuple):
@@ -86,8 +103,11 @@ def query_basis(old, new):
             return app({"eq": "=", "le": "<="}.get(op, op), *map(translate, args))
 
         checks, approval = lower(ir, TOOLS)
-        return app("and", *(translate(expr) for _, expr in checks),
-                   app("=>", translate(approval), "approved"))
+        return app(
+            "and",
+            *(translate(expr) for _, expr in checks),
+            app("=>", translate(approval), "approved"),
+        )
 
     return "\n".join(decl) + "\n(assert " + domain + ")\n", formula(old), formula(new), names
 
@@ -116,12 +136,25 @@ def compare(old, new, solve=pinned_solve):
         outcomes[tool] = row
     expanded = [tool for tool, row in outcomes.items() if row["expanded"]["status"] == "sat"]
     restricted = [tool for tool, row in outcomes.items() if row["restricted"]["status"] == "sat"]
-    classification = ("mixed" if expanded and restricted else "expansion" if expanded else
-                      "restriction" if restricted else "equivalent")
-    return {"old_source_sha256": old.get("source_sha256"), "new_source_sha256": new.get("source_sha256"),
-            "classification": classification, "expanded_tools": expanded, "restricted_tools": restricted,
-            "provenance_symbols": names, "tools": outcomes,
-            "scope": "normalized request model; same registry, shared context, immediate revocation; Policy H and temporal effects excluded"}
+    classification = (
+        "mixed"
+        if expanded and restricted
+        else "expansion"
+        if expanded
+        else "restriction"
+        if restricted
+        else "equivalent"
+    )
+    return {
+        "old_source_sha256": old.get("source_sha256"),
+        "new_source_sha256": new.get("source_sha256"),
+        "classification": classification,
+        "expanded_tools": expanded,
+        "restricted_tools": restricted,
+        "provenance_symbols": names,
+        "tools": outcomes,
+        "scope": "normalized request model; same registry, shared context, immediate revocation; Policy H and temporal effects excluded",
+    }
 
 
 def main():

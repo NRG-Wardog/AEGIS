@@ -29,9 +29,13 @@ def statuses(response):
 
 
 def is_fallback(response, document):
-    return (response["document_status"] == "incomplete" and len(response["rules"]) == 1
-            and response["rules"][0]["id"] == "r1" and response["rules"][0]["source"] == document
-            and response["rules"][0]["result"]["missing"][0]["id"] == "rephrase")
+    return (
+        response["document_status"] == "incomplete"
+        and len(response["rules"]) == 1
+        and response["rules"][0]["id"] == "r1"
+        and response["rules"][0]["source"] == document
+        and response["rules"][0]["result"]["missing"][0]["id"] == "rephrase"
+    )
 
 
 class SampleDocumentTest(unittest.TestCase):
@@ -39,15 +43,37 @@ class SampleDocumentTest(unittest.TestCase):
         response = run(SAMPLE)
         self.assertEqual(response["interface_version"], 2)
         self.assertEqual(response["document_status"], "incomplete")
-        self.assertEqual(statuses(response), {
-            "r1": "ok", "r2": "ok", "r3": "needs_info", "r4": "ambiguous",
-            "r5": "ok", "r6": "ok", "r7": "ok"})
-        kinds = {r["id"]: r["result"]["ir"]["kind"] for r in response["rules"]
-                 if r["result"]["status"] == "ok"}
-        self.assertEqual(kinds, {"r1": "step_up", "r2": "data_route", "r5": "tool_deny",
-                                 "r6": "tool_allow", "r7": "session_end"})
-        self.assertEqual(response["rules"][0]["result"]["ir"]["params"],
-                         {"tool": "wire_transfer", "seconds": 300})
+        self.assertEqual(
+            statuses(response),
+            {
+                "r1": "ok",
+                "r2": "ok",
+                "r3": "needs_info",
+                "r4": "ambiguous",
+                "r5": "ok",
+                "r6": "ok",
+                "r7": "ok",
+            },
+        )
+        kinds = {
+            r["id"]: r["result"]["ir"]["kind"]
+            for r in response["rules"]
+            if r["result"]["status"] == "ok"
+        }
+        self.assertEqual(
+            kinds,
+            {
+                "r1": "step_up",
+                "r2": "data_route",
+                "r5": "tool_deny",
+                "r6": "tool_allow",
+                "r7": "session_end",
+            },
+        )
+        self.assertEqual(
+            response["rules"][0]["result"]["ir"]["params"],
+            {"tool": "wire_transfer", "seconds": 300},
+        )
         self.assertEqual(response["policy_findings"], [])
 
     def test_every_source_is_exact_text_from_the_document(self):
@@ -60,8 +86,10 @@ class SampleDocumentTest(unittest.TestCase):
         self.assertTrue(ignored[0]["text"].startswith("# Retail banking"))
 
     def test_answers_and_choice_make_the_document_ready(self):
-        answers = [{"rule_id": "r3", "id": "timezone", "value": "UTC"},
-                   {"rule_id": "r3", "id": "hours", "value": "09:00-17:00"}]
+        answers = [
+            {"rule_id": "r3", "id": "timezone", "value": "UTC"},
+            {"rule_id": "r3", "id": "hours", "value": "09:00-17:00"},
+        ]
         choices = [{"rule_id": "r4", "option_id": "b"}]
         response = run(SAMPLE, answers, choices)
         self.assertEqual(set(statuses(response).values()), {"ok"})
@@ -71,13 +99,17 @@ class SampleDocumentTest(unittest.TestCase):
         self.assertTrue(response["rules"][3]["result"]["ir"]["params"]["mutates"])
 
     def test_answers_are_matched_by_rule_id(self):
-        answers = [{"rule_id": "r7", "id": "timezone", "value": "UTC"},
-                   {"rule_id": "r7", "id": "hours", "value": "09:00-17:00"}]
+        answers = [
+            {"rule_id": "r7", "id": "timezone", "value": "UTC"},
+            {"rule_id": "r7", "id": "hours", "value": "09:00-17:00"},
+        ]
         self.assertEqual(statuses(run(SAMPLE, answers))["r3"], "needs_info")
 
     def test_bad_answer_is_asked_again(self):
-        answers = [{"rule_id": "r3", "id": "timezone", "value": "UTC"},
-                   {"rule_id": "r3", "id": "hours", "value": "nine to five"}]
+        answers = [
+            {"rule_id": "r3", "id": "timezone", "value": "UTC"},
+            {"rule_id": "r3", "id": "hours", "value": "nine to five"},
+        ]
         missing = run(SAMPLE, answers)["rules"][2]["result"]["missing"]
         self.assertEqual([m["id"] for m in missing], ["hours"])
         self.assertTrue(missing[0]["question"].startswith("That answer"))
@@ -87,8 +119,9 @@ class SampleDocumentTest(unittest.TestCase):
         self.assertEqual(statuses(response)["r4"], "ambiguous")
 
     def test_ids_are_stable_for_the_same_document(self):
-        self.assertEqual([r["id"] for r in run(SAMPLE)["rules"]],
-                         [r["id"] for r in run(SAMPLE)["rules"]])
+        self.assertEqual(
+            [r["id"] for r in run(SAMPLE)["rules"]], [r["id"] for r in run(SAMPLE)["rules"]]
+        )
 
     def test_list_markers_and_single_rule(self):
         response = run("- Agents must never call `delete_account`.")
@@ -124,7 +157,9 @@ class EntryPointTest(unittest.TestCase):
             self.assertEqual(len(compile_document(SAMPLE)["rules"]), 7)
 
     def test_real_mode_does_not_approve_unknown_tools(self):
-        self.assertEqual(run("Agents may call unknown_tool.", mode="real")["document_status"], "incomplete")
+        self.assertEqual(
+            run("Agents may call unknown_tool.", mode="real")["document_status"], "incomplete"
+        )
 
     def test_unknown_mode_fails_closed(self):
         self.assertTrue(is_fallback(run(SAMPLE, mode="banana"), SAMPLE))
@@ -156,16 +191,32 @@ class EntryPointTest(unittest.TestCase):
 
     def test_malformed_responses_fall_back(self):
         good = run(SAMPLE)
-        bad = [None, {}, {**good, "interface_version": 1}, {**good, "document_status": "done"},
-               {**good, "rules": "r1"}, {**good, "extra": 1},
-               {**good, "rules": good["rules"] + [good["rules"][0]]},  # duplicate id
-               {**good, "ignored": [{"text": "x"}]},
-               {**good, "policy_findings": [{"severity": "fatal", "kind": "k", "rules": [],
-                                             "message": "m"}]},
-               {**good, "policy_findings": [{"severity": "error", "kind": "k", "rules": ["r99"],
-                                             "message": "m"}]}]
+        bad = [
+            None,
+            {},
+            {**good, "interface_version": 1},
+            {**good, "document_status": "done"},
+            {**good, "rules": "r1"},
+            {**good, "extra": 1},
+            {**good, "rules": good["rules"] + [good["rules"][0]]},  # duplicate id
+            {**good, "ignored": [{"text": "x"}]},
+            {
+                **good,
+                "policy_findings": [
+                    {"severity": "fatal", "kind": "k", "rules": [], "message": "m"}
+                ],
+            },
+            {
+                **good,
+                "policy_findings": [
+                    {"severity": "error", "kind": "k", "rules": ["r99"], "message": "m"}
+                ],
+            },
+        ]
         for response in bad:
-            with patch.patch.dict("adapter.IMPLEMENTATIONS", {"mock": lambda d, a, c, r=response: r}):
+            with patch.patch.dict(
+                "adapter.IMPLEMENTATIONS", {"mock": lambda d, a, c, r=response: r}
+            ):
                 self.assertTrue(is_fallback(run(SAMPLE), SAMPLE), response)
 
     def test_check_response_accepts_valid_output(self):
@@ -178,19 +229,37 @@ class SplittingTest(unittest.TestCase):
     def test_split_document(self):
         rules, ignored = mock_impl.split_document(
             "# Title\n\nIntro text here. Agents must never call `x_y`. Agents may call `a_b`.\n"
-            "1. Refunds require approval.\n* Agents may call `c_d`.")
-        self.assertEqual(rules, ["Agents must never call `x_y`.", "Agents may call `a_b`.",
-                                 "Refunds require approval.", "Agents may call `c_d`."])
-        self.assertEqual(ignored, [{"text": "# Title", "reason": "heading"},
-                                   {"text": "Intro text here.", "reason": "description, not a rule"}])
+            "1. Refunds require approval.\n* Agents may call `c_d`."
+        )
+        self.assertEqual(
+            rules,
+            [
+                "Agents must never call `x_y`.",
+                "Agents may call `a_b`.",
+                "Refunds require approval.",
+                "Agents may call `c_d`.",
+            ],
+        )
+        self.assertEqual(
+            ignored,
+            [
+                {"text": "# Title", "reason": "heading"},
+                {"text": "Intro text here.", "reason": "description, not a rule"},
+            ],
+        )
 
 
 class SummaryTest(unittest.TestCase):
     SAMPLES = {
         "step_up": {"tool": "wire_transfer", "seconds": 300},
         "data_route": {"classification": "PAN", "destinations": ["logs", "marketing"]},
-        "business_hours": {"classification": "PII", "timezone": "UTC",
-                           "weekdays": [0, 1, 2, 3, 4], "start_hour": 9, "end_hour": 17},
+        "business_hours": {
+            "classification": "PII",
+            "timezone": "UTC",
+            "weekdays": [0, 1, 2, 3, 4],
+            "start_hour": 9,
+            "end_hour": 17,
+        },
         "egress_approval": {"default": "deny_unapproved", "allowlist": ["api.internal.example"]},
         "session_end": {"maximum_delay_seconds": 60, "enforced_delay_seconds": 0},
         "human_approval": {"tools": ["wire_transfer"], "mutates": True},

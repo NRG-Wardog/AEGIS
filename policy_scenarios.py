@@ -1,4 +1,5 @@
 """SMT-generated authorization witnesses, checked by the real predicate evaluator."""
+
 import z3
 from action_registry import TOOLS, sha
 from formal_verify import _build_symbolic_context, translate
@@ -19,13 +20,16 @@ REASONS = {
     "provenance": "The required provenance review is missing.",
 }
 
+
 def generate_scenarios(rules):
     for _, rule in rules:
         validate_control(rule)
     checks, required = lower({"controls": [r for _, r in rules], "default_deny": True}, TOOLS)
     ctx, known, domains, one_of = _build_symbolic_context()
-    permit = z3.And(*[translate(expr, ctx) for _, expr in checks],
-                    z3.Implies(translate(required, ctx), ctx["approved"]))
+    permit = z3.And(
+        *[translate(expr, ctx) for _, expr in checks],
+        z3.Implies(translate(required, ctx), ctx["approved"]),
+    )
     hosts = {"example.invalid"}
     destinations = {"payments", "logs", "marketing", "other"}
     for _, rule in rules:
@@ -37,19 +41,28 @@ def generate_scenarios(rules):
     hosts.add(outside)
     solver = z3.Solver()
     solver.set(timeout=1000)
-    solver.add(domains, known, ctx["age"] >= 0, z3.IsInt(ctx["age"]),
-               z3.Implies(z3.Not(ctx["step_exists"]), ctx["age"] == 0),
-               z3.Implies(ctx["ended"], z3.And(z3.Not(ctx["step_exists"]), z3.Not(ctx["approved"]))),
-               z3.Implies(ctx["tool"] != "install_skill", z3.Not(ctx["reviewed"])),
-               z3.Implies(ctx["tool"] == "external_api", one_of(ctx["host"], sorted(hosts))),
-               z3.Implies(ctx["tool"] != "external_api", ctx["host"] == ""),
-               z3.Implies(one_of(ctx["tool"], ["route_pan", "route_public"]),
-                          one_of(ctx["destination"], sorted(destinations))),
-               z3.Implies(z3.Not(one_of(ctx["tool"], ["route_pan", "route_public"])),
-                          ctx["destination"] == ""))
+    solver.add(
+        domains,
+        known,
+        ctx["age"] >= 0,
+        z3.IsInt(ctx["age"]),
+        z3.Implies(z3.Not(ctx["step_exists"]), ctx["age"] == 0),
+        z3.Implies(ctx["ended"], z3.And(z3.Not(ctx["step_exists"]), z3.Not(ctx["approved"]))),
+        z3.Implies(ctx["tool"] != "install_skill", z3.Not(ctx["reviewed"])),
+        z3.Implies(ctx["tool"] == "external_api", one_of(ctx["host"], sorted(hosts))),
+        z3.Implies(ctx["tool"] != "external_api", ctx["host"] == ""),
+        z3.Implies(
+            one_of(ctx["tool"], ["route_pan", "route_public"]),
+            one_of(ctx["destination"], sorted(destinations)),
+        ),
+        z3.Implies(
+            z3.Not(one_of(ctx["tool"], ["route_pan", "route_public"])), ctx["destination"] == ""
+        ),
+    )
     if not any(r["kind"] == "provenance" for _, r in rules):
         solver.add(z3.Not(ctx["reviewed"]))
     examples = {}
+
     def model_for(*conditions):
         solver.push()
         try:
@@ -60,19 +73,26 @@ def generate_scenarios(rules):
             return solver.model() if status == z3.sat else None
         finally:
             solver.pop()
+
     def relevant(tool):
         ids = []
         for rid, rule in rules:
             k, p = rule["kind"], rule["params"]
-            if ((k in ("tool_allow", "tool_deny", "step_up") and p["tool"] == tool)
-                or (k == "human_approval" and (tool in p["tools"] or p["mutates"] and TOOLS[tool]["mutates"]))
+            if (
+                (k in ("tool_allow", "tool_deny", "step_up") and p["tool"] == tool)
+                or (
+                    k == "human_approval"
+                    and (tool in p["tools"] or p["mutates"] and TOOLS[tool]["mutates"])
+                )
                 or (k == "business_hours" and tool == "read_pii")
                 or (k == "data_route" and tool == "route_pan")
                 or (k == "egress_approval" and tool == "external_api")
                 or (k == "provenance" and tool == "install_skill")
-                or (k == "session_end" and TOOLS[tool]["elevated"])):
+                or (k == "session_end" and TOOLS[tool]["elevated"])
+            ):
                 ids.append(rid)
         return ids
+
     def witness(tool, target, label, prefer_allowed=False):
         if len(examples) >= MAX_SCENARIOS:
             return
@@ -87,6 +107,7 @@ def generate_scenarios(rules):
             value = model.eval(symbol, model_completion=True)
             if name in ("tool", "classification", "destination", "host"):
                 from generic_smt import model_string
+
                 concrete[name] = model_string(model, value)
             elif z3.is_bool(symbol):
                 concrete[name] = z3.is_true(value)
@@ -105,22 +126,39 @@ def generate_scenarios(rules):
             if label not in examples[sid]["labels"]:
                 examples[sid]["labels"].append(label)
             return
-        fields = [("Session", "ended" if concrete["ended"] else "active"),
-                  ("Step-up authentication", str(concrete["age"]) + " seconds ago"
-                   if concrete["step_exists"] else "not completed"),
-                  ("Human approval", "present" if concrete["approved"] else "absent"),
-                  ("Time (UTC)", DAYS[concrete["weekday"]] + " %02d:00" % concrete["hour"])]
+        fields = [
+            ("Session", "ended" if concrete["ended"] else "active"),
+            (
+                "Step-up authentication",
+                str(concrete["age"]) + " seconds ago"
+                if concrete["step_exists"]
+                else "not completed",
+            ),
+            ("Human approval", "present" if concrete["approved"] else "absent"),
+            ("Time (UTC)", DAYS[concrete["weekday"]] + " %02d:00" % concrete["hour"]),
+        ]
         if tool == "external_api":
             fields.append(("Host", concrete["host"]))
         if tool in ("route_pan", "route_public"):
-            fields.extend([("Destination", concrete["destination"]),
-                           ("Data classification", concrete["classification"])])
+            fields.extend(
+                [
+                    ("Destination", concrete["destination"]),
+                    ("Data classification", concrete["classification"]),
+                ]
+            )
         if tool == "install_skill":
             fields.append(("Provenance review", "complete" if concrete["reviewed"] else "missing"))
-        examples[sid] = {"id": sid, "tool": tool, "outcome": outcome,
-                         "reason": REASONS.get(reason, reason), "reason_code": reason,
-                         "context": [{"label": k, "value": v} for k, v in fields],
-                         "fixture": concrete, "rules": relevant(tool), "labels": [label]}
+        examples[sid] = {
+            "id": sid,
+            "tool": tool,
+            "outcome": outcome,
+            "reason": REASONS.get(reason, reason),
+            "reason_code": reason,
+            "context": [{"label": k, "value": v} for k, v in fields],
+            "fixture": concrete,
+            "rules": relevant(tool),
+            "labels": [label],
+        }
 
     # At least one feasible decision for every registered action, both if possible.
     for tool in sorted(TOOLS):
@@ -129,29 +167,45 @@ def generate_scenarios(rules):
     # Prefer a satisfying context for the other rules at meaningful boundaries.
     for _, rule in rules:
         k, p = rule["kind"], rule["params"]
+
         def case(tool, condition, label):
             witness(tool, condition, label, prefer_allowed=True)
+
         if k == "step_up":
             tool, seconds = p["tool"], p["seconds"]
             case(tool, z3.Not(ctx["step_exists"]), "No step-up authentication")
-            for age in sorted({max(0, seconds-1), seconds, seconds+1}):
-                case(tool, z3.And(ctx["step_exists"], ctx["age"] == age),
-                     "Authentication age: %d seconds" % age)
+            for age in sorted({max(0, seconds - 1), seconds, seconds + 1}):
+                case(
+                    tool,
+                    z3.And(ctx["step_exists"], ctx["age"] == age),
+                    "Authentication age: %d seconds" % age,
+                )
         elif k == "business_hours":
-            for hour in sorted({p["start_hour"]-1, p["start_hour"], p["end_hour"]-1, p["end_hour"]}):
+            for hour in sorted(
+                {p["start_hour"] - 1, p["start_hour"], p["end_hour"] - 1, p["end_hour"]}
+            ):
                 if 0 <= hour < 24:
-                    case("read_pii", z3.And(ctx["weekday"] == p["weekdays"][0], ctx["hour"] == hour),
-                         "Business-hours boundary: %02d:00 UTC" % hour)
-            excluded = sorted(set(range(7))-set(p["weekdays"]))
+                    case(
+                        "read_pii",
+                        z3.And(ctx["weekday"] == p["weekdays"][0], ctx["hour"] == hour),
+                        "Business-hours boundary: %02d:00 UTC" % hour,
+                    )
+            excluded = sorted(set(range(7)) - set(p["weekdays"]))
             if excluded:
-                case("read_pii", z3.And(ctx["weekday"] == excluded[0], ctx["hour"] == p["start_hour"]),
-                     "Outside permitted weekdays")
+                case(
+                    "read_pii",
+                    z3.And(ctx["weekday"] == excluded[0], ctx["hour"] == p["start_hour"]),
+                    "Outside permitted weekdays",
+                )
         elif k == "human_approval":
             tools = set(p["tools"]) | {t for t in TOOLS if p["mutates"] and TOOLS[t]["mutates"]}
             for tool in sorted(tools):
                 for approved in (False, True):
-                    case(tool, z3.And(z3.Not(ctx["ended"]), ctx["approved"] == approved),
-                         "Human approval present" if approved else "Human approval absent")
+                    case(
+                        tool,
+                        z3.And(z3.Not(ctx["ended"]), ctx["approved"] == approved),
+                        "Human approval present" if approved else "Human approval absent",
+                    )
         elif k == "session_end":
             for tool in sorted(t for t in TOOLS if TOOLS[t]["elevated"]):
                 case(tool, ctx["ended"], "Session ended")
@@ -161,13 +215,22 @@ def generate_scenarios(rules):
         elif k == "egress_approval":
             for host in [*sorted(p["allowlist"]), outside]:
                 for approved in (False, True):
-                    case("external_api", z3.And(ctx["host"] == host, ctx["approved"] == approved),
-                         "Egress host: " + host + (" with approval" if approved else " without approval"))
+                    case(
+                        "external_api",
+                        z3.And(ctx["host"] == host, ctx["approved"] == approved),
+                        "Egress host: "
+                        + host
+                        + (" with approval" if approved else " without approval"),
+                    )
         elif k == "provenance":
             for reviewed in (False, True):
-                case("install_skill", ctx["reviewed"] == reviewed,
-                     "Provenance reviewed" if reviewed else "Provenance not reviewed")
+                case(
+                    "install_skill",
+                    ctx["reviewed"] == reviewed,
+                    "Provenance reviewed" if reviewed else "Provenance not reviewed",
+                )
     return list(examples.values())
+
 
 def check_expectations(examples, expectations):
     """Require explicit judgment for each case; return mismatching case IDs."""
@@ -175,9 +238,13 @@ def check_expectations(examples, expectations):
         raise ValueError("Review every scenario before confirming.")
     expected = {}
     for item in expectations:
-        if (not isinstance(item, dict) or set(item) != {"id", "outcome"}
-                or not isinstance(item["id"], str) or item["id"] in expected
-                or item["outcome"] not in ("ALLOW", "DENY")):
+        if (
+            not isinstance(item, dict)
+            or set(item) != {"id", "outcome"}
+            or not isinstance(item["id"], str)
+            or item["id"] in expected
+            or item["outcome"] not in ("ALLOW", "DENY")
+        ):
             raise ValueError("Invalid scenario review.")
         expected[item["id"]] = item["outcome"]
     if set(expected) != {e["id"] for e in examples}:

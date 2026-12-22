@@ -17,45 +17,53 @@ def _tools(names) -> str:
 
 
 def _step_up(p):
-    return (f"Block calls to `{p['tool']}` unless the session completed step-up "
-            f"authentication in the last {int(p['seconds'])} seconds.")
+    return (
+        f"Block calls to `{p['tool']}` unless the session completed step-up "
+        f"authentication in the last {int(p['seconds'])} seconds."
+    )
 
 
 def _data_route(p):
-    return (f"Never send {p['classification']} data to: "
-            f"{', '.join(p['destinations'])}.")
+    return f"Never send {p['classification']} data to: " f"{', '.join(p['destinations'])}."
 
 
 def _business_hours(p):
     days = ", ".join(DAY_NAMES[d] for d in p["weekdays"])
-    return (f"Allow access to fields labeled {p['classification']} only on {days}, "
-            f"{int(p['start_hour']):02d}:00-{int(p['end_hour']):02d}:00 "
-            f"({p['timezone']}).")
+    return (
+        f"Allow access to fields labeled {p['classification']} only on {days}, "
+        f"{int(p['start_hour']):02d}:00-{int(p['end_hour']):02d}:00 "
+        f"({p['timezone']})."
+    )
 
 
 def _egress_approval(p):
-    return ("Block calls to external APIs that are not on the allowlist "
-            f"({', '.join(p['allowlist'])}) unless the session has an explicit "
-            f"approval flag (default: {p['default']}).")
+    return (
+        "Block calls to external APIs that are not on the allowlist "
+        f"({', '.join(p['allowlist'])}) unless the session has an explicit "
+        f"approval flag (default: {p['default']})."
+    )
 
 
 def _session_end(p):
-    return ("Revoke elevated tool access at session end: required within "
-            f"{int(p['maximum_delay_seconds'])} seconds, enforced after "
-            f"{int(p['enforced_delay_seconds'])} seconds.")
+    return (
+        "Revoke elevated tool access at session end: required within "
+        f"{int(p['maximum_delay_seconds'])} seconds, enforced after "
+        f"{int(p['enforced_delay_seconds'])} seconds."
+    )
 
 
 def _human_approval(p):
-    text = ("Require an explicit human approval token before calling "
-            f"{_tools(p['tools'])}")
+    text = "Require an explicit human approval token before calling " f"{_tools(p['tools'])}"
     if p["mutates"]:
         text += " and any tool that mutates customer records"
     return text + "."
 
 
 def _provenance(p):
-    return ("Block enabling a new skill or tool until a reviewer has recorded: "
-            f"{', '.join(p['required'])}.")
+    return (
+        "Block enabling a new skill or tool until a reviewer has recorded: "
+        f"{', '.join(p['required'])}."
+    )
 
 
 def _tool_allow(p):
@@ -69,8 +77,10 @@ def _tool_deny(p):
 TEMPLATES = {
     "step_up": (_step_up, {"tool", "seconds"}),
     "data_route": (_data_route, {"classification", "destinations"}),
-    "business_hours": (_business_hours,
-                       {"classification", "timezone", "weekdays", "start_hour", "end_hour"}),
+    "business_hours": (
+        _business_hours,
+        {"classification", "timezone", "weekdays", "start_hour", "end_hour"},
+    ),
     "egress_approval": (_egress_approval, {"default", "allowlist"}),
     "session_end": (_session_end, {"maximum_delay_seconds", "enforced_delay_seconds"}),
     "human_approval": (_human_approval, {"tools", "mutates"}),

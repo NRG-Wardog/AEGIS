@@ -1,4 +1,5 @@
 """Hybrid policy compiler. spaCy and optional LLM are untrusted proposal paths."""
+
 import hashlib
 import json
 import re
@@ -19,20 +20,24 @@ from .types import ambiguous, document_result, needs_info, ok, rephrase
 
 _client = None
 
+
 def configure(client):
     global _client
     _client = client
+
 
 @lru_cache(maxsize=1)
 def language():
     import spacy
     from spacy.matcher import PhraseMatcher
+
     nlp = spacy.blank("en")
     nlp.add_pipe("sentencizer")
     matcher = PhraseMatcher(nlp.vocab, attr="LOWER")
     for tool in TOOLS:
         matcher.add(tool, [nlp.make_doc(x) for x in [tool, *ALIASES[tool]]])
     return nlp, matcher
+
 
 def split_document(document):
     nlp, _ = language()
@@ -53,42 +58,68 @@ def split_document(document):
                 rules.append(source)
     return rules, ignored
 
+
 def mentioned(source):
     nlp, matcher = language()
     doc = nlp(source)
     return sorted({nlp.vocab.strings[mid] for mid, _, _ in matcher(doc)})
 
+
 def make(kind, params, source):
     return validate_control({"kind": kind, "params": params, "source": source})
+
 
 def summary(ir):
     k, p = ir["kind"], ir["params"]
     text = summarize(ir)
     if k == "data_route":
-        text += (" The runtime only permits PAN routing to payments." if "payments" not in p["destinations"]
-                 else " The runtime blocks all PAN routing.")
+        text += (
+            " The runtime only permits PAN routing to payments."
+            if "payments" not in p["destinations"]
+            else " The runtime blocks all PAN routing."
+        )
     if k not in ("tool_allow", "tool_deny"):
         text += " This restriction does not grant tool access."
     return text
+
 
 def _known_grammar(source, answers):
     s = " ".join(source.split())
     candidates = mentioned(s)
     # Exact, full-clause matching prevents a prefix from hiding an exception.
-    simple = re.fullmatch(r"(?:Agents?|The agent) (may|can|must never|must not|may not|cannot) (?:call|use) (?:the )?(.+?)(?: tool)?[.]?", s, re.I)
+    simple = re.fullmatch(
+        r"(?:Agents?|The agent) (may|can|must never|must not|may not|cannot) (?:call|use) (?:the )?(.+?)(?: tool)?[.]?",
+        s,
+        re.I,
+    )
     if simple:
         modal, target = simple.groups()
         target = target.strip().strip(chr(96))
-        matches = [t for t in TOOLS if target.casefold() in
-                   {v.casefold() for v in [t, *ALIASES[t]]}]
+        matches = [
+            t for t in TOOLS if target.casefold() in {v.casefold() for v in [t, *ALIASES[t]]}
+        ]
         if len(matches) == 1 and candidates == matches:
-            return make("tool_allow" if modal.lower() in ("may", "can") else "tool_deny",
-                        {"tool": matches[0]}, source)
+            return make(
+                "tool_allow" if modal.lower() in ("may", "can") else "tool_deny",
+                {"tool": matches[0]},
+                source,
+            )
         if not matches and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_ -]*", target):
-            return needs_info([{"id": "rephrase", "question":
-                               "The requested action is not in the gateway registry. Use one of: "
-                               + ", ".join(TOOLS) + "."}])
-    if re.fullmatch(r"Agents (?:must not access fields labeled .+ outside|may access fields labeled .+ only during) business hours[.]?", s, re.I):
+            return needs_info(
+                [
+                    {
+                        "id": "rephrase",
+                        "question": "The requested action is not in the gateway registry. Use one of: "
+                        + ", ".join(TOOLS)
+                        + ".",
+                    }
+                ]
+            )
+    if re.fullmatch(
+        r"Agents (?:must not access fields labeled .+ outside|may access fields labeled .+ only during) business hours[.]?",
+        s,
+        re.I,
+    ):
         missing = []
         if not re.search(r"\bPII\b", s):
             return rephrase()
@@ -96,29 +127,72 @@ def _known_grammar(source, answers):
         days = answers.get("weekdays", "")
         hours = answers.get("hours", "")
         if tz != "UTC":
-            missing.append({"id": "timezone", "question": "Which timezone? This gateway currently supports UTC only."})
+            missing.append(
+                {
+                    "id": "timezone",
+                    "question": "Which timezone? This gateway currently supports UTC only.",
+                }
+            )
         day_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
         parts = [v.strip() for v in days.split(",")]
         if not parts or not all(v in day_names for v in parts) or len(set(parts)) != len(parts):
-            missing.append({"id": "weekdays", "question": "Which days? Use comma-separated Mon, Tue, Wed, Thu, Fri, Sat, Sun."})
+            missing.append(
+                {
+                    "id": "weekdays",
+                    "question": "Which days? Use comma-separated Mon, Tue, Wed, Thu, Fri, Sat, Sun.",
+                }
+            )
         m = re.fullmatch(r"(\d{2}):00-(\d{2}):00", hours)
         if not m or not 0 <= int(m[1]) < int(m[2]) <= 24:
-            missing.append({"id": "hours", "question": "What UTC hours? Use whole-hour HH:00-HH:00, e.g. 09:00-17:00."})
+            missing.append(
+                {
+                    "id": "hours",
+                    "question": "What UTC hours? Use whole-hour HH:00-HH:00, e.g. 09:00-17:00.",
+                }
+            )
         if missing:
             return needs_info(missing)
-        return make("business_hours", {"classification": "PII", "timezone": tz,
-                    "weekdays": sorted(day_names.index(v) for v in parts),
-                    "start_hour": int(m[1]), "end_hour": int(m[2])}, source)
-    if re.fullmatch(r"No agent may call external(?: \(non-allowlisted\))? APIs without an explicit approval flag on the session[.]?", s, re.I):
+        return make(
+            "business_hours",
+            {
+                "classification": "PII",
+                "timezone": tz,
+                "weekdays": sorted(day_names.index(v) for v in parts),
+                "start_hour": int(m[1]),
+                "end_hour": int(m[2]),
+            },
+            source,
+        )
+    if re.fullmatch(
+        r"No agent may call external(?: \(non-allowlisted\))? APIs without an explicit approval flag on the session[.]?",
+        s,
+        re.I,
+    ):
         hosts = answers.get("allowlist", "")
         if not hosts:
-            return needs_info([{"id": "allowlist", "question":
-                                "Which exact hosts are allowlisted? Comma-separated hostnames, or NONE."}])
+            return needs_info(
+                [
+                    {
+                        "id": "allowlist",
+                        "question": "Which exact hosts are allowlisted? Comma-separated hostnames, or NONE.",
+                    }
+                ]
+            )
         try:
-            return make("egress_approval", {"default": "deny_unapproved",
-                        "allowlist": [] if hosts == "NONE" else [h.strip().lower() for h in hosts.split(",")]}, source)
+            return make(
+                "egress_approval",
+                {
+                    "default": "deny_unapproved",
+                    "allowlist": []
+                    if hosts == "NONE"
+                    else [h.strip().lower() for h in hosts.split(",")],
+                },
+                source,
+            )
         except ValueError:
-            return needs_info([{"id": "allowlist", "question": "Invalid list. Use hostnames only, or NONE."}])
+            return needs_info(
+                [{"id": "allowlist", "question": "Invalid list. Use hostnames only, or NONE."}]
+            )
     # Reuse the existing full-match grammar, but exclude rules with inferred defaults.
     try:
         old = asdict(compile_clause(s))
@@ -130,6 +204,7 @@ def _known_grammar(source, answers):
         return validate_control(old)
     except (ValueError, TypeError, KeyError):
         return None
+
 
 def _model_candidates(source, answers, client):
     if client is None or client.mode != "real":
@@ -148,9 +223,18 @@ def _model_candidates(source, answers, client):
         "Use only the provided gateway registry. If the text is unsupported, return no candidates."
     )
     try:
-        raw = client.chat([{"role": "system", "content": instruction},
-                           {"role": "user", "content": canonical({"policy": source,
-                            "answers": answers, "registry": catalog()})}], max_tokens=1200)
+        raw = client.chat(
+            [
+                {"role": "system", "content": instruction},
+                {
+                    "role": "user",
+                    "content": canonical(
+                        {"policy": source, "answers": answers, "registry": catalog()}
+                    ),
+                },
+            ],
+            max_tokens=1200,
+        )
         parsed = json.loads(raw)
         if not isinstance(parsed, dict) or set(parsed) != {"candidates"}:
             raise ValueError()
@@ -166,8 +250,10 @@ def _model_candidates(source, answers, client):
     except Exception:
         return [], True
 
+
 def _id(ir):
     return hashlib.sha256(canonical(ir).encode()).hexdigest()[:24]
+
 
 def _one(source, answers, choice, client):
     local = _known_grammar(source, answers)
@@ -188,12 +274,22 @@ def _one(source, answers, choice, client):
         # A model-only interpretation requires explicit author confirmation before OK.
         qid = "confirm_" + _id(ir)
         if answers.get(qid, "").strip().casefold() != "yes":
-            return needs_info([{"id": qid, "question": "Model proposed: " + summary(ir)
-                                + " Does this capture the entire rule? Answer YES or edit the policy."}]), failed
+            return needs_info(
+                [
+                    {
+                        "id": qid,
+                        "question": "Model proposed: "
+                        + summary(ir)
+                        + " Does this capture the entire rule? Answer YES or edit the policy.",
+                    }
+                ]
+            ), failed
     return ok(ir, summary(ir)), failed
+
 
 def compile_document(document, answers=None, choices=None, *, client=None):
     from hybrid_verify import verify_controls
+
     sources, ignored = split_document(document)
     rules, findings, verified = [], [], []
     selected_client = _client if client is None else client
@@ -207,8 +303,14 @@ def compile_document(document, answers=None, choices=None, *, client=None):
             result, failed = rephrase(), False
         rules.append({"id": rid, "source": source, "result": result})
         if failed:
-            findings.append({"severity": "warning", "kind": "llm_unavailable", "rules": [rid],
-                             "message": "Model path failed; only the independently parsed rule can be accepted."})
+            findings.append(
+                {
+                    "severity": "warning",
+                    "kind": "llm_unavailable",
+                    "rules": [rid],
+                    "message": "Model path failed; only the independently parsed rule can be accepted.",
+                }
+            )
         if result["status"] == "ok":
             verified.append((rid, result["ir"]))
     if verified:

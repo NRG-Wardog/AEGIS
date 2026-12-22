@@ -104,11 +104,12 @@ def reference_formula(ir, ctx, known, one_of, provenance_fields):
             constraints.append(tool != p["tool"])
         elif kind == "step_up":
             governed.add(p["tool"])
-            constraints.append(z3.Implies(
-                tool == p["tool"],
-                z3.And(ctx["step_exists"], ctx["age"] >= 0,
-                       ctx["age"] <= p["seconds"]),
-            ))
+            constraints.append(
+                z3.Implies(
+                    tool == p["tool"],
+                    z3.And(ctx["step_exists"], ctx["age"] >= 0, ctx["age"] <= p["seconds"]),
+                )
+            )
         elif kind == "data_route":
             governed.update(("route_pan", "route_public"))
             destination_allowed = (
@@ -116,50 +117,65 @@ def reference_formula(ir, ctx, known, one_of, provenance_fields):
                 if "payments" not in p["destinations"]
                 else z3.BoolVal(False)
             )
-            constraints.append(z3.Implies(
-                ctx["classification"] == p["classification"], destination_allowed
-            ))
+            constraints.append(
+                z3.Implies(ctx["classification"] == p["classification"], destination_allowed)
+            )
         elif kind == "business_hours":
             governed.add("read_pii")
             if p["timezone"] != "UTC":
                 raise ValueError("unsupported timezone")
-            constraints.append(z3.Implies(
-                ctx["classification"] == p["classification"],
-                z3.And(one_of(ctx["weekday"], p["weekdays"]),
-                       ctx["hour"] >= p["start_hour"],
-                       ctx["hour"] < p["end_hour"]),
-            ))
+            constraints.append(
+                z3.Implies(
+                    ctx["classification"] == p["classification"],
+                    z3.And(
+                        one_of(ctx["weekday"], p["weekdays"]),
+                        ctx["hour"] >= p["start_hour"],
+                        ctx["hour"] < p["end_hour"],
+                    ),
+                )
+            )
         elif kind == "egress_approval":
             governed.add("external_api")
-            constraints.append(z3.Implies(
-                z3.And(tool == "external_api",
-                       z3.Not(one_of(ctx["host"], p["allowlist"]))),
-                ctx["approved"],
-            ))
+            constraints.append(
+                z3.Implies(
+                    z3.And(tool == "external_api", z3.Not(one_of(ctx["host"], p["allowlist"]))),
+                    ctx["approved"],
+                )
+            )
         elif kind == "session_end":
-            constraints.append(z3.Implies(
-                ctx["ended"],
-                z3.And(z3.Not(ctx["elevated"]), ctx["revocation_delay"] >= 0,
-                       ctx["revocation_delay"] <= p["maximum_delay_seconds"]),
-            ))
+            constraints.append(
+                z3.Implies(
+                    ctx["ended"],
+                    z3.And(
+                        z3.Not(ctx["elevated"]),
+                        ctx["revocation_delay"] >= 0,
+                        ctx["revocation_delay"] <= p["maximum_delay_seconds"],
+                    ),
+                )
+            )
         elif kind == "human_approval":
             governed.update(p["tools"])
             if p["mutates"]:
                 governed.update(name for name, meta in TOOLS.items() if meta["mutates"])
-            constraints.append(z3.Implies(
-                z3.Or(one_of(tool, p["tools"]),
-                      z3.And(z3.BoolVal(p["mutates"]), ctx["mutates"])),
-                ctx["approved"],
-            ))
+            constraints.append(
+                z3.Implies(
+                    z3.Or(
+                        one_of(tool, p["tools"]), z3.And(z3.BoolVal(p["mutates"]), ctx["mutates"])
+                    ),
+                    ctx["approved"],
+                )
+            )
         elif kind == "provenance":
             governed.add("install_skill")
             fields = p["required"]
             if not fields:
                 raise ValueError("empty provenance field set")
-            constraints.append(z3.Implies(
-                tool == "install_skill",
-                z3.And(*[provenance_fields[field] for field in fields]),
-            ))
+            constraints.append(
+                z3.Implies(
+                    tool == "install_skill",
+                    z3.And(*[provenance_fields[field] for field in fields]),
+                )
+            )
         else:
             raise ValueError("unsupported reference control: " + kind)
     if explicitly_allowed:
@@ -175,20 +191,21 @@ def verify_ir(ir, *, check_sample_normative=False):
     def required_fields(doc):
         return {
             field
-            for rule in doc["controls"] if rule["kind"] == "provenance"
+            for rule in doc["controls"]
+            if rule["kind"] == "provenance"
             for field in rule["params"]["required"]
         }
 
     provenance_fields = {
-        name: z3.Bool("provenance_has_" + name)
-        for name in sorted(required_fields(ir))
+        name: z3.Bool("provenance_has_" + name) for name in sorted(required_fields(ir))
     }
 
     def reviewed_for(doc):
         fields = required_fields(doc)
         return (
             z3.And(*[provenance_fields[name] for name in sorted(fields)])
-            if fields else z3.BoolVal(False)
+            if fields
+            else z3.BoolVal(False)
         )
 
     ctx["reviewed"] = reviewed_for(ir)
@@ -218,9 +235,7 @@ def verify_ir(ir, *, check_sample_normative=False):
     assert allow_sat == "sat", f"policy is unsatisfiable: {allow_sat}"
 
     # 2. Explicit tool_deny dominance.
-    denied_tools = {
-        r["params"]["tool"] for r in ir["controls"] if r["kind"] == "tool_deny"
-    }
+    denied_tools = {r["params"]["tool"] for r in ir["controls"] if r["kind"] == "tool_deny"}
     deny_checks = {}
     deny_causality = {}
     for denied in sorted(denied_tools):
@@ -233,10 +248,7 @@ def verify_ir(ir, *, check_sample_normative=False):
             "controls": [
                 rule
                 for rule in ir["controls"]
-                if not (
-                    rule["kind"] == "tool_deny"
-                    and rule["params"]["tool"] == denied
-                )
+                if not (rule["kind"] == "tool_deny" and rule["params"]["tool"] == denied)
             ],
         }
         baseline = compiled(without_denial)
@@ -273,14 +285,10 @@ def verify_ir(ir, *, check_sample_normative=False):
     route_checks = {}
     if any(r["kind"] == "data_route" for r in ir["controls"]):
         off_route = solve(
-            z3.And(
-                formula, ctx["tool"] == "route_pan", ctx["destination"] != "payments"
-            )
+            z3.And(formula, ctx["tool"] == "route_pan", ctx["destination"] != "payments")
         )[0]
         on_route = solve(
-            z3.And(
-                formula, ctx["tool"] == "route_pan", ctx["destination"] == "payments"
-            )
+            z3.And(formula, ctx["tool"] == "route_pan", ctx["destination"] == "payments")
         )[0]
         assert off_route == "unsat" and on_route == "sat", (off_route, on_route)
         route_checks = {
@@ -327,9 +335,7 @@ def verify_ir(ir, *, check_sample_normative=False):
         "governed_tool_reachability": reachability,
         "composition_tool_allow_reachability": composition_reachability,
         "data_route_checks": route_checks,
-        "generic_mutation_sensitivity": {
-            k: v["status"] for k, v in generic_mutations.items()
-        },
+        "generic_mutation_sensitivity": {k: v["status"] for k, v in generic_mutations.items()},
         "generic_mutation_witnesses": generic_mutations,
     }
 
@@ -341,24 +347,18 @@ def verify_ir(ir, *, check_sample_normative=False):
                 ctx["tool"] == "wire_transfer",
                 z3.And(ctx["step_exists"], ctx["age"] >= 0, ctx["age"] <= 300),
             ),
-            z3.Implies(
-                ctx["classification"] == "PAN", ctx["destination"] == "payments"
-            ),
+            z3.Implies(ctx["classification"] == "PAN", ctx["destination"] == "payments"),
             z3.Implies(
                 ctx["classification"] == "PII",
                 z3.And(ctx["weekday"] <= 4, ctx["hour"] >= 9, ctx["hour"] < 17),
             ),
             z3.Implies(
-                z3.And(
-                    ctx["tool"] == "external_api", ctx["host"] != "api.internal.example"
-                ),
+                z3.And(ctx["tool"] == "external_api", ctx["host"] != "api.internal.example"),
                 ctx["approved"],
             ),
             z3.Not(z3.And(ctx["ended"], ctx["elevated"])),
             z3.Implies(
-                z3.Or(
-                    one_of(ctx["tool"], ["send_mail", "wire_transfer"]), ctx["mutates"]
-                ),
+                z3.Or(one_of(ctx["tool"], ["send_mail", "wire_transfer"]), ctx["mutates"]),
                 ctx["approved"],
             ),
             z3.Implies(ctx["tool"] == "install_skill", ctx["reviewed"]),
@@ -406,8 +406,7 @@ def main():
     if is_sample and aegis_txt.exists():
         custom = verify_ir(compile_document(aegis_txt), check_sample_normative=False)
         assert any(
-            row["classification"] == "non_vacuous"
-            for row in custom["deny_causality"].values()
+            row["classification"] == "non_vacuous" for row in custom["deny_causality"].values()
         ), "custom demonstration needs a causal denial of a registered tool"
         report["custom_policy_verification"] = {
             "source": "policies/aegis.txt",

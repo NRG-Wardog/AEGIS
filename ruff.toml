@@ -1,0 +1,17 @@
+line-length = 100
+target-version = "py312"
+
+[lint]
+select = ["E4", "E7", "E9", "F", "C901"]
+# Scripts run by path must extend sys.path before importing project modules.
+ignore = ["E402"]
+
+[lint.mccabe]
+max-complexity = 10
+
+[lint.per-file-ignores]
+# Tests keep compact fixtures and are not held to the complexity budget.
+"tests_sandbox/*" = ["C901", "E731", "E741"]
+"chatbot/tests/*" = ["C901"]
+# Root model tests, held to the same standard as tests_sandbox.
+"*_test.py" = ["C901", "E731"]

@@ -169,10 +169,7 @@ def main():
     ]:
         env = {
             **os.environ,
-            **{
-                k: secrets.token_hex(32)
-                for k in ("AGENT_TOKEN", "OPERATOR_TOKEN", "TOOL_TOKEN")
-            },
+            **{k: secrets.token_hex(32) for k in ("AGENT_TOKEN", "OPERATOR_TOKEN", "TOOL_TOKEN")},
             "FIXTURE_CLOCK": clock,
             "EXPECT_HOURS": str(int(hours)),
         }
@@ -183,9 +180,7 @@ def main():
 
         try:
             dc("up", "-d", "--build", "--wait", "gateway", "tools")
-            compiled = json.loads(
-                dc("exec", "-T", "gateway", "cat", "/policy/compiled.json")
-            )
+            compiled = json.loads(dc("exec", "-T", "gateway", "cat", "/policy/compiled.json"))
             assert compiled == ir
             rows = json.loads(dc("run", "--rm", "--no-deps", "agent"))
             rows += json.loads(dc("run", "--rm", "--no-deps", "review"))
@@ -221,16 +216,11 @@ def main():
                 }
             )
         finally:
-            subprocess.run(
-                [*base, "down", "-v", "--remove-orphans"], env=env, check=True
-            )
+            subprocess.run([*base, "down", "-v", "--remove-orphans"], env=env, check=True)
     # Fresh fixture: a downstream outage must not burn an unused approval.
     env = {
         **os.environ,
-        **{
-            k: secrets.token_hex(32)
-            for k in ("AGENT_TOKEN", "OPERATOR_TOKEN", "TOOL_TOKEN")
-        },
+        **{k: secrets.token_hex(32) for k in ("AGENT_TOKEN", "OPERATOR_TOKEN", "TOOL_TOKEN")},
     }
     base = ["docker", "compose", "-p", "aegis-policy-recovery-" + secrets.token_hex(4)]
 
@@ -253,10 +243,7 @@ def main():
             == "200"
         )
         dc("stop", "tools")
-        attempt = (
-            prefix
-            + "print(call('http://gateway:8080/tool',p,os.environ['AGENT_TOKEN'])[0])"
-        )
+        attempt = prefix + "print(call('http://gateway:8080/tool',p,os.environ['AGENT_TOKEN'])[0])"
         assert review(attempt) == "503"
         dc("up", "-d", "--no-build", "--wait", "tools")
         assert review(attempt) == "200"
@@ -286,9 +273,7 @@ if __name__ == "__main__":
     if os.environ.get("ROLE") == "review":
         import sys
 
-        after_restart() if len(sys.argv) > 1 and sys.argv[
-            1
-        ] == "after-restart" else agent()
+        after_restart() if len(sys.argv) > 1 and sys.argv[1] == "after-restart" else agent()
     elif os.environ.get("ROLE") == "agent":
         untrusted_agent()
     else:

@@ -24,6 +24,7 @@ At most ``AEGIS_UPSTREAM_POOL_SIZE`` leases exist at once (semaphore
 backpressure), each worker has a one-slot inbox, and no queue is unbounded.
 Idle workers close their session after ``AEGIS_UPSTREAM_IDLE_SECONDS``.
 """
+
 import asyncio
 import contextvars
 from collections import deque
@@ -47,6 +48,7 @@ def configured_idle_seconds():
 
 class _Job:
     """One unit of work executed inside the owning worker task."""
+
     __slots__ = ("function", "future", "abandoned")
 
     def __init__(self, function):
@@ -107,8 +109,9 @@ class _Worker:
     def start(self):
         # Workers must not inherit request-scoped context from the task that
         # happens to trigger their creation.
-        self.task = asyncio.create_task(self._run(), name="aegis-upstream-worker",
-                                       context=contextvars.Context())
+        self.task = asyncio.create_task(
+            self._run(), name="aegis-upstream-worker", context=contextvars.Context()
+        )
 
     async def _open(self):
         context = self.factory()

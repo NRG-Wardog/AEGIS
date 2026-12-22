@@ -1,4 +1,5 @@
 """Trusted action dictionary shared by compiler, verifier and runtime."""
+
 import hashlib
 import json
 
@@ -15,8 +16,12 @@ TOOLS = {
 }
 FIELDS = {"read_pii": "PII", "route_pan": "PAN", "route_public": "PUBLIC"}
 ARGUMENTS = {name: () for name in TOOLS}
-ARGUMENTS.update(route_pan=("destination",), route_public=("destination",),
-                 external_api=("host",), install_skill=("skill",))
+ARGUMENTS.update(
+    route_pan=("destination",),
+    route_public=("destination",),
+    external_api=("host",),
+    install_skill=("skill",),
+)
 ALIASES = {
     "wire_transfer": ["wire transfer", "wire transfers"],
     "send_mail": ["send mail", "send email"],
@@ -29,16 +34,26 @@ ALIASES = {
     "install_skill": ["install skill", "install skills"],
 }
 
+
 def catalog():
-    return {name: {**meta, "arguments": list(ARGUMENTS[name]),
-                   "classification": FIELDS.get(name, "PUBLIC"),
-                   "aliases": ALIASES[name]} for name, meta in TOOLS.items()}
+    return {
+        name: {
+            **meta,
+            "arguments": list(ARGUMENTS[name]),
+            "classification": FIELDS.get(name, "PUBLIC"),
+            "aliases": ALIASES[name],
+        }
+        for name, meta in TOOLS.items()
+    }
+
 
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
+
 def sha(value):
     return hashlib.sha256(canonical(value).encode("utf-8")).hexdigest()
+
 
 def registry_digest():
     return sha(catalog())

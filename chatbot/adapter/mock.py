@@ -25,8 +25,21 @@ import json
 import re
 
 from .summaries import summarize
-from .types import (Answer, Choice, DocumentResult, Finding, Ignored, MissingItem, Rule,
-                    RuleResult, ambiguous, document_result, needs_info, ok, rephrase)
+from .types import (
+    Answer,
+    Choice,
+    DocumentResult,
+    Finding,
+    Ignored,
+    MissingItem,
+    Rule,
+    RuleResult,
+    ambiguous,
+    document_result,
+    needs_info,
+    ok,
+    rephrase,
+)
 
 RETRY = "That answer was not understood. "
 
@@ -50,11 +63,14 @@ TOOL_PHRASES = [
 
 POLICY_WORDS = re.compile(
     r"\b(must|may|can|never|requires?|required|cannot|can't|not allowed|prohibited|only|should|"
-    r"forbidden|allowed)\b", re.I)
+    r"forbidden|allowed)\b",
+    re.I,
+)
 NOT_LABELS = {"UTC", "GMT", "AM", "PM", "API", "AI", "PAN"}
 
 
 # --- splitting (the compiler's job, never the chatbot's) -----------------------------
+
 
 def split_document(document: str) -> tuple[list[str], list[Ignored]]:
     rules: list[str] = []
@@ -79,6 +95,7 @@ def split_document(document: str) -> tuple[list[str], list[Ignored]]:
 
 
 # --- value extraction ----------------------------------------------------------------
+
 
 def _tool(text: str) -> str | None:
     m = re.search(r"`([a-z_][a-z0-9_]*)`", text)
@@ -128,6 +145,7 @@ def _timezone(text: str) -> str | None:
 
 # --- rule recognition ------------------------------------------------------------------
 
+
 class _Fields:
     """Collects values for one rule from its text, or else from the author's answers."""
 
@@ -162,9 +180,16 @@ def _recognise(text: str, answers: dict[str, str], choice: str | None) -> RuleRe
         label = rule.get("label", _label)
         timezone = rule.get("timezone", _timezone)
         window = rule.get("hours", _hours)
-        return rule.result("business_hours", {
-            "classification": label, "timezone": timezone, "weekdays": [0, 1, 2, 3, 4],
-            "start_hour": window[0] if window else None, "end_hour": window[1] if window else None})
+        return rule.result(
+            "business_hours",
+            {
+                "classification": label,
+                "timezone": timezone,
+                "weekdays": [0, 1, 2, 3, 4],
+                "start_hour": window[0] if window else None,
+                "end_hour": window[1] if window else None,
+            },
+        )
 
     if re.search(r"\b(card numbers?|pan)\b", lower) and "log" in lower:
         destinations = ["logs"] + re.findall(r"`([a-z_][a-z0-9_]*)`", text)
@@ -172,8 +197,9 @@ def _recognise(text: str, answers: dict[str, str], choice: str | None) -> RuleRe
 
     if "session end" in lower or "session ends" in lower:
         delay = rule.get("delay", _seconds, 3600)
-        return rule.result("session_end", {"maximum_delay_seconds": delay,
-                                           "enforced_delay_seconds": 0})
+        return rule.result(
+            "session_end", {"maximum_delay_seconds": delay, "enforced_delay_seconds": 0}
+        )
 
     if "step-up" in lower or "authenticat" in lower:
         tool = rule.get("tool", _tool)
@@ -186,15 +212,21 @@ def _recognise(text: str, answers: dict[str, str], choice: str | None) -> RuleRe
             return needs_info(rule.missing)
         options = []
         for option_id, mutates in (("a", False), ("b", True)):
-            ir = {"kind": "human_approval", "params": {"tools": [tool], "mutates": mutates},
-                  "source": text}
+            ir = {
+                "kind": "human_approval",
+                "params": {"tools": [tool], "mutates": mutates},
+                "source": text,
+            }
             options.append({"id": option_id, "ir": ir, "summary": summarize(ir)})
         picked = next((o for o in options if o["id"] == choice), None)
         return ok(picked["ir"], picked["summary"]) if picked else ambiguous(options)
 
     tool = _tool(text)
-    if tool and re.search(r"\b(must never|must not|never|may not|cannot|can't|not allowed|"
-                          r"prohibited|forbidden)\b", lower):
+    if tool and re.search(
+        r"\b(must never|must not|never|may not|cannot|can't|not allowed|"
+        r"prohibited|forbidden)\b",
+        lower,
+    ):
         return rule.result("tool_deny", {"tool": tool})
     if tool and re.search(r"\b(may|can|allowed to)\b", lower):
         return rule.result("tool_allow", {"tool": tool})
@@ -202,6 +234,7 @@ def _recognise(text: str, answers: dict[str, str], choice: str | None) -> RuleRe
 
 
 # --- whole-policy checks ----------------------------------------------------------------
+
 
 def _findings(rules: list[Rule]) -> list[Finding]:
     findings: list[Finding] = []
@@ -211,29 +244,44 @@ def _findings(rules: list[Rule]) -> list[Finding]:
     for rid, ir in ok_rules:
         if ir["kind"] == "tool_deny" and ir["params"]["tool"] in allowed:
             tool = ir["params"]["tool"]
-            findings.append({"severity": "error", "kind": "contradiction",
-                             "rules": [allowed[tool], rid],
-                             "message": f"`{tool}` is both allowed and blocked. Keep only one of these rules."})
+            findings.append(
+                {
+                    "severity": "error",
+                    "kind": "contradiction",
+                    "rules": [allowed[tool], rid],
+                    "message": f"`{tool}` is both allowed and blocked. Keep only one of these rules.",
+                }
+            )
 
     seen: dict[str, str] = {}
     for rid, ir in ok_rules:
         key = json.dumps([ir["kind"], ir["params"]], sort_keys=True)
         if key in seen:
-            findings.append({"severity": "warning", "kind": "duplicate", "rules": [seen[key], rid],
-                             "message": "These two rules mean the same thing. You can remove one."})
+            findings.append(
+                {
+                    "severity": "warning",
+                    "kind": "duplicate",
+                    "rules": [seen[key], rid],
+                    "message": "These two rules mean the same thing. You can remove one.",
+                }
+            )
         else:
             seen[key] = rid
     return findings
 
 
-def compile_document(document: str, answers: list[Answer] | None = None,
-                     choices: list[Choice] | None = None) -> DocumentResult:
+def compile_document(
+    document: str, answers: list[Answer] | None = None, choices: list[Choice] | None = None
+) -> DocumentResult:
     texts, ignored = split_document(document)
     rules: list[Rule] = []
     for index, text in enumerate(texts, start=1):
         rule_id = f"r{index}"
-        rule_answers = {a["id"]: a["value"].strip() for a in answers or []
-                        if a["rule_id"] == rule_id and a["value"].strip()}
+        rule_answers = {
+            a["id"]: a["value"].strip()
+            for a in answers or []
+            if a["rule_id"] == rule_id and a["value"].strip()
+        }
         choice = next((c["option_id"] for c in choices or [] if c["rule_id"] == rule_id), None)
         try:
             result = _recognise(text, rule_answers, choice)

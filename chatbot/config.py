@@ -13,9 +13,20 @@ ENV_PATH = Path(__file__).resolve().parent / ".env"
 MODES = ("mock", "real")
 LLM_MODES = ("mock", "real", "offline", "auto")
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
-KEYS = ("COMPILER_MODE", "LLM_MODE", "LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL", "LLM_TEMPERATURE",
-        "TF_API_KEY", "TF_BASE_URL", "TF_MODEL",
-        "SUBQ_API_KEY", "SUBQ_BASE_URL", "SUBQ_MODEL")
+KEYS = (
+    "COMPILER_MODE",
+    "LLM_MODE",
+    "LLM_BASE_URL",
+    "LLM_API_KEY",
+    "LLM_MODEL",
+    "LLM_TEMPERATURE",
+    "TF_API_KEY",
+    "TF_BASE_URL",
+    "TF_MODEL",
+    "SUBQ_API_KEY",
+    "SUBQ_BASE_URL",
+    "SUBQ_MODEL",
+)
 
 
 class ConfigError(ValueError):
@@ -80,14 +91,20 @@ def load_settings(env_path: Path = ENV_PATH, environ=None) -> Settings:
         return value
 
     # Explicit LLM_* values win; TF_* (Nebius) and SUBQ_* are accepted aliases.
-    for target, aliases in (("LLM_BASE_URL", ("TF_BASE_URL", "SUBQ_BASE_URL")),
-                            ("LLM_API_KEY", ("TF_API_KEY", "SUBQ_API_KEY")),
-                            ("LLM_MODEL", ("TF_MODEL", "SUBQ_MODEL"))):
+    for target, aliases in (
+        ("LLM_BASE_URL", ("TF_BASE_URL", "SUBQ_BASE_URL")),
+        ("LLM_API_KEY", ("TF_API_KEY", "SUBQ_API_KEY")),
+        ("LLM_MODEL", ("TF_MODEL", "SUBQ_MODEL")),
+    ):
         if not values.get(target, "").strip():
             values[target] = next((values[a] for a in aliases if values.get(a, "").strip()), "")
     llm_mode = mode("LLM_MODE")
     if llm_mode == "auto":
-        llm_mode = "real" if all(values.get(k,"").strip() for k in ("LLM_BASE_URL","LLM_API_KEY","LLM_MODEL")) else "offline"
+        llm_mode = (
+            "real"
+            if all(values.get(k, "").strip() for k in ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL"))
+            else "offline"
+        )
     raw_temperature = values.get("LLM_TEMPERATURE", "").strip()
     try:
         temperature = float(raw_temperature) if raw_temperature else 0.0
@@ -104,9 +121,15 @@ def load_settings(env_path: Path = ENV_PATH, environ=None) -> Settings:
         llm_temperature=temperature,
     )
     if settings.llm_mode == "real":
-        missing = [key for key, value in (("LLM_BASE_URL", settings.llm_base_url),
-                                          ("LLM_API_KEY", settings.llm_api_key),
-                                          ("LLM_MODEL", settings.llm_model)) if not value]
+        missing = [
+            key
+            for key, value in (
+                ("LLM_BASE_URL", settings.llm_base_url),
+                ("LLM_API_KEY", settings.llm_api_key),
+                ("LLM_MODEL", settings.llm_model),
+            )
+            if not value
+        ]
         if missing:
             raise ConfigError("LLM_MODE=real needs: " + ", ".join(missing))
         _check_base_url(settings.llm_base_url)

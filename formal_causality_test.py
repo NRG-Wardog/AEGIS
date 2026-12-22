@@ -79,9 +79,7 @@ class CausalDenial(unittest.TestCase):
             path = Path(tmp) / "state.sqlite"
             engine = Engine(ir, path, lambda: now[0])
             wire = {"id": "wire-test", "tool": "wire_transfer", "args": {}}
-            skill = {
-                "id": "skill-test", "tool": "install_skill", "args": {"skill": "reader"}
-            }
+            skill = {"id": "skill-test", "tool": "install_skill", "args": {"skill": "reader"}}
             self.assertEqual(engine.decide(wire), (False, "step_up"))
             engine.operator({"action": "step_up"})
             now[0] += dt.timedelta(seconds=45)
@@ -90,27 +88,28 @@ class CausalDenial(unittest.TestCase):
             self.assertEqual(engine.decide(wire), (False, "step_up"))
             self.assertEqual(engine.decide(skill), (False, "provenance"))
             with self.assertRaises(ValueError):
-                engine.operator({
-                    "action": "review", "skill": "reader", "owner": "fixture"
-                })
-            engine.operator({
-                "action": "review", "skill": "reader", "owner": "fixture",
-                "review_id": "review-one",
-            })
+                engine.operator({"action": "review", "skill": "reader", "owner": "fixture"})
+            engine.operator(
+                {
+                    "action": "review",
+                    "skill": "reader",
+                    "owner": "fixture",
+                    "review_id": "review-one",
+                }
+            )
             self.assertTrue(Engine(ir, path).decide(skill)[0])
 
     def test_revocation_delay_parameter_in_predicate(self):
-        ir = {
-            "controls": [
-                {"kind": "session_end", "params": {"maximum_delay_seconds": 17}}
-            ]
-        }
+        ir = {"controls": [{"kind": "session_end", "params": {"maximum_delay_seconds": 17}}]}
         from policy_runtime import TOOLS
 
         checks, approval = lower(ir, TOOLS)
         ctx = {
-            "tool": "lookup", "ended": True, "elevated": False,
-            "revocation_delay": 17, "approved": False,
+            "tool": "lookup",
+            "ended": True,
+            "elevated": False,
+            "revocation_delay": 17,
+            "approved": False,
         }
         self.assertTrue(decision(checks, approval, ctx)[0])
         ctx["revocation_delay"] = 18

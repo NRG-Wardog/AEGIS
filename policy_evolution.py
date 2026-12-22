@@ -34,6 +34,7 @@ def _worst(levels):
 # Canonical fingerprints over normalized schemas
 # ---------------------------------------------------------------------------
 
+
 def _semantic(value):
     """Canonical form where order-insensitive collections are sorted.
 
@@ -72,8 +73,11 @@ def context_fingerprint(registry):
 
 
 def _walk_fingerprints(fields, prefix):
-    out = {prefix: schema_fingerprint({"type": "object", "properties": fields,
-                                       "additionalProperties": False})}
+    out = {
+        prefix: schema_fingerprint(
+            {"type": "object", "properties": fields, "additionalProperties": False}
+        )
+    }
 
     def walk(node, path):
         out[path] = schema_fingerprint(node)
@@ -84,7 +88,8 @@ def _walk_fingerprints(fields, prefix):
         if "oneOf" in node:
             branches = node["oneOf"]
             out[path + ".__variant"] = schema_fingerprint(
-                {"type": "integer", "minimum": 0, "maximum": max(0, len(branches) - 1)})
+                {"type": "integer", "minimum": 0, "maximum": max(0, len(branches) - 1)}
+            )
             for branch in branches:
                 walk(branch, path + ".as_" + branch["type"])
         kind = node.get("type")
@@ -94,12 +99,16 @@ def _walk_fingerprints(fields, prefix):
         elif kind == "object" and isinstance(node.get("additionalProperties"), dict):
             lo, hi = node.get("minProperties", 0), node.get("maxProperties", 0)
             out[path + ".__count"] = schema_fingerprint(
-                {"type": "integer", "minimum": lo, "maximum": hi})
+                {"type": "integer", "minimum": lo, "maximum": hi}
+            )
             key = node.get("propertyNames", {"type": "string"})
             value = node["additionalProperties"]
-            item = {"type": "object",
-                    "properties": {"key": key, "value": value},
-                    "required": ["key", "value"], "additionalProperties": False}
+            item = {
+                "type": "object",
+                "properties": {"key": key, "value": value},
+                "required": ["key", "value"],
+                "additionalProperties": False,
+            }
             out[path + "[]"] = schema_fingerprint(item)
             out[path + "[].key"] = schema_fingerprint(key)
             out[path + "[].value"] = schema_fingerprint(value)
@@ -107,7 +116,12 @@ def _walk_fingerprints(fields, prefix):
             walk(value, path + "[].value")
         elif kind == "array":
             out[path + ".__count"] = schema_fingerprint(
-                {"type": "integer", "minimum": node.get("minItems", 0), "maximum": node.get("maxItems", 0)})
+                {
+                    "type": "integer",
+                    "minimum": node.get("minItems", 0),
+                    "maximum": node.get("maxItems", 0),
+                }
+            )
             walk(node["items"], path + "[]")
 
     for name, child in sorted(fields.items()):
@@ -128,10 +142,15 @@ def _item(node):
     if node.get("type") == "array":
         return node["items"]
     if node.get("type") == "object" and isinstance(node.get("additionalProperties"), dict):
-        return {"type": "object",
-                "properties": {"key": node.get("propertyNames", {"type": "string"}),
-                               "value": node["additionalProperties"]},
-                "required": ["key", "value"], "additionalProperties": False}
+        return {
+            "type": "object",
+            "properties": {
+                "key": node.get("propertyNames", {"type": "string"}),
+                "value": node["additionalProperties"],
+            },
+            "required": ["key", "value"],
+            "additionalProperties": False,
+        }
     return _MISSING
 
 
@@ -149,10 +168,17 @@ def _step(node, segment):
         return {"type": "integer", "minimum": 0, "maximum": max(0, len(branches) - 1)}
     if segment == "__count":
         if node.get("type") == "array":
-            return {"type": "integer", "minimum": node.get("minItems", 0), "maximum": node.get("maxItems", 0)}
+            return {
+                "type": "integer",
+                "minimum": node.get("minItems", 0),
+                "maximum": node.get("maxItems", 0),
+            }
         if node.get("type") == "object" and isinstance(node.get("additionalProperties"), dict):
-            return {"type": "integer", "minimum": node.get("minProperties", 0),
-                    "maximum": node.get("maxProperties", 0)}
+            return {
+                "type": "integer",
+                "minimum": node.get("minProperties", 0),
+                "maximum": node.get("maxProperties", 0),
+            }
         return _MISSING
     if segment.startswith("as_") and "oneOf" in node:
         for branch in node["oneOf"]:
@@ -200,8 +226,7 @@ def _template_path(path):
 
 
 def _path_tokens(path):
-    return [part[:-2] if part.endswith("[]") else part
-            for part in _template_path(path).split(".")]
+    return [part[:-2] if part.endswith("[]") else part for part in _template_path(path).split(".")]
 
 
 def _path_change_level(path, changes):
@@ -269,22 +294,36 @@ _KIND_LEVEL = {
 }
 
 _BINDING_KINDS = {
-    "target_changed", "target_identity_changed", "binding_kind_changed",
-    "operation_changed", "route_changed", "ingress_changed",
-    "http_contract_binding_changed", "http_contract_changed",
+    "target_changed",
+    "target_identity_changed",
+    "binding_kind_changed",
+    "operation_changed",
+    "route_changed",
+    "ingress_changed",
+    "http_contract_binding_changed",
+    "http_contract_changed",
 }
 
 
 def _change(path, kind, old=None, new=None, message=None):
-    return {"path": path, "kind": kind, "level": _KIND_LEVEL[kind],
-            "old": old, "new": new, "message": message or kind.replace("_", " ")}
+    return {
+        "path": path,
+        "kind": kind,
+        "level": _KIND_LEVEL[kind],
+        "old": old,
+        "new": new,
+        "message": message or kind.replace("_", " "),
+    }
 
 
 def _summary(node):
     if node is None or node is _MISSING:
         return None
-    return {"type": node.get("type"), "optional": bool(node.get(OPTIONAL)),
-            "fingerprint": schema_fingerprint(node)}
+    return {
+        "type": node.get("type"),
+        "optional": bool(node.get(OPTIONAL)),
+        "fingerprint": schema_fingerprint(node),
+    }
 
 
 def _diff_fields(old, new, prefix, out):
@@ -310,9 +349,21 @@ def _composition_change(path, key, old, new, union):
     elif key == "oneOf":
         kind = "composition_changed"
     elif key == "anyOf":
-        kind = "schema_widened" if old_set < new_set else "schema_narrowed" if new_set < old_set else "composition_changed"
+        kind = (
+            "schema_widened"
+            if old_set < new_set
+            else "schema_narrowed"
+            if new_set < old_set
+            else "composition_changed"
+        )
     else:  # allOf
-        kind = "schema_narrowed" if old_set < new_set else "schema_widened" if new_set < old_set else "composition_changed"
+        kind = (
+            "schema_narrowed"
+            if old_set < new_set
+            else "schema_widened"
+            if new_set < old_set
+            else "composition_changed"
+        )
     return _change(path, kind, old=old_hashes, new=new_hashes)
 
 
@@ -383,8 +434,13 @@ def _diff_bounds(old, new, path, out):
     ]
     widened = "widened" in directions
     narrowed = "narrowed" in directions
-    kind = "numeric_bound_changed" if widened and narrowed else \
-        "numeric_bound_widened" if widened else "numeric_bound_narrowed"
+    kind = (
+        "numeric_bound_changed"
+        if widened and narrowed
+        else "numeric_bound_widened"
+        if widened
+        else "numeric_bound_narrowed"
+    )
     out.append(_change(path, kind, old=before, new=after))
 
 
@@ -406,8 +462,10 @@ def _limit_change(path, family, old, new):
 
 
 def _diff_array(old, new, path, out):
-    for kind in (_limit_change(path, "min_items", old.get("minItems", 0), new.get("minItems", 0)),
-                 _limit_change(path, "max_items", old.get("maxItems", 0), new.get("maxItems", 0))):
+    for kind in (
+        _limit_change(path, "min_items", old.get("minItems", 0), new.get("minItems", 0)),
+        _limit_change(path, "max_items", old.get("maxItems", 0), new.get("maxItems", 0)),
+    ):
         if kind is not None:
             out.append(kind)
     if "items" in old and "items" in new:
@@ -415,19 +473,28 @@ def _diff_array(old, new, path, out):
 
 
 def _diff_map(old, new, path, out):
-    if not (isinstance(old.get("additionalProperties"), dict)
-            and isinstance(new.get("additionalProperties"), dict)):
-        out.append(_change(path, "object_shape_changed",
-                           old=_summary(old), new=_summary(new)))
+    if not (
+        isinstance(old.get("additionalProperties"), dict)
+        and isinstance(new.get("additionalProperties"), dict)
+    ):
+        out.append(_change(path, "object_shape_changed", old=_summary(old), new=_summary(new)))
         return
-    for kind in (_limit_change(path, "min_properties", old.get("minProperties", 0),
-                               new.get("minProperties", 0)),
-                 _limit_change(path, "max_properties", old.get("maxProperties", 0),
-                               new.get("maxProperties", 0))):
+    for kind in (
+        _limit_change(
+            path, "min_properties", old.get("minProperties", 0), new.get("minProperties", 0)
+        ),
+        _limit_change(
+            path, "max_properties", old.get("maxProperties", 0), new.get("maxProperties", 0)
+        ),
+    ):
         if kind is not None:
             out.append(kind)
-    _diff_node(old.get("propertyNames", {"type": "string"}),
-               new.get("propertyNames", {"type": "string"}), path + ".key", out)
+    _diff_node(
+        old.get("propertyNames", {"type": "string"}),
+        new.get("propertyNames", {"type": "string"}),
+        path + ".key",
+        out,
+    )
     _diff_node(old["additionalProperties"], new["additionalProperties"], path + "[]", out)
 
 
@@ -446,13 +513,25 @@ def _diff_node(old, new, path, out):
     old_optional = old.pop(OPTIONAL, False)
     new_optional = new.pop(OPTIONAL, False)
     if old_optional != new_optional:
-        out.append(_change(path, "field_became_optional" if new_optional else "field_became_required",
-                           old=old_optional, new=new_optional))
+        out.append(
+            _change(
+                path,
+                "field_became_optional" if new_optional else "field_became_required",
+                old=old_optional,
+                new=new_optional,
+            )
+        )
     old_nullable = old.pop("nullable", False)
     new_nullable = new.pop("nullable", False)
     if old_nullable != new_nullable:
-        out.append(_change(path, "became_nullable" if new_nullable else "became_non_nullable",
-                           old=old_nullable, new=new_nullable))
+        out.append(
+            _change(
+                path,
+                "became_nullable" if new_nullable else "became_non_nullable",
+                old=old_nullable,
+                new=new_nullable,
+            )
+        )
     union = "type" not in old and "type" not in new
     for key in ("allOf", "anyOf", "oneOf"):
         old_branches = old.pop(key, [])
@@ -465,8 +544,14 @@ def _diff_node(old, new, path, out):
     old_type, new_type = old.get("type"), new.get("type")
     if old_type != new_type:
         if {old_type, new_type} == {"integer", "number"}:
-            out.append(_change(path, "type_widened" if new_type == "number" else "type_narrowed",
-                               old=old_type, new=new_type))
+            out.append(
+                _change(
+                    path,
+                    "type_widened" if new_type == "number" else "type_narrowed",
+                    old=old_type,
+                    new=new_type,
+                )
+            )
         else:
             out.append(_change(path, "type_changed", old=old_type, new=new_type))
             return
@@ -475,21 +560,30 @@ def _diff_node(old, new, path, out):
     elif old_type == "array":
         _diff_array(old, new, path, out)
     elif old_type == "object":
-        if isinstance(old.get("additionalProperties"), dict) or isinstance(new.get("additionalProperties"), dict):
+        if isinstance(old.get("additionalProperties"), dict) or isinstance(
+            new.get("additionalProperties"), dict
+        ):
             _diff_map(old, new, path, out)
         else:
             _diff_fields(old.get("properties", {}), new.get("properties", {}), path, out)
     if len(out) == before and schema_fingerprint(old) != schema_fingerprint(new):
-        out.append(_change(path, "schema_changed", old=schema_fingerprint(old),
-                           new=schema_fingerprint(new)))
+        out.append(
+            _change(
+                path, "schema_changed", old=schema_fingerprint(old), new=schema_fingerprint(new)
+            )
+        )
 
 
 def _pair_renames(old_tools, new_tools, removed, added):
     groups = {}
     for action in removed:
-        groups.setdefault(schema_fingerprint(old_tools[action]["args"]), {"old": [], "new": []})["old"].append(action)
+        groups.setdefault(schema_fingerprint(old_tools[action]["args"]), {"old": [], "new": []})[
+            "old"
+        ].append(action)
     for action in added:
-        groups.setdefault(schema_fingerprint(new_tools[action]["args"]), {"old": [], "new": []})["new"].append(action)
+        groups.setdefault(schema_fingerprint(new_tools[action]["args"]), {"old": [], "new": []})[
+            "new"
+        ].append(action)
     pairs = []
     for fingerprint, group in sorted(groups.items()):
         olds, news = sorted(group.get("old", [])), sorted(group.get("new", []))
@@ -522,48 +616,70 @@ def diff_registries(old_registry, new_registry):
     for action in removed:
         if action in renamed_from:
             continue
-        actions[action] = {"status": "removed", "action": action,
-                           "old_action": action, "new_action": None,
-                           "schema_fingerprint_old": action_fingerprint(old_registry, action),
-                           "schema_fingerprint_new": None,
-                           "changes": [_change(None, "action_removed", old=action)],
-                           "fingerprints": {"old": subtree_fingerprints(old_tools[action]["args"]),
-                                            "new": {}}}
+        actions[action] = {
+            "status": "removed",
+            "action": action,
+            "old_action": action,
+            "new_action": None,
+            "schema_fingerprint_old": action_fingerprint(old_registry, action),
+            "schema_fingerprint_new": None,
+            "changes": [_change(None, "action_removed", old=action)],
+            "fingerprints": {"old": subtree_fingerprints(old_tools[action]["args"]), "new": {}},
+        }
     for action in added:
         if action in renamed_to:
             continue
-        actions[action] = {"status": "added", "action": action,
-                           "old_action": None, "new_action": action,
-                           "schema_fingerprint_old": None,
-                           "schema_fingerprint_new": action_fingerprint(new_registry, action),
-                           "changes": [_change(None, "action_added", new=action)],
-                           "fingerprints": {"old": {},
-                                            "new": subtree_fingerprints(new_tools[action]["args"])}}
+        actions[action] = {
+            "status": "added",
+            "action": action,
+            "old_action": None,
+            "new_action": action,
+            "schema_fingerprint_old": None,
+            "schema_fingerprint_new": action_fingerprint(new_registry, action),
+            "changes": [_change(None, "action_added", new=action)],
+            "fingerprints": {"old": {}, "new": subtree_fingerprints(new_tools[action]["args"])},
+        }
     for item in renames:
         source, target = item["from"], item["to"]
-        actions[source] = {"status": "renamed", "action": source,
-                           "old_action": source, "new_action": target,
-                           "renamed_to": target,
-                           "schema_fingerprint_old": action_fingerprint(old_registry, source),
-                           "schema_fingerprint_new": action_fingerprint(new_registry, target),
-                           "changes": [_change(None, "action_renamed", old=source, new=target)],
-                           "fingerprints": {"old": subtree_fingerprints(old_tools[source]["args"]),
-                                            "new": subtree_fingerprints(new_tools[target]["args"])}}
+        actions[source] = {
+            "status": "renamed",
+            "action": source,
+            "old_action": source,
+            "new_action": target,
+            "renamed_to": target,
+            "schema_fingerprint_old": action_fingerprint(old_registry, source),
+            "schema_fingerprint_new": action_fingerprint(new_registry, target),
+            "changes": [_change(None, "action_renamed", old=source, new=target)],
+            "fingerprints": {
+                "old": subtree_fingerprints(old_tools[source]["args"]),
+                "new": subtree_fingerprints(new_tools[target]["args"]),
+            },
+        }
     for action in sorted(old_names & new_names):
         changes = []
         _diff_fields(old_tools[action]["args"], new_tools[action]["args"], "arg", changes)
         if old_tools[action].get("description") != new_tools[action].get("description"):
-            changes.append(_change(None, "description_only",
-                                   old=old_tools[action].get("description"),
-                                   new=new_tools[action].get("description")))
+            changes.append(
+                _change(
+                    None,
+                    "description_only",
+                    old=old_tools[action].get("description"),
+                    new=new_tools[action].get("description"),
+                )
+            )
         actions[action] = {
-            "status": "changed" if changes else "unchanged", "action": action,
-            "old_action": action, "new_action": action,
+            "status": "changed" if changes else "unchanged",
+            "action": action,
+            "old_action": action,
+            "new_action": action,
             "schema_fingerprint_old": action_fingerprint(old_registry, action),
             "schema_fingerprint_new": action_fingerprint(new_registry, action),
             "changes": changes,
-            "fingerprints": {"old": subtree_fingerprints(old_tools[action]["args"]),
-                             "new": subtree_fingerprints(new_tools[action]["args"])}}
+            "fingerprints": {
+                "old": subtree_fingerprints(old_tools[action]["args"]),
+                "new": subtree_fingerprints(new_tools[action]["args"]),
+            },
+        }
 
     context_changes = []
     _diff_fields(old_registry["context"], new_registry["context"], "ctx", context_changes)
@@ -579,18 +695,25 @@ def diff_registries(old_registry, new_registry):
         "context": {
             "changed": bool(context_changes),
             "changes": context_changes,
-            "fingerprints": {"old": subtree_fingerprints(old_registry["context"], "ctx"),
-                             "new": subtree_fingerprints(new_registry["context"], "ctx")},
+            "fingerprints": {
+                "old": subtree_fingerprints(old_registry["context"], "ctx"),
+                "new": subtree_fingerprints(new_registry["context"], "ctx"),
+            },
         },
     }
 
 
 def _diff_binding(old, new, action):
     out = []
-    kinds = {"target": "target_changed", "target_sha256": "target_identity_changed",
-             "kind": "binding_kind_changed", "operation": "operation_changed",
-             "path": "route_changed", "ingress": "ingress_changed",
-             "ingress_prefix": "ingress_changed"}
+    kinds = {
+        "target": "target_changed",
+        "target_sha256": "target_identity_changed",
+        "kind": "binding_kind_changed",
+        "operation": "operation_changed",
+        "path": "route_changed",
+        "ingress": "ingress_changed",
+        "ingress_prefix": "ingress_changed",
+    }
     for key, kind in kinds.items():
         if old.get(key) != new.get(key):
             out.append(_change(action, kind, old=old.get(key), new=new.get(key)))
@@ -600,11 +723,23 @@ def _diff_binding(old, new, action):
         new_contract = new_contract or {}
         binding_keys = ("method", "path", "fields")
         if any(old_contract.get(k) != new_contract.get(k) for k in binding_keys):
-            out.append(_change(action, "http_contract_binding_changed",
-                               old=schema_fingerprint(old_contract), new=schema_fingerprint(new_contract)))
+            out.append(
+                _change(
+                    action,
+                    "http_contract_binding_changed",
+                    old=schema_fingerprint(old_contract),
+                    new=schema_fingerprint(new_contract),
+                )
+            )
         else:
-            out.append(_change(action, "http_contract_changed",
-                               old=schema_fingerprint(old_contract), new=schema_fingerprint(new_contract)))
+            out.append(
+                _change(
+                    action,
+                    "http_contract_changed",
+                    old=schema_fingerprint(old_contract),
+                    new=schema_fingerprint(new_contract),
+                )
+            )
     return out
 
 
@@ -621,21 +756,36 @@ def diff_manifests(old, new):
     need(isinstance(new_bindings, dict), "invalid bindings")
     if old is None:
         diff = {
-            "added": sorted(new_registry["tools"]), "removed": [], "renamed": [],
-            "changed": [], "unchanged": [],
-            "actions": {action: {"status": "added", "action": action,
-                                 "old_action": None, "new_action": action,
-                                 "schema_fingerprint_old": None,
-                                 "schema_fingerprint_new": action_fingerprint(new_registry, action),
-                                 "changes": [_change(None, "action_added", new=action)],
-                                 "fingerprints": {"old": {},
-                                                  "new": subtree_fingerprints(
-                                                      new_registry["tools"][action]["args"])}}
-                        for action in sorted(new_registry["tools"])},
+            "added": sorted(new_registry["tools"]),
+            "removed": [],
+            "renamed": [],
+            "changed": [],
+            "unchanged": [],
+            "actions": {
+                action: {
+                    "status": "added",
+                    "action": action,
+                    "old_action": None,
+                    "new_action": action,
+                    "schema_fingerprint_old": None,
+                    "schema_fingerprint_new": action_fingerprint(new_registry, action),
+                    "changes": [_change(None, "action_added", new=action)],
+                    "fingerprints": {
+                        "old": {},
+                        "new": subtree_fingerprints(new_registry["tools"][action]["args"]),
+                    },
+                }
+                for action in sorted(new_registry["tools"])
+            },
             "context_changed": False,
-            "context": {"changed": False, "changes": [],
-                        "fingerprints": {"old": {},
-                                         "new": subtree_fingerprints(new_registry["context"], "ctx")}},
+            "context": {
+                "changed": False,
+                "changes": [],
+                "fingerprints": {
+                    "old": {},
+                    "new": subtree_fingerprints(new_registry["context"], "ctx"),
+                },
+            },
         }
         return diff
     need(isinstance(old, dict) and isinstance(old.get("registry"), dict), "invalid manifest")
@@ -646,8 +796,9 @@ def diff_manifests(old, new):
     for action, detail in diff["actions"].items():
         if detail["status"] in ("added", "removed", "renamed"):
             continue
-        binding_changes = _diff_binding(old_bindings.get(action, {}),
-                                        new_bindings.get(action, {}), action)
+        binding_changes = _diff_binding(
+            old_bindings.get(action, {}), new_bindings.get(action, {}), action
+        )
         if binding_changes:
             detail["changes"].extend(binding_changes)
             detail["status"] = "changed"
@@ -662,30 +813,59 @@ def classify(diff):
     for action in sorted(diff["actions"]):
         detail = diff["actions"][action]
         if detail["status"] == "added":
-            reasons.append({"action": action, "path": None, "kind": "action_added",
-                            "level": REVIEW, "message": "new action (default deny until rules are reviewed)"})
+            reasons.append(
+                {
+                    "action": action,
+                    "path": None,
+                    "kind": "action_added",
+                    "level": REVIEW,
+                    "message": "new action (default deny until rules are reviewed)",
+                }
+            )
         elif detail["status"] == "removed":
-            reasons.append({"action": action, "path": None, "kind": "action_removed",
-                            "level": COMPATIBLE, "message": "action removed; its rules stop executing"})
+            reasons.append(
+                {
+                    "action": action,
+                    "path": None,
+                    "kind": "action_removed",
+                    "level": COMPATIBLE,
+                    "message": "action removed; its rules stop executing",
+                }
+            )
         elif detail["status"] == "renamed":
-            reasons.append({"action": action, "path": None, "kind": "action_renamed",
-                            "level": REVIEW, "from": action,
-                            "to": detail.get("renamed_to"),
-                            "message": "action renamed; rules must be remapped explicitly"})
+            reasons.append(
+                {
+                    "action": action,
+                    "path": None,
+                    "kind": "action_renamed",
+                    "level": REVIEW,
+                    "from": action,
+                    "to": detail.get("renamed_to"),
+                    "message": "action renamed; rules must be remapped explicitly",
+                }
+            )
         for change in detail["changes"]:
             reasons.append({"action": action, **change})
     for change in diff["context"]["changes"]:
         reasons.append({"action": None, "scope": "context", **change})
     level = _worst(reason["level"] for reason in reasons) if reasons else COMPATIBLE
-    return {"level": level, "reasons": reasons,
-            "actions": {"added": diff["added"], "removed": diff["removed"],
-                        "renamed": diff["renamed"], "changed": diff["changed"],
-                        "unchanged": diff["unchanged"]}}
+    return {
+        "level": level,
+        "reasons": reasons,
+        "actions": {
+            "added": diff["added"],
+            "removed": diff["removed"],
+            "renamed": diff["renamed"],
+            "changed": diff["changed"],
+            "unchanged": diff["unchanged"],
+        },
+    }
 
 
 # ---------------------------------------------------------------------------
 # Rule references and affected controls
 # ---------------------------------------------------------------------------
+
 
 def _absolute(path, item_prefix):
     if item_prefix and (path == "item" or path.startswith("item.")):
@@ -758,15 +938,36 @@ def rule_impact(rule, diff):
     action = rule.get("action") if isinstance(rule, dict) else None
     detail = diff["actions"].get(action)
     if detail is None:
-        return [{"action": action, "path": None, "kind": "unknown_action",
-                 "level": BREAKING, "message": "rule references an unknown action"}]
+        return [
+            {
+                "action": action,
+                "path": None,
+                "kind": "unknown_action",
+                "level": BREAKING,
+                "message": "rule references an unknown action",
+            }
+        ]
     if detail["status"] == "removed":
-        return [{"action": action, "path": None, "kind": "action_removed",
-                 "level": BREAKING, "message": "action removed; the rule must stop executing"}]
+        return [
+            {
+                "action": action,
+                "path": None,
+                "kind": "action_removed",
+                "level": BREAKING,
+                "message": "action removed; the rule must stop executing",
+            }
+        ]
     if detail["status"] == "renamed":
-        return [{"action": action, "path": None, "kind": "action_renamed",
-                 "level": REVIEW, "to": detail.get("renamed_to"),
-                 "message": "action renamed; explicit rule remapping and review required"}]
+        return [
+            {
+                "action": action,
+                "path": None,
+                "kind": "action_renamed",
+                "level": REVIEW,
+                "to": detail.get("renamed_to"),
+                "message": "action renamed; explicit rule remapping and review required",
+            }
+        ]
     reasons = []
     old = dict(detail["fingerprints"]["old"])
     old.update(diff["context"]["fingerprints"]["old"])
@@ -785,15 +986,28 @@ def rule_impact(rule, diff):
             level = overlap_level
         else:
             level = _detail_level(detail)
-        reasons.append({"action": action, "path": path,
-                        "kind": "referenced_field_changed", "level": level,
-                        "old_fingerprint": old_value, "new_fingerprint": new_value,
-                        "message": "rule references a field whose schema changed"})
+        reasons.append(
+            {
+                "action": action,
+                "path": path,
+                "kind": "referenced_field_changed",
+                "level": level,
+                "old_fingerprint": old_value,
+                "new_fingerprint": new_value,
+                "message": "rule references a field whose schema changed",
+            }
+        )
     for change in detail["changes"]:
         if change["kind"] in _BINDING_KINDS:
-            reasons.append({"action": action, "path": None, "kind": change["kind"],
-                            "level": change["level"],
-                            "message": "action binding changed"})
+            reasons.append(
+                {
+                    "action": action,
+                    "path": None,
+                    "kind": change["kind"],
+                    "level": change["level"],
+                    "message": "action binding changed",
+                }
+            )
     return reasons
 
 
@@ -806,9 +1020,12 @@ def affected_rules(rules, diff):
             affected.append({"id": rule_id, "action": rule.get("action"), "reasons": reasons})
         else:
             unaffected.append(rule_id)
-    return {"affected": affected, "unaffected": unaffected,
-            "affected_ids": [item["id"] for item in affected],
-            "unaffected_ids": unaffected}
+    return {
+        "affected": affected,
+        "unaffected": unaffected,
+        "affected_ids": [item["id"] for item in affected],
+        "unaffected_ids": unaffected,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -845,13 +1062,27 @@ def reuse_decision(diff, rules=None):
         reasons = []
         if detail["status"] == "removed":
             level = BREAKING
-            reasons.append({"action": action, "path": None, "kind": "action_removed",
-                            "level": BREAKING, "message": "rules for a removed action are blocked"})
+            reasons.append(
+                {
+                    "action": action,
+                    "path": None,
+                    "kind": "action_removed",
+                    "level": BREAKING,
+                    "message": "rules for a removed action are blocked",
+                }
+            )
         elif detail["status"] == "renamed":
             level = BREAKING
-            reasons.append({"action": action, "path": None, "kind": "action_renamed",
-                            "level": REVIEW, "to": detail.get("renamed_to"),
-                            "message": "rules for a renamed action must be recompiled and remapped"})
+            reasons.append(
+                {
+                    "action": action,
+                    "path": None,
+                    "kind": "action_renamed",
+                    "level": REVIEW,
+                    "to": detail.get("renamed_to"),
+                    "message": "rules for a renamed action must be recompiled and remapped",
+                }
+            )
         else:
             level = _detail_level(detail)
             reasons = [change for change in detail["changes"]]
@@ -878,19 +1109,27 @@ def reuse_decision(diff, rules=None):
     for action, decision in decisions.items():
         groups[decision["decision"]].extend(decision["rule_ids"])
     ordered = {action: decisions[action] for action in sorted(decisions)}
-    return {"actions": ordered,
-            "reusable": groups["reusable"],
-            "recompile": groups["recompile"],
-            "blocked": groups["blocked"]}
+    return {
+        "actions": ordered,
+        "reusable": groups["reusable"],
+        "recompile": groups["recompile"],
+        "blocked": groups["blocked"],
+    }
 
 
 # ---------------------------------------------------------------------------
 # Expansion gate
 # ---------------------------------------------------------------------------
 
+
 def _gate(action, allowed, status, witness, reasons):
-    return {"action": action, "allowed": allowed, "status": status,
-            "witness": witness, "reasons": reasons}
+    return {
+        "action": action,
+        "allowed": allowed,
+        "status": status,
+        "witness": witness,
+        "reasons": reasons,
+    }
 
 
 def _gate_reason(kind, level, message):
@@ -940,8 +1179,9 @@ def smt_expansion_witness(action, old_rules, new_rules, old_registry, new_regist
                 restrictions.append(predicate)
             if rule["effect"] == "deny":
                 denials.append(z3.Not(predicate))
-        old_permit = z3.And(z3.Or(*grants) if grants else z3.BoolVal(False),
-                           *restrictions, *denials)
+        old_permit = z3.And(
+            z3.Or(*grants) if grants else z3.BoolVal(False), *restrictions, *denials
+        )
         model = solve(solver, z3.And(permit_new, z3.Not(old_permit)))
         return ("sat", str(model)) if model is not None else ("unsat", None)
     except (ValueError, RuntimeError):
@@ -954,8 +1194,9 @@ def _default_witness(action, old_rules, new_rules, old_registry, new_registry):
     return smt_expansion_witness(action, old_rules, new_rules, old_registry, new_registry)
 
 
-def expansion_gate(action, diff, old_rules, new_rules, *,
-                    old_registry=None, new_registry=None, witness=None):
+def expansion_gate(
+    action, diff, old_rules, new_rules, *, old_registry=None, new_registry=None, witness=None
+):
     """Decide whether automatic activation is permitted for one action.
 
     Automatic activation requires a compatible (non-widening) catalog change
@@ -964,40 +1205,97 @@ def expansion_gate(action, diff, old_rules, new_rules, *,
     otherwise. ``witness`` is injectable for tests and returns
     ``(status, model)`` with status ``sat``/``unsat``/``unknown``/``unavailable``.
     """
-    old_rules = [(rule_id, rule) for rule_id, rule in old_rules
-                 if isinstance(rule, dict) and rule.get("action") == action]
-    new_rules = [(rule_id, rule) for rule_id, rule in new_rules
-                 if isinstance(rule, dict) and rule.get("action") == action]
+    old_rules = [
+        (rule_id, rule)
+        for rule_id, rule in old_rules
+        if isinstance(rule, dict) and rule.get("action") == action
+    ]
+    new_rules = [
+        (rule_id, rule)
+        for rule_id, rule in new_rules
+        if isinstance(rule, dict) and rule.get("action") == action
+    ]
     detail = diff["actions"].get(action)
     if detail is None:
-        return _gate(action, False, "blocked", None,
-                     [_gate_reason("unknown_action", BREAKING, "action is not part of the catalog")])
+        return _gate(
+            action,
+            False,
+            "blocked",
+            None,
+            [_gate_reason("unknown_action", BREAKING, "action is not part of the catalog")],
+        )
     if detail["status"] == "removed":
-        return _gate(action, False, "blocked", None,
-                     [_gate_reason("action_removed", BREAKING,
-                                   "removed actions must stop executing; no activation")])
+        return _gate(
+            action,
+            False,
+            "blocked",
+            None,
+            [
+                _gate_reason(
+                    "action_removed", BREAKING, "removed actions must stop executing; no activation"
+                )
+            ],
+        )
     if detail["status"] == "renamed":
-        return _gate(action, False, "blocked", None,
-                     [_gate_reason("action_renamed", REVIEW,
-                                   "renamed actions require explicit rule remapping and review")])
+        return _gate(
+            action,
+            False,
+            "blocked",
+            None,
+            [
+                _gate_reason(
+                    "action_renamed",
+                    REVIEW,
+                    "renamed actions require explicit rule remapping and review",
+                )
+            ],
+        )
     level = _detail_level(detail)
     if level == BREAKING:
-        return _gate(action, False, "blocked", None,
-                     [_gate_reason("breaking_catalog_change", BREAKING,
-                                   "breaking schema, route or target change")])
+        return _gate(
+            action,
+            False,
+            "blocked",
+            None,
+            [
+                _gate_reason(
+                    "breaking_catalog_change", BREAKING, "breaking schema, route or target change"
+                )
+            ],
+        )
     if new_registry is not None:
         for rule_id, rule in old_rules:
             try:
                 validate_rule(rule, new_registry)
             except ValueError:
-                return _gate(action, False, "blocked", None,
-                             [_gate_reason("old_rule_invalid", BREAKING,
-                                           "baseline rule " + str(rule_id) + " is invalid under the new registry")])
+                return _gate(
+                    action,
+                    False,
+                    "blocked",
+                    None,
+                    [
+                        _gate_reason(
+                            "old_rule_invalid",
+                            BREAKING,
+                            "baseline rule " + str(rule_id) + " is invalid under the new registry",
+                        )
+                    ],
+                )
     grants = [rule for _, rule in new_rules if rule["effect"] in ("allow", "allow_only")]
     if not grants:
-        return _gate(action, True, "proven_no_expansion", None,
-                     [_gate_reason("no_new_grant", COMPATIBLE,
-                                   "the new rules contain no grant, so nothing new can be allowed")])
+        return _gate(
+            action,
+            True,
+            "proven_no_expansion",
+            None,
+            [
+                _gate_reason(
+                    "no_new_grant",
+                    COMPATIBLE,
+                    "the new rules contain no grant, so nothing new can be allowed",
+                )
+            ],
+        )
     old_index = dict(detail["fingerprints"]["old"])
     old_index.update(diff["context"]["fingerprints"]["old"])
     new_index = dict(detail["fingerprints"]["new"])
@@ -1007,28 +1305,89 @@ def expansion_gate(action, diff, old_rules, new_rules, *,
             for path in rule_field_paths(rule.get("condition", True)):
                 template = _template_path(path)
                 if template not in new_index and (scope == "candidate" or template in old_index):
-                    return _gate(action, False, "blocked", None,
-                                 [_gate_reason("rule_field_missing", BREAKING,
-                                               scope + " rule " + str(rule_id) +
-                                               " references a field absent from the new registry")])
+                    return _gate(
+                        action,
+                        False,
+                        "blocked",
+                        None,
+                        [
+                            _gate_reason(
+                                "rule_field_missing",
+                                BREAKING,
+                                scope
+                                + " rule "
+                                + str(rule_id)
+                                + " references a field absent from the new registry",
+                            )
+                        ],
+                    )
     if level != COMPATIBLE:
-        return _gate(action, False, "inconclusive", None,
-                     [_gate_reason("widening_catalog_change", REVIEW,
-                                   "catalog change may widen the request domain; automatic activation requires review")])
+        return _gate(
+            action,
+            False,
+            "inconclusive",
+            None,
+            [
+                _gate_reason(
+                    "widening_catalog_change",
+                    REVIEW,
+                    "catalog change may widen the request domain; automatic activation requires review",
+                )
+            ],
+        )
     if _contains_multiset(_rule_multiset(old_rules), _rule_multiset(new_rules)):
-        return _gate(action, True, "proven_no_expansion", None,
-                     [_gate_reason("rule_subset", COMPATIBLE,
-                                   "new rules are a subset of the reviewed baseline")])
-    status, model = (witness or _default_witness)(action, old_rules, new_rules,
-                                                 old_registry, new_registry)
+        return _gate(
+            action,
+            True,
+            "proven_no_expansion",
+            None,
+            [
+                _gate_reason(
+                    "rule_subset", COMPATIBLE, "new rules are a subset of the reviewed baseline"
+                )
+            ],
+        )
+    status, model = (witness or _default_witness)(
+        action, old_rules, new_rules, old_registry, new_registry
+    )
     if status == "unsat":
-        return _gate(action, True, "proven_no_expansion", None,
-                     [_gate_reason("smt_no_expansion", COMPATIBLE,
-                                   "SMT query found no request allowed by the new rules but not the old")])
+        return _gate(
+            action,
+            True,
+            "proven_no_expansion",
+            None,
+            [
+                _gate_reason(
+                    "smt_no_expansion",
+                    COMPATIBLE,
+                    "SMT query found no request allowed by the new rules but not the old",
+                )
+            ],
+        )
     if status == "sat":
-        return _gate(action, False, "expansion_witness", model,
-                     [_gate_reason("smt_expansion", REVIEW,
-                                   "SMT found a request allowed by the new rules but not the old")])
-    return _gate(action, False, "inconclusive", None,
-                 [_gate_reason("smt_" + str(status), REVIEW,
-                               "no non-expansion proof was produced; do not activate automatically")])
+        return _gate(
+            action,
+            False,
+            "expansion_witness",
+            model,
+            [
+                _gate_reason(
+                    "smt_expansion",
+                    REVIEW,
+                    "SMT found a request allowed by the new rules but not the old",
+                )
+            ],
+        )
+    return _gate(
+        action,
+        False,
+        "inconclusive",
+        None,
+        [
+            _gate_reason(
+                "smt_" + str(status),
+                REVIEW,
+                "no non-expansion proof was produced; do not activate automatically",
+            )
+        ],
+    )

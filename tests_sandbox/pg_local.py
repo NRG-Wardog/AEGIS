@@ -6,6 +6,7 @@ server speaks TLS with a throwaway CA. Nothing here is a deployment artifact.
     python tests_sandbox/pg_local.py up     # prints the DSN to export
     python tests_sandbox/pg_local.py down
 """
+
 import argparse
 import datetime as dt
 import subprocess
@@ -22,8 +23,7 @@ CERTS = "aegis-pg-disposable-certs"
 
 
 def docker(*args, check=True, capture=False):
-    return subprocess.run(["docker", *args], check=check, text=True,
-                          capture_output=capture)
+    return subprocess.run(["docker", *args], check=check, text=True, capture_output=capture)
 
 
 def certificates():
@@ -31,6 +31,7 @@ def certificates():
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
     from cryptography.x509.oid import NameOID
+
     STATE.mkdir(parents=True, exist_ok=True)
     ca_key = STATE / "ca.key"
     ca_crt = STATE / "ca.crt"
@@ -41,26 +42,57 @@ def certificates():
     now = dt.datetime.now(dt.timezone.utc)
     ca = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "AEGIS disposable test CA")])
-    cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject)
-            .public_key(ca.public_key()).serial_number(x509.random_serial_number())
-            .not_valid_before(now - dt.timedelta(minutes=5)).not_valid_after(now + dt.timedelta(days=1))
-            .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
-            .sign(ca, hashes.SHA256()))
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(ca.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - dt.timedelta(minutes=5))
+        .not_valid_after(now + dt.timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(ca, hashes.SHA256())
+    )
     ca_crt.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    ca_key.write_bytes(ca.private_bytes(serialization.Encoding.PEM,
-        serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption()))
+    ca_key.write_bytes(
+        ca.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.TraditionalOpenSSL,
+            serialization.NoEncryption(),
+        )
+    )
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
-    leaf = (x509.CertificateBuilder().subject_name(name).issuer_name(subject)
-            .public_key(key.public_key()).serial_number(x509.random_serial_number())
-            .not_valid_before(now - dt.timedelta(minutes=5)).not_valid_after(now + dt.timedelta(days=1))
-            .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost"),
-                x509.IPAddress(__import__("ipaddress").ip_address("127.0.0.1"))]), critical=False)
-            .add_extension(x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
-            .sign(ca, hashes.SHA256()))
+    leaf = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - dt.timedelta(minutes=5))
+        .not_valid_after(now + dt.timedelta(days=1))
+        .add_extension(
+            x509.SubjectAlternativeName(
+                [
+                    x509.DNSName("localhost"),
+                    x509.IPAddress(__import__("ipaddress").ip_address("127.0.0.1")),
+                ]
+            ),
+            critical=False,
+        )
+        .add_extension(
+            x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.SERVER_AUTH]), critical=False
+        )
+        .sign(ca, hashes.SHA256())
+    )
     server_crt.write_bytes(leaf.public_bytes(serialization.Encoding.PEM))
-    server_key.write_bytes(key.private_bytes(serialization.Encoding.PEM,
-        serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption()))
+    server_key.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.TraditionalOpenSSL,
+            serialization.NoEncryption(),
+        )
+    )
     return ca_crt
 
 
@@ -68,23 +100,62 @@ def up():
     ca = certificates()
     docker("volume", "create", CERTS, capture=True)
     # The postgres image runs as the postgres user; it must own a 0600 key.
-    docker("run", "--rm", "-v", CERTS + ":/certs", "-v", str(STATE) + ":/src",
-           "postgres:16-alpine", "sh", "-c",
-           "cp /src/ca.crt /src/server.crt /src/server.key /certs/ && "
-           "chown -R postgres:postgres /certs && chmod 600 /certs/server.key && "
-           "chmod 644 /certs/ca.crt /certs/server.crt")
+    docker(
+        "run",
+        "--rm",
+        "-v",
+        CERTS + ":/certs",
+        "-v",
+        str(STATE) + ":/src",
+        "postgres:16-alpine",
+        "sh",
+        "-c",
+        "cp /src/ca.crt /src/server.crt /src/server.key /certs/ && "
+        "chown -R postgres:postgres /certs && chmod 600 /certs/server.key && "
+        "chmod 644 /certs/ca.crt /certs/server.crt",
+    )
     docker("rm", "-f", NAME, check=False, capture=True)
-    docker("run", "-d", "--name", NAME, "-e", "POSTGRES_PASSWORD=" + PASSWORD,
-           "-e", "POSTGRES_DB=aegis", "-p", str(PORT) + ":5432", "-v", CERTS + ":/certs",
-           "postgres:16-alpine", "-c", "ssl=on", "-c", "ssl_cert_file=/certs/server.crt",
-           "-c", "ssl_key_file=/certs/server.key", "-c", "ssl_ca_file=/certs/ca.crt")
+    docker(
+        "run",
+        "-d",
+        "--name",
+        NAME,
+        "-e",
+        "POSTGRES_PASSWORD=" + PASSWORD,
+        "-e",
+        "POSTGRES_DB=aegis",
+        "-p",
+        str(PORT) + ":5432",
+        "-v",
+        CERTS + ":/certs",
+        "postgres:16-alpine",
+        "-c",
+        "ssl=on",
+        "-c",
+        "ssl_cert_file=/certs/server.crt",
+        "-c",
+        "ssl_key_file=/certs/server.key",
+        "-c",
+        "ssl_ca_file=/certs/ca.crt",
+    )
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
-        if docker("exec", NAME, "pg_isready", "-U", "postgres", check=False, capture=True).returncode == 0:
+        if (
+            docker(
+                "exec", NAME, "pg_isready", "-U", "postgres", check=False, capture=True
+            ).returncode
+            == 0
+        ):
             # libpq conninfo treats backslash as an escape; forward slashes
             # are portable for the certificate path on every host.
-            dsn = ("host=localhost port=" + str(PORT) + " user=postgres password=" + PASSWORD +
-                   " dbname=aegis sslmode=verify-full sslrootcert=" + ca.resolve().as_posix())
+            dsn = (
+                "host=localhost port="
+                + str(PORT)
+                + " user=postgres password="
+                + PASSWORD
+                + " dbname=aegis sslmode=verify-full sslrootcert="
+                + ca.resolve().as_posix()
+            )
             print("AEGIS_TEST_DISPOSABLE_PG_DSN=" + dsn)
             print("AEGIS_STATE_DSN=" + dsn)
             return 0

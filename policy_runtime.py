@@ -89,7 +89,11 @@ class Engine:
     """
 
     def __init__(
-        self, ir, state, clock=lambda: dt.datetime.now(dt.timezone.utc), session="agent",
+        self,
+        ir,
+        state,
+        clock=lambda: dt.datetime.now(dt.timezone.utc),
+        session="agent",
         live_policy=None,
     ):
         supported = {
@@ -103,9 +107,7 @@ class Engine:
             "human_approval",
             "provenance",
         }
-        if not ir.get("controls") or any(
-            r["kind"] not in supported for r in ir["controls"]
-        ):
+        if not ir.get("controls") or any(r["kind"] not in supported for r in ir["controls"]):
             raise ValueError("unsupported IR")
         if not safe_identifier(session):
             raise ValueError("invalid trusted session")
@@ -137,18 +139,20 @@ class Engine:
                 (session,),
             )
             self.ended = bool(
-                db.execute(
-                    "SELECT ended FROM session_state WHERE id=?", (session,)
-                ).fetchone()[0]
+                db.execute("SELECT ended FROM session_state WHERE id=?", (session,)).fetchone()[0]
             )
             db.execute("""CREATE TABLE IF NOT EXISTS policy_provenance
                        (session TEXT, version INTEGER, skill TEXT, metadata TEXT,
                         PRIMARY KEY(session,version,skill))""")
             if live_policy is None:
-                rows = db.execute("SELECT skill,metadata FROM provenance WHERE session=?", (session,))
+                rows = db.execute(
+                    "SELECT skill,metadata FROM provenance WHERE session=?", (session,)
+                )
             else:
-                rows = db.execute("SELECT skill,metadata FROM policy_provenance WHERE session=? AND version=?",
-                                  (session, self.policy_version))
+                rows = db.execute(
+                    "SELECT skill,metadata FROM policy_provenance WHERE session=? AND version=?",
+                    (session, self.policy_version),
+                )
             self.provenance = {k: json.loads(v) for k, v in rows}
         self.required_provenance = {
             field
@@ -166,9 +170,13 @@ class Engine:
         with self.live_policy.admission() as snapshot:
             if snapshot.version != self.policy_version:
                 with database(self.state) as db:
-                    reviewed = {k: json.loads(v) for k, v in db.execute(
-                        "SELECT skill,metadata FROM policy_provenance WHERE session=? AND version=?",
-                        (self.session, snapshot.version))}
+                    reviewed = {
+                        k: json.loads(v)
+                        for k, v in db.execute(
+                            "SELECT skill,metadata FROM policy_provenance WHERE session=? AND version=?",
+                            (self.session, snapshot.version),
+                        )
+                    }
                 self.approvals.clear()
                 self.step = None
                 self.provenance = reviewed
@@ -181,9 +189,7 @@ class Engine:
 
     def prune(self, now):
         self.approvals = {
-            k: v
-            for k, v in self.approvals.items()
-            if 0 <= (now - v).total_seconds() <= 60
+            k: v for k, v in self.approvals.items() if 0 <= (now - v).total_seconds() <= 60
         }
 
     def operator(self, p):
@@ -198,9 +204,7 @@ class Engine:
                 return
             if a == "end" and set(p) == {"action"}:
                 with database(self.state) as db:
-                    db.execute(
-                        "UPDATE session_state SET ended=1 WHERE id=?", (self.session,)
-                    )
+                    db.execute("UPDATE session_state SET ended=1 WHERE id=?", (self.session,))
                 self.ended = True
                 self.approvals.clear()
                 self.step = None
@@ -232,11 +236,15 @@ class Engine:
                 metadata = {k: p[k] for k in self.required_provenance}
                 with database(self.state) as db:
                     if self.live_policy is None:
-                        db.execute("INSERT OR REPLACE INTO provenance VALUES (?,?,?)",
-                                   (self.session, p["skill"], canonical(metadata)))
+                        db.execute(
+                            "INSERT OR REPLACE INTO provenance VALUES (?,?,?)",
+                            (self.session, p["skill"], canonical(metadata)),
+                        )
                     else:
-                        db.execute("INSERT OR REPLACE INTO policy_provenance VALUES (?,?,?,?)",
-                                   (self.session, self.policy_version, p["skill"], canonical(metadata)))
+                        db.execute(
+                            "INSERT OR REPLACE INTO policy_provenance VALUES (?,?,?,?)",
+                            (self.session, self.policy_version, p["skill"], canonical(metadata)),
+                        )
                 self.provenance[p["skill"]] = metadata
                 return
             raise ValueError("operator event")
@@ -260,14 +268,11 @@ class Engine:
                 "weekday": utc.weekday(),
                 "hour": utc.hour,
                 "step_exists": self.step is not None,
-                "age": (now - self.step).total_seconds()
-                if self.step is not None
-                else 0,
+                "age": (now - self.step).total_seconds() if self.step is not None else 0,
                 "ended": self.ended,
                 "revocation_delay": 0,
                 "approved": key in self.approvals,
-                "reviewed": bool(metadata)
-                and self.required_provenance <= metadata.keys(),
+                "reviewed": bool(metadata) and self.required_provenance <= metadata.keys(),
                 "mutates": TOOLS[t]["mutates"],
                 "elevated": TOOLS[t]["elevated"],
             }
@@ -329,9 +334,7 @@ def call(url, p, token):
 
 
 def serve(role):
-    role_key = (
-        os.environ["TOOL_TOKEN"] if role == "tools" else os.environ["AGENT_TOKEN"]
-    )
+    role_key = os.environ["TOOL_TOKEN"] if role == "tools" else os.environ["AGENT_TOKEN"]
     operator = os.environ.get("OPERATOR_TOKEN", "")
     if not role_key or role == "gateway" and not operator:
         raise ValueError("nonempty credentials required")
@@ -351,23 +354,23 @@ def serve(role):
             if fixed
             else lambda: dt.datetime.now(dt.timezone.utc)
         )
-        sessions = json.loads(
-            os.environ.get("SESSION_TOKENS") or canonical({"agent": role_key})
-        )
+        sessions = json.loads(os.environ.get("SESSION_TOKENS") or canonical({"agent": role_key}))
         if (
             not isinstance(sessions, dict)
             or not sessions
-            or not all(
-                safe_identifier(k) and isinstance(v, str) and v
-                for k, v in sessions.items()
-            )
+            or not all(safe_identifier(k) and isinstance(v, str) and v for k, v in sessions.items())
             or len(set(sessions.values())) != len(sessions)
             or operator in sessions.values()
         ):
             raise ValueError("invalid session credentials")
         engines = {
-            name: Engine(ir, Path(state) / "consumed.sqlite", clock=clock, session=name,
-                         live_policy=live_policy)
+            name: Engine(
+                ir,
+                Path(state) / "consumed.sqlite",
+                clock=clock,
+                session=name,
+                live_policy=live_policy,
+            )
             for name in sessions
         }
     else:
@@ -432,7 +435,9 @@ def serve(role):
                 return send(self, 404, {})
             if role == "gateway" and live_policy:
                 try:
-                    return send(self, 200, {"healthy": True, "policy_version": live_policy.status()})
+                    return send(
+                        self, 200, {"healthy": True, "policy_version": live_policy.status()}
+                    )
                 except PolicyUnavailable:
                     return send(self, 503, {"healthy": False, "denied": "policy_unavailable"})
             return send(self, 200, {"healthy": True})
@@ -520,8 +525,9 @@ def serve(role):
             except sqlite3.Error:
                 return send(self, 503, {"denied": "state_unavailable"})
 
-    Server((os.environ.get("BIND_HOST", "0.0.0.0"),
-            int(os.environ.get("PORT", "8080"))), Handler).serve_forever()
+    Server(
+        (os.environ.get("BIND_HOST", "0.0.0.0"), int(os.environ.get("PORT", "8080"))), Handler
+    ).serve_forever()
 
 
 if __name__ == "__main__":

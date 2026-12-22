@@ -1,4 +1,5 @@
 """Read-only live policy source. Cache validated and lowered snapshots."""
+
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
 import sqlite3
@@ -7,8 +8,10 @@ from action_registry import TOOLS
 from policy_store import active_snapshot, decode_active
 from predicate_ir import lower
 
+
 class PolicyUnavailable(RuntimeError):
     pass
+
 
 @dataclass(frozen=True)
 class Snapshot:
@@ -17,6 +20,7 @@ class Snapshot:
     checks: tuple
     required: tuple
     provenance: frozenset
+
 
 class LivePolicy:
     def __init__(self, path):
@@ -39,9 +43,12 @@ class LivePolicy:
                     if row != self._row:
                         ir = decode_active(row)
                         checks, required = lower(ir, TOOLS)
-                        fields = frozenset(field for rule in ir["controls"]
-                                           if rule["kind"] == "provenance"
-                                           for field in rule["params"]["required"])
+                        fields = frozenset(
+                            field
+                            for rule in ir["controls"]
+                            if rule["kind"] == "provenance"
+                            for field in rule["params"]["required"]
+                        )
                         self._snapshot = Snapshot(row[0], ir, tuple(checks), required, fields)
                         self._row = row
                     snapshot = self._snapshot

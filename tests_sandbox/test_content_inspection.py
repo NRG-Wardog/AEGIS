@@ -1,4 +1,5 @@
 """clamd INSTREAM integration over loopback TCP (fake daemon, real protocol)."""
+
 import asyncio
 import os
 import unittest
@@ -14,7 +15,8 @@ class FakeClamd:
         assert await reader.readexactly(10) == b"zINSTREAM\0"
         while True:
             size = int.from_bytes(await reader.readexactly(4), "big")
-            if size == 0: break
+            if size == 0:
+                break
             self.received.extend(await reader.readexactly(size))
         writer.write(self.reply)
         await writer.drain()
@@ -23,16 +25,23 @@ class FakeClamd:
 
 class ContentInspectionTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.saved = {k: os.environ.get(k) for k in ("AEGIS_CLAMD_HOST", "AEGIS_CLAMD_PORT", "AEGIS_CLAMD_SOCKET")}
-        for key in self.saved: os.environ.pop(key, None)
+        self.saved = {
+            k: os.environ.get(k)
+            for k in ("AEGIS_CLAMD_HOST", "AEGIS_CLAMD_PORT", "AEGIS_CLAMD_SOCKET")
+        }
+        for key in self.saved:
+            os.environ.pop(key, None)
         self.servers = []
 
     async def asyncTearDown(self):
         for server in self.servers:
-            server.close(); await server.wait_closed()
+            server.close()
+            await server.wait_closed()
         for key, value in self.saved.items():
-            if value is None: os.environ.pop(key, None)
-            else: os.environ[key] = value
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
     async def start(self, reply):
         fake = FakeClamd(reply)
@@ -43,15 +52,20 @@ class ContentInspectionTests(unittest.IsolatedAsyncioTestCase):
         return fake
 
     def part(self, data):
-        spool = Spool(); spool.write(data); spool.seal()
+        spool = Spool()
+        spool.write(data)
+        spool.seal()
         self.addCleanup(spool.close)
         return FilePart(spool, "sample.bin", "application/octet-stream")
 
     async def test_clean_and_infected_verdicts(self):
         from content_inspection import facts
+
         data = b"measured file bytes" * 100
         fake = await self.start(b"stream: OK\0")
-        result = await facts({"document": self.part(data)}, {"files_clean", "file_count", "file_bytes"})
+        result = await facts(
+            {"document": self.part(data)}, {"files_clean", "file_count", "file_bytes"}
+        )
         self.assertEqual(result, {"file_count": 1, "file_bytes": len(data), "files_clean": True})
         self.assertEqual(bytes(fake.received), data)
         await self.start(b"stream: Eicar-Test-Signature FOUND\0")
@@ -60,20 +74,26 @@ class ContentInspectionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_scanner_error_is_never_clean(self):
         from content_inspection import facts
+
         await self.start(b"stream: UNKNOWN\0")
         with self.assertRaises(ValueError):
             await facts({"document": self.part(b"x")}, {"files_clean"})
 
     async def test_no_files_needs_no_scanner(self):
         from content_inspection import facts
-        self.assertEqual(await facts({}, {"files_clean", "file_count", "file_bytes"}),
-                         {"file_count": 0, "file_bytes": 0, "files_clean": True})
+
+        self.assertEqual(
+            await facts({}, {"files_clean", "file_count", "file_bytes"}),
+            {"file_count": 0, "file_bytes": 0, "files_clean": True},
+        )
 
     async def test_missing_scanner_fails_closed(self):
         from content_inspection import facts
+
         with self.assertRaises(ValueError):
             await facts({"document": self.part(b"x")}, {"files_clean"})
-        os.environ["AEGIS_CLAMD_HOST"] = "10.0.0.5"; os.environ["AEGIS_CLAMD_PORT"] = "3310"
+        os.environ["AEGIS_CLAMD_HOST"] = "10.0.0.5"
+        os.environ["AEGIS_CLAMD_PORT"] = "3310"
         with self.assertRaises(ValueError):
             await facts({"document": self.part(b"x")}, {"files_clean"})
 

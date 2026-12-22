@@ -86,9 +86,7 @@ def lower(ir, tools):
     checks = [("unknown_tool", member(tool, tools))]
     approval = []
 
-    explicit = [
-        r["params"]["tool"] for r in ir["controls"] if r["kind"] == "tool_allow"
-    ]
+    explicit = [r["params"]["tool"] for r in ir["controls"] if r["kind"] == "tool_allow"]
     if ir.get("default_deny"):
         checks.append(("explicit_grant_required", member(tool, explicit)))
     elif explicit:
@@ -133,9 +131,7 @@ def lower(ir, tools):
                 )
             )
         elif kind == "data_route":
-            allowed_routes = [
-                d for d in ("payments",) if d not in params["destinations"]
-            ]
+            allowed_routes = [d for d in ("payments",) if d not in params["destinations"]]
             checks.append(
                 (
                     kind,
@@ -162,13 +158,9 @@ def lower(ir, tools):
                 )
             )
         elif kind == "egress_approval":
-            approval.append(
-                A(E(tool, "external_api"), N(member(V("host"), params["allowlist"])))
-            )
+            approval.append(A(E(tool, "external_api"), N(member(V("host"), params["allowlist"]))))
         elif kind == "human_approval":
-            approval.append(
-                O(member(tool, params["tools"]), A(params["mutates"], V("mutates")))
-            )
+            approval.append(O(member(tool, params["tools"]), A(params["mutates"], V("mutates"))))
         elif kind == "provenance":
             checks.append((kind, I(E(tool, "install_skill"), V("reviewed"))))
         elif kind not in ("session_end", "tool_allow"):

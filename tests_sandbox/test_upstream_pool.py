@@ -1,4 +1,5 @@
 """Pool lifecycle regressions: bounded, task-owned, fail-closed reuse."""
+
 import asyncio
 import json
 import os
@@ -29,9 +30,17 @@ class FakeBackend:
     def __init__(self):
         self.opened = []
         self.broken = False
-        self.tools = {"op": {"description": "v1",
-                            "inputSchema": {"type": "object", "properties": {},
-                                            "required": [], "additionalProperties": False}}}
+        self.tools = {
+            "op": {
+                "description": "v1",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {},
+                    "required": [],
+                    "additionalProperties": False,
+                },
+            }
+        }
 
     @asynccontextmanager
     async def session(self):
@@ -59,9 +68,10 @@ class FakeSession:
     async def list_tools(self, params=None):
         if self.backend.broken:
             raise RuntimeError("session broken")
-        return SimpleNamespace(tools=[SimpleNamespace(name=name, **spec)
-                                      for name, spec in self.backend.tools.items()],
-                               nextCursor=None)
+        return SimpleNamespace(
+            tools=[SimpleNamespace(name=name, **spec) for name, spec in self.backend.tools.items()],
+            nextCursor=None,
+        )
 
     async def call_tool(self, name, arguments):
         if self.backend.broken:
@@ -194,16 +204,25 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
     async def test_schema_change_fails_closed(self):
         backend = FakeBackend()
         expected = json.loads(json.dumps(backend.tools["op"]))
-        connector = PooledConnector(size=1, idle_seconds=10,
-                                    factory=lambda target: backend.session())
+        connector = PooledConnector(
+            size=1, idle_seconds=10, factory=lambda target: backend.session()
+        )
         self.addAsyncCleanup(connector.aclose)
         target = {"kind": "mcp", "url": "http://example/mcp", "token_env": "TOKEN"}
         async with connector.connect(target) as (upstream, catalog, paths):
             self.assertEqual(catalog["op"], expected)
             await upstream.call_tool("op", {})
-        backend.tools = {"op": {"description": "v2",
-                                "inputSchema": {"type": "object", "properties": {"x": {"type": "integer"}},
-                                                "required": ["x"], "additionalProperties": False}}}
+        backend.tools = {
+            "op": {
+                "description": "v2",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"x": {"type": "integer"}},
+                    "required": ["x"],
+                    "additionalProperties": False,
+                },
+            }
+        }
         async with connector.connect(target) as (upstream, catalog, paths):
             self.assertNotEqual(catalog["op"], expected, "catalog was not refreshed per request")
             with self.assertRaises(ValueError):
@@ -212,8 +231,9 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_environment_configures_bounds(self):
         backend = FakeBackend()
-        with patch.dict(os.environ, {"AEGIS_UPSTREAM_POOL_SIZE": "3",
-                                     "AEGIS_UPSTREAM_IDLE_SECONDS": "7"}):
+        with patch.dict(
+            os.environ, {"AEGIS_UPSTREAM_POOL_SIZE": "3", "AEGIS_UPSTREAM_IDLE_SECONDS": "7"}
+        ):
             pool = UpstreamPool(backend.session)
         self.addAsyncCleanup(pool.aclose)
         self.assertEqual(pool.size, 3)
@@ -232,12 +252,17 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_rest_contract_cache_invalidates_on_spec_change(self):
         from tests_sandbox.test_http_contract import document
+
         raw = document()
         with tempfile.TemporaryDirectory() as temp:
             spec = Path(temp) / "openapi.json"
             spec.write_text(json.dumps(raw), encoding="utf-8")
-            target = {"kind": "rest", "origin": "http://127.0.0.1:9",
-                      "spec": str(spec), "token_env": "TOKEN"}
+            target = {
+                "kind": "rest",
+                "origin": "http://127.0.0.1:9",
+                "spec": str(spec),
+                "token_env": "TOKEN",
+            }
             session = RESTSession(target, http=None)
             catalog, paths = session.catalog()
             self.assertIn("create", catalog)
@@ -245,7 +270,9 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(paths, again_paths, "unchanged spec was recompiled")
             changed = json.loads(json.dumps(raw))
             changed["paths"]["/v1/items"]["post"]["description"] = "changed contract"
-            changed["paths"]["/v1/items"]["post"]["requestBody"]["content"]["application/json"]["schema"]["properties"]["amount"]["minimum"] = 2
+            changed["paths"]["/v1/items"]["post"]["requestBody"]["content"]["application/json"][
+                "schema"
+            ]["properties"]["amount"]["minimum"] = 2
             spec.write_text(json.dumps(changed), encoding="utf-8")
             new_catalog, new_paths = session.catalog()
             self.assertIsNot(paths, new_paths, "changed spec was served from cache")

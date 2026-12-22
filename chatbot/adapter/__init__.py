@@ -19,8 +19,16 @@ It never raises.
 import os
 
 from . import mock, real
-from .types import (INTERFACE_VERSION, Answer, Choice, DocumentResult, document_result,
-                    failure, is_ready, rephrase)
+from .types import (
+    INTERFACE_VERSION,
+    Answer,
+    Choice,
+    DocumentResult,
+    document_result,
+    failure,
+    is_ready,
+    rephrase,
+)
 
 IMPLEMENTATIONS = {"mock": mock.compile_document, "real": real.compile_document}
 SEVERITIES = {"error", "warning"}
@@ -33,9 +41,13 @@ def _is_str(value) -> bool:
 
 
 def _is_ir(ir, source: str) -> bool:
-    return (isinstance(ir, dict) and set(ir) == {"kind", "params", "source"}
-            and _is_str(ir["kind"]) and isinstance(ir["params"], dict)
-            and ir["source"] == source)
+    return (
+        isinstance(ir, dict)
+        and set(ir) == {"kind", "params", "source"}
+        and _is_str(ir["kind"])
+        and isinstance(ir["params"], dict)
+        and ir["source"] == source
+    )
 
 
 def _valid_rule_result(result, source: str) -> bool:
@@ -43,62 +55,98 @@ def _valid_rule_result(result, source: str) -> bool:
         return False
     status = result.get("status")
     if status == "ok":
-        return (set(result) == {"status", "ir", "summary"}
-                and _is_ir(result["ir"], source) and _is_str(result["summary"]))
+        return (
+            set(result) == {"status", "ir", "summary"}
+            and _is_ir(result["ir"], source)
+            and _is_str(result["summary"])
+        )
     if status == "needs_info":
         missing = result.get("missing")
-        return (set(result) == {"status", "missing"} and isinstance(missing, list)
-                and len(missing) >= 1
-                and all(isinstance(m, dict) and set(m) == {"id", "question"}
-                        and _is_str(m["id"]) and _is_str(m["question"]) for m in missing)
-                and len({m["id"] for m in missing}) == len(missing))
+        return (
+            set(result) == {"status", "missing"}
+            and isinstance(missing, list)
+            and len(missing) >= 1
+            and all(
+                isinstance(m, dict)
+                and set(m) == {"id", "question"}
+                and _is_str(m["id"])
+                and _is_str(m["question"])
+                for m in missing
+            )
+            and len({m["id"] for m in missing}) == len(missing)
+        )
     if status == "ambiguous":
         options = result.get("options")
-        return (set(result) == {"status", "options"} and isinstance(options, list)
-                and len(options) >= 2
-                and all(isinstance(o, dict) and set(o) == {"id", "ir", "summary"}
-                        and _is_str(o["id"]) and _is_ir(o["ir"], source)
-                        and _is_str(o["summary"]) for o in options)
-                and len({o["id"] for o in options}) == len(options))
+        return (
+            set(result) == {"status", "options"}
+            and isinstance(options, list)
+            and len(options) >= 2
+            and all(
+                isinstance(o, dict)
+                and set(o) == {"id", "ir", "summary"}
+                and _is_str(o["id"])
+                and _is_ir(o["ir"], source)
+                and _is_str(o["summary"])
+                for o in options
+            )
+            and len({o["id"] for o in options}) == len(options)
+        )
     return False
 
 
 def check_response(response) -> DocumentResult | None:
     """Return a contract-conforming copy of the response, or None if it is unusable."""
     if not isinstance(response, dict) or set(response) != {
-            "interface_version", "document_status", "rules", "ignored", "policy_findings"}:
+        "interface_version",
+        "document_status",
+        "rules",
+        "ignored",
+        "policy_findings",
+    }:
         return None
     if response["interface_version"] != INTERFACE_VERSION:
         return None
     if response["document_status"] not in ("ready", "incomplete"):
         return None
-    rules, ignored, findings = (response["rules"], response["ignored"],
-                                response["policy_findings"])
+    rules, ignored, findings = (response["rules"], response["ignored"], response["policy_findings"])
     if not (isinstance(rules, list) and isinstance(ignored, list) and isinstance(findings, list)):
         return None
 
     clean_rules = []
     for rule in rules:
-        if not (isinstance(rule, dict) and set(rule) == {"id", "source", "result"}
-                and _is_str(rule["id"]) and _is_str(rule["source"])):
+        if not (
+            isinstance(rule, dict)
+            and set(rule) == {"id", "source", "result"}
+            and _is_str(rule["id"])
+            and _is_str(rule["source"])
+        ):
             return None
-        result = rule["result"] if _valid_rule_result(rule["result"], rule["source"]) else rephrase()
+        result = (
+            rule["result"] if _valid_rule_result(rule["result"], rule["source"]) else rephrase()
+        )
         clean_rules.append({"id": rule["id"], "source": rule["source"], "result": result})
     ids = [rule["id"] for rule in clean_rules]
     if len(set(ids)) != len(ids):
         return None
 
     for item in ignored:
-        if not (isinstance(item, dict) and set(item) == {"text", "reason"}
-                and isinstance(item["text"], str) and _is_str(item["reason"])):
+        if not (
+            isinstance(item, dict)
+            and set(item) == {"text", "reason"}
+            and isinstance(item["text"], str)
+            and _is_str(item["reason"])
+        ):
             return None
     for finding in findings:
-        if not (isinstance(finding, dict)
-                and set(finding) == {"severity", "kind", "rules", "message"}
-                and finding["severity"] in SEVERITIES and _is_str(finding["kind"])
-                and isinstance(finding["rules"], list)
-                and all(r in ids for r in finding["rules"])
-                and _is_str(finding["message"])):
+        if not (
+            isinstance(finding, dict)
+            and set(finding) == {"severity", "kind", "rules", "message"}
+            and finding["severity"] in SEVERITIES
+            and _is_str(finding["kind"])
+            and isinstance(finding["rules"], list)
+            and all(r in ids for r in finding["rules"])
+            and _is_str(finding["message"])
+        ):
             return None
 
     checked = document_result(clean_rules, ignored, findings)
@@ -111,19 +159,27 @@ def check_response(response) -> DocumentResult | None:
 def _clean_answers(answers) -> list[Answer]:
     if not isinstance(answers, list):
         return []
-    return [{"rule_id": a["rule_id"], "id": a["id"], "value": a["value"]} for a in answers
-            if isinstance(a, dict) and all(isinstance(a.get(k), str) for k in ("rule_id", "id", "value"))]
+    return [
+        {"rule_id": a["rule_id"], "id": a["id"], "value": a["value"]}
+        for a in answers
+        if isinstance(a, dict)
+        and all(isinstance(a.get(k), str) for k in ("rule_id", "id", "value"))
+    ]
 
 
 def _clean_choices(choices) -> list[Choice]:
     if not isinstance(choices, list):
         return []
-    return [{"rule_id": c["rule_id"], "option_id": c["option_id"]} for c in choices
-            if isinstance(c, dict) and all(isinstance(c.get(k), str) for k in ("rule_id", "option_id"))]
+    return [
+        {"rule_id": c["rule_id"], "option_id": c["option_id"]}
+        for c in choices
+        if isinstance(c, dict) and all(isinstance(c.get(k), str) for k in ("rule_id", "option_id"))
+    ]
 
 
-def compile_document(document: str, answers: list[Answer] | None = None,
-                     choices: list[Choice] | None = None) -> DocumentResult:
+def compile_document(
+    document: str, answers: list[Answer] | None = None, choices: list[Choice] | None = None
+) -> DocumentResult:
     try:
         if not _is_str(document):
             return failure(document)

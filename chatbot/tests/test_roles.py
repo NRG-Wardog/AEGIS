@@ -1,4 +1,5 @@
 """Backend role enforcement for the Studio (no UI-only restrictions)."""
+
 import base64
 import http.client
 import json
@@ -20,17 +21,26 @@ from config import Settings  # noqa: E402
 
 class RoleUnitTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
         self.dir = Path(self.temp.name)
-        self.secret = self.dir / "secret"; self.secret.write_text("local-test-secret-1234567890")
+        self.secret = self.dir / "secret"
+        self.secret.write_text("local-test-secret-1234567890")
+
     def directory(self, **extra):
-        document = {"format": "aegis-studio-users-v1", "users": [
-            {"name": "admin", "role": "admin", "secret": {"token_file": str(self.secret)}},
-            {"name": "editor", "role": "author", "secret": {"token_file": str(self.secret)}},
-            {"name": "watch", "role": "auditor", "secret": {"token_file": str(self.secret)}}], **extra}
+        document = {
+            "format": "aegis-studio-users-v1",
+            "users": [
+                {"name": "admin", "role": "admin", "secret": {"token_file": str(self.secret)}},
+                {"name": "editor", "role": "author", "secret": {"token_file": str(self.secret)}},
+                {"name": "watch", "role": "auditor", "secret": {"token_file": str(self.secret)}},
+            ],
+            **extra,
+        }
         path = self.dir / ("users" + str(len(list(self.dir.iterdir()))) + ".json")
         path.write_text(json.dumps(document))
         return roles.load_users(path)
+
     def test_role_matrix(self):
         directory = self.directory()
         admin = roles.authenticate([self.header("admin")], directory)
@@ -42,30 +52,51 @@ class RoleUnitTests(unittest.TestCase):
         self.assertTrue(roles.allowed(watch, "read"))
         self.assertFalse(roles.allowed(watch, "author"))
         self.assertFalse(roles.allowed(watch, "approve"))
+
     def header(self, name, password="local-test-secret-1234567890"):
         return "Basic " + base64.b64encode((name + ":" + password).encode()).decode()
+
     def test_bad_credentials(self):
         directory = self.directory()
-        for header in ([], ["Bearer x"], [self.header("editor", "wrong")], [self.header("ghost")],
-                       [self.header("editor"), self.header("editor")]):
+        for header in (
+            [],
+            ["Bearer x"],
+            [self.header("editor", "wrong")],
+            [self.header("ghost")],
+            [self.header("editor"), self.header("editor")],
+        ):
             with self.assertRaises(ValueError):
                 roles.authenticate(header, directory)
+
     def test_tenant_scoping(self):
         directory = self.directory(tenant="acme")
         with self.assertRaises(ValueError):
             roles.authenticate([self.header("admin")], directory)  # user has no tenant
+
     def test_invalid_directory_rejected(self):
         for document in (
-            {"format": "aegis-studio-users-v1", "users": [{"name": "a", "role": "root", "secret": {"token_env": "X"}}]},
-            {"format": "aegis-studio-users-v1", "users": [{"name": "a", "role": "admin", "secret": {"token": "plain"}}]},
-            {"format": "aegis-studio-users-v1", "users": [
-                {"name": "a", "role": "admin", "secret": {"token_env": "X"}},
-                {"name": "a", "role": "admin", "secret": {"token_env": "X"}}]},
-            {"format": "aegis-studio-users-v1", "users": [], "require_independent_approval": "yes"}):
+            {
+                "format": "aegis-studio-users-v1",
+                "users": [{"name": "a", "role": "root", "secret": {"token_env": "X"}}],
+            },
+            {
+                "format": "aegis-studio-users-v1",
+                "users": [{"name": "a", "role": "admin", "secret": {"token": "plain"}}],
+            },
+            {
+                "format": "aegis-studio-users-v1",
+                "users": [
+                    {"name": "a", "role": "admin", "secret": {"token_env": "X"}},
+                    {"name": "a", "role": "admin", "secret": {"token_env": "X"}},
+                ],
+            },
+            {"format": "aegis-studio-users-v1", "users": [], "require_independent_approval": "yes"},
+        ):
             path = self.dir / ("bad" + str(abs(hash(json.dumps(document)))) + ".json")
             path.write_text(json.dumps(document))
             with self.assertRaises(ValueError):
                 roles.load_users(path)
+
     def test_permission_mapping(self):
         self.assertEqual(roles.permission_for("POST", "/api/compile"), "author")
         self.assertEqual(roles.permission_for("POST", "/api/confirm"), "approve")
@@ -94,18 +125,29 @@ class RoleServerTests(unittest.TestCase):
         cls.port = cls.httpd.server_address[1]
         cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
         cls.thread.start()
+
     @classmethod
     def tearDownClass(cls):
-        cls.httpd.shutdown(); cls.httpd.server_close(); cls.env.stop(); cls.temp.cleanup()
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cls.env.stop()
+        cls.temp.cleanup()
+
     def request(self, method, path, name=None, body=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         headers = {"Content-Type": "application/json"}
         if name is not None:
-            headers["Authorization"] = "Basic " + base64.b64encode(
-                (name + ":" + self.secrets[name]).encode()).decode()
-        conn.request(method, path, body=json.dumps(body) if body is not None else None, headers=headers)
-        response = conn.getresponse(); content = response.read(); conn.close()
+            headers["Authorization"] = (
+                "Basic " + base64.b64encode((name + ":" + self.secrets[name]).encode()).decode()
+            )
+        conn.request(
+            method, path, body=json.dumps(body) if body is not None else None, headers=headers
+        )
+        response = conn.getresponse()
+        content = response.read()
+        conn.close()
         return response.status, content
+
     def test_role_restrictions_are_server_side(self):
         status, _ = self.request("GET", "/api/status", "watch")
         self.assertEqual(status, 200)
@@ -116,7 +158,10 @@ class RoleServerTests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/api/users", "editor")[0], 403)
         status, content = self.request("GET", "/api/users", "admin")
         self.assertEqual(status, 200)
-        self.assertEqual({u["name"] for u in json.loads(content)["users"]}, {"admin", "editor", "watch"})
+        self.assertEqual(
+            {u["name"] for u in json.loads(content)["users"]}, {"admin", "editor", "watch"}
+        )
+
     def test_unauthenticated_is_rejected(self):
         self.assertEqual(self.request("GET", "/api/status")[0], 401)
 

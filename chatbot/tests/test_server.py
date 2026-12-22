@@ -18,8 +18,10 @@ import server  # noqa: E402
 from config import Settings  # noqa: E402
 
 SAMPLE = (CHATBOT / "samples" / "bank-policy.txt").read_text(encoding="utf-8")
-READY_ANSWERS = [{"rule_id": "r3", "id": "timezone", "value": "UTC"},
-                 {"rule_id": "r3", "id": "hours", "value": "09:00-17:00"}]
+READY_ANSWERS = [
+    {"rule_id": "r3", "id": "timezone", "value": "UTC"},
+    {"rule_id": "r3", "id": "hours", "value": "09:00-17:00"},
+]
 READY_CHOICES = [{"rule_id": "r4", "option_id": "a"}]
 
 
@@ -76,8 +78,9 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(data["message"], llm.FIXED_MESSAGES["incomplete"])
 
     def test_answers_and_choices_make_it_ready(self):
-        _, data = self.compile({"document": SAMPLE, "answers": READY_ANSWERS,
-                                "choices": READY_CHOICES})
+        _, data = self.compile(
+            {"document": SAMPLE, "answers": READY_ANSWERS, "choices": READY_CHOICES}
+        )
         self.assertEqual(data["result"]["document_status"], "ready")
         self.assertEqual(data["message"], llm.FIXED_MESSAGES["ready"])
 
@@ -94,10 +97,11 @@ class ServerTest(unittest.TestCase):
 
     def test_static_files_are_served(self):
         for path, content_type, marker in (
-                ("/", "text/html; charset=utf-8", b"Policy Studio"),
-                ("/index.html", "text/html; charset=utf-8", b"/app.js"),
-                ("/styles.css", "text/css; charset=utf-8", b"--accent"),
-                ("/app.js", "text/javascript; charset=utf-8", b"/api/compile")):
+            ("/", "text/html; charset=utf-8", b"Policy Studio"),
+            ("/index.html", "text/html; charset=utf-8", b"/app.js"),
+            ("/styles.css", "text/css; charset=utf-8", b"--accent"),
+            ("/app.js", "text/javascript; charset=utf-8", b"/api/compile"),
+        ):
             response, body = self.request("GET", path)
             self.assertEqual(response.status, 200, path)
             self.assertEqual(response.getheader("Content-Type"), content_type)
@@ -107,8 +111,11 @@ class ServerTest(unittest.TestCase):
         for name in ("index.html", "styles.css", "app.js"):
             text = (server.STATIC_DIR / name).read_text(encoding="utf-8")
             # The only absolute URL allowed is the SVG namespace identifier.
-            urls = [u for u in re.findall(r"https?://[^\s\"')]+", text)
-                    if u != "http://www.w3.org/2000/svg"]
+            urls = [
+                u
+                for u in re.findall(r"https?://[^\s\"')]+", text)
+                if u != "http://www.w3.org/2000/svg"
+            ]
             self.assertEqual(urls, [], name)
         script = (server.STATIC_DIR / "app.js").read_text(encoding="utf-8")
         self.assertNotIn("innerHTML =", script)
@@ -124,28 +131,40 @@ class ServerTest(unittest.TestCase):
     # --- rejections ----------------------------------------------------------------
 
     def test_foreign_host_is_rejected(self):
-        response, _ = self.request("GET", "/api/greeting",
-                                   headers={"Host": f"evil.example.test:{self.port}"})
+        response, _ = self.request(
+            "GET", "/api/greeting", headers={"Host": f"evil.example.test:{self.port}"}
+        )
         self.assertEqual(response.status, 403)
 
     def test_foreign_origin_is_rejected(self):
-        response, _ = self.compile({"document": "x"}, headers={"Origin": "http://evil.example.test"})
+        response, _ = self.compile(
+            {"document": "x"}, headers={"Origin": "http://evil.example.test"}
+        )
         self.assertEqual(response.status, 403)
 
     def test_same_origin_is_accepted(self):
-        response, _ = self.compile({"document": "x"},
-                                   headers={"Origin": f"http://localhost:{self.port}"})
+        response, _ = self.compile(
+            {"document": "x"}, headers={"Origin": f"http://localhost:{self.port}"}
+        )
         self.assertEqual(response.status, 200)
 
     def test_wrong_content_type(self):
-        response, _ = self.request("POST", "/api/compile", raw="document=x",
-                                   headers={"Content-Type": "application/x-www-form-urlencoded"})
+        response, _ = self.request(
+            "POST",
+            "/api/compile",
+            raw="document=x",
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
         self.assertEqual(response.status, 415)
 
     def test_body_too_large(self):
         # Only the declared length matters: the server refuses before reading the body.
-        response, _ = self.request("POST", "/api/compile", raw="x",
-                                   headers={"Content-Length": str(server.MAX_BODY_BYTES + 1)})
+        response, _ = self.request(
+            "POST",
+            "/api/compile",
+            raw="x",
+            headers={"Content-Length": str(server.MAX_BODY_BYTES + 1)},
+        )
         self.assertEqual(response.status, 413)
 
     def test_invalid_bodies(self):
@@ -160,8 +179,12 @@ class ServerTest(unittest.TestCase):
             {"body": {"document": "x", "answers": "UTC"}},
             {"body": {"document": "x", "answers": [{"id": "timezone", "value": "UTC"}]}},
             {"body": {"document": "x", "answers": [{"rule_id": "r1", "id": "a", "value": 5}]}},
-            {"body": {"document": "x", "answers": [{"rule_id": "r1", "id": "a",
-                                                    "value": "v" * 501}]}},
+            {
+                "body": {
+                    "document": "x",
+                    "answers": [{"rule_id": "r1", "id": "a", "value": "v" * 501}],
+                }
+            },
             {"body": {"document": "x", "choices": {"r1": "a"}}},
             {"body": {"document": "x", "choices": [{"rule_id": "r1"}]}},
             {"body": {"document": "x", "choices": [{"rule_id": "r1", "option_id": "a", "x": 1}]}},
@@ -172,9 +195,16 @@ class ServerTest(unittest.TestCase):
             self.assertIn("error", data)
 
     def test_removed_and_unknown_paths(self):
-        for path in ("/nope", "/config.py", "/../config.py", "/static/../server.py",
-                     "/.env", "/%2e%2e/config.py", "/samples/conflicting-policy.txt",
-                     "/samples/../server.py"):
+        for path in (
+            "/nope",
+            "/config.py",
+            "/../config.py",
+            "/static/../server.py",
+            "/.env",
+            "/%2e%2e/config.py",
+            "/samples/conflicting-policy.txt",
+            "/samples/../server.py",
+        ):
             response, _ = self.request("GET", path)
             self.assertEqual(response.status, 404, path)
         for path in ("/api/chat", "/api/nope"):
@@ -182,8 +212,9 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(response.status, 404, path)
 
     def test_internal_error_does_not_leak(self):
-        with patch.patch.object(server, "compile_document",
-                                side_effect=RuntimeError("secret detail")):
+        with patch.patch.object(
+            server, "compile_document", side_effect=RuntimeError("secret detail")
+        ):
             response, data = self.compile({"document": "x"})
         self.assertEqual(response.status, 500)
         self.assertEqual(data, {"error": "internal error"})

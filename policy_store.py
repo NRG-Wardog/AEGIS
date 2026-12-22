@@ -1,4 +1,5 @@
 """Versioned SQLite control plane; the gateway only reads approved snapshots."""
+
 import datetime as dt
 import hashlib
 import json
@@ -9,9 +10,11 @@ from action_registry import canonical, registry_digest, sha
 from policy_contract import validate_control
 from policy_custody import assert_revision
 
+
 def publish(path, document, result, *, scenarios=None, expectations=None, expected_version=None):
     # Only call from the trusted authoring server after explicit human confirmation.
     from hybrid_verify import verify_controls
+
     if result["document_status"] != "ready" or not result["rules"]:
         raise ValueError("incomplete policy")
     if any(f["severity"] == "error" for f in result["policy_findings"]):
@@ -31,14 +34,22 @@ def publish(path, document, result, *, scenarios=None, expectations=None, expect
         raise ValueError("formal verification failed")
     if scenarios is not None:
         from policy_scenarios import check_expectations
+
         if not scenarios or check_expectations(scenarios, expectations):
             raise ValueError("scenario review failed")
-    payload = {"schema": 1, "default_deny": True, "registry_sha256": registry_digest(),
-               "source_sha256": hashlib.sha256(document.encode()).hexdigest(),
-               "document": document, "rules": [{"id": rid, "ir": ir} for rid, ir in rules],
-               "findings": findings, "ignored": result["ignored"],
-               "scenario_review": {"examples": scenarios, "expectations": expectations}
-               if scenarios is not None else None}
+    payload = {
+        "schema": 1,
+        "default_deny": True,
+        "registry_sha256": registry_digest(),
+        "source_sha256": hashlib.sha256(document.encode()).hexdigest(),
+        "document": document,
+        "rules": [{"id": rid, "ir": ir} for rid, ir in rules],
+        "findings": findings,
+        "ignored": result["ignored"],
+        "scenario_review": {"examples": scenarios, "expectations": expectations}
+        if scenarios is not None
+        else None,
+    }
     path = Path(path).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path, timeout=5)) as db:
@@ -56,12 +67,18 @@ def publish(path, document, result, *, scenarios=None, expectations=None, expect
         """)
         with db:
             db.execute("BEGIN IMMEDIATE")
-            assert_revision(db,expected_version)
-            cur = db.execute("INSERT INTO policy_versions(payload,digest,confirmed_at) VALUES(?,?,?)",
-                             (canonical(payload), sha(payload), dt.datetime.now(dt.timezone.utc).isoformat()))
+            assert_revision(db, expected_version)
+            cur = db.execute(
+                "INSERT INTO policy_versions(payload,digest,confirmed_at) VALUES(?,?,?)",
+                (canonical(payload), sha(payload), dt.datetime.now(dt.timezone.utc).isoformat()),
+            )
             version = cur.lastrowid
-            db.execute("INSERT INTO active_policy VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET version_id=excluded.version_id", (version,))
+            db.execute(
+                "INSERT INTO active_policy VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET version_id=excluded.version_id",
+                (version,),
+            )
     return version
+
 
 @contextmanager
 def active_snapshot(path, *, signed=False):
@@ -86,9 +103,11 @@ def active_snapshot(path, *, signed=False):
         finally:
             db.rollback()
 
+
 def load_active(path):
     with active_snapshot(path) as row:
         return decode_active(row)
+
 
 def decode_active(row):
     version, raw, digest = row
@@ -106,5 +125,11 @@ def decode_active(row):
     controls = [validate_control(r["ir"]) for r in payload["rules"]]
     if any(r["source"] not in payload["document"] for r in controls):
         raise ValueError("source mismatch")
-    return {"version": 1, "policy_version": version, "source_sha256": payload["source_sha256"],
-            "default_deny": True, "controls": controls, "diagnostics": []}
+    return {
+        "version": 1,
+        "policy_version": version,
+        "source_sha256": payload["source_sha256"],
+        "default_deny": True,
+        "controls": controls,
+        "diagnostics": [],
+    }

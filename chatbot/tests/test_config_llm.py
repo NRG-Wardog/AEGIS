@@ -30,8 +30,12 @@ def write_env(text: str) -> Path:
 
 
 def real_settings(**overrides) -> Settings:
-    values = dict(llm_mode="real", llm_base_url="https://llm.example.test/v1",
-                  llm_model="test-model", llm_api_key=FAKE_KEY)
+    values = dict(
+        llm_mode="real",
+        llm_base_url="https://llm.example.test/v1",
+        llm_model="test-model",
+        llm_api_key=FAKE_KEY,
+    )
     values.update(overrides)
     return Settings(**values)
 
@@ -42,8 +46,9 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual((settings.compiler_mode, settings.llm_mode), ("mock", "mock"))
 
     def test_parse_comments_quotes_and_unknown_keys(self):
-        path = write_env('# comment\nLLM_MODE="mock"\nexport COMPILER_MODE=real\n'
-                         "OTHER=ignored\nnot a line\n")
+        path = write_env(
+            '# comment\nLLM_MODE="mock"\nexport COMPILER_MODE=real\n' "OTHER=ignored\nnot a line\n"
+        )
         self.assertEqual(parse_env_file(path), {"LLM_MODE": "mock", "COMPILER_MODE": "real"})
 
     def test_environment_overrides_file(self):
@@ -57,18 +62,21 @@ class ConfigTest(unittest.TestCase):
 
     def test_real_mode_needs_all_values_and_never_shows_the_key(self):
         with self.assertRaises(ConfigError) as ctx:
-            load_settings(Path("/nonexistent"),
-                          environ={"LLM_MODE": "real", "LLM_API_KEY": FAKE_KEY})
+            load_settings(
+                Path("/nonexistent"), environ={"LLM_MODE": "real", "LLM_API_KEY": FAKE_KEY}
+            )
         self.assertIn("LLM_BASE_URL", str(ctx.exception))
         self.assertNotIn(FAKE_KEY, str(ctx.exception))
 
     def test_plain_http_only_for_localhost(self):
         base = {"LLM_MODE": "real", "LLM_API_KEY": FAKE_KEY, "LLM_MODEL": "m"}
         with self.assertRaises(ConfigError):
-            load_settings(Path("/nonexistent"),
-                          environ={**base, "LLM_BASE_URL": "http://llm.example.test/v1"})
-        settings = load_settings(Path("/nonexistent"),
-                                 environ={**base, "LLM_BASE_URL": "http://127.0.0.1:8000/v1/"})
+            load_settings(
+                Path("/nonexistent"), environ={**base, "LLM_BASE_URL": "http://llm.example.test/v1"}
+            )
+        settings = load_settings(
+            Path("/nonexistent"), environ={**base, "LLM_BASE_URL": "http://127.0.0.1:8000/v1/"}
+        )
         self.assertEqual(settings.llm_base_url, "http://127.0.0.1:8000/v1")
 
     def test_repr_hides_key(self):
@@ -95,8 +103,9 @@ class LLMTest(unittest.TestCase):
 
     def test_real_mode_sends_expected_request(self):
         reply = {"choices": [{"message": {"content": "  Please   check the card. "}}]}
-        with patch.patch.object(llm._OPENER, "open",
-                                return_value=FakeResponse(json.dumps(reply).encode())) as opened:
+        with patch.patch.object(
+            llm._OPENER, "open", return_value=FakeResponse(json.dumps(reply).encode())
+        ) as opened:
             text = llm.LLM(real_settings()).message("ready")
         self.assertEqual(text, "Please check the card.")
         request = opened.call_args.args[0]
@@ -117,15 +126,18 @@ class LLMTest(unittest.TestCase):
 
     def test_bad_reply_shape_falls_back(self):
         for reply in ({}, {"choices": []}, {"choices": [{"message": {"content": None}}]}):
-            with patch.patch.object(llm._OPENER, "open",
-                                    return_value=FakeResponse(json.dumps(reply).encode())):
-                self.assertEqual(llm.LLM(real_settings()).message("ready"),
-                                 llm.FIXED_MESSAGES["ready"])
+            with patch.patch.object(
+                llm._OPENER, "open", return_value=FakeResponse(json.dumps(reply).encode())
+            ):
+                self.assertEqual(
+                    llm.LLM(real_settings()).message("ready"), llm.FIXED_MESSAGES["ready"]
+                )
 
     def test_redirects_are_refused(self):
         handler = llm._NoRedirect()
-        self.assertIsNone(handler.redirect_request(None, None, 302, "Found", {},
-                                                   "https://elsewhere.example.test"))
+        self.assertIsNone(
+            handler.redirect_request(None, None, 302, "Found", {}, "https://elsewhere.example.test")
+        )
 
 
 if __name__ == "__main__":

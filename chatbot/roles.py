@@ -5,6 +5,7 @@ principal on the server. With no users file the historical single operator is
 an administrator (backward compatible); a configured file enables separation
 of duties. Secrets are references, never values in the file.
 """
+
 import base64
 import hmac
 import json
@@ -29,14 +30,20 @@ def _need(ok, message):
 
 
 def _secret_ref(value):
-    _need(isinstance(value, dict) and set(value) in ({"token_env"}, {"token_file"}),
-          "invalid studio secret reference")
+    _need(
+        isinstance(value, dict) and set(value) in ({"token_env"}, {"token_file"}),
+        "invalid studio secret reference",
+    )
     if "token_env" in value:
-        _need(isinstance(value["token_env"], str) and SECRET_ENV.fullmatch(value["token_env"]),
-              "invalid studio secret environment")
+        _need(
+            isinstance(value["token_env"], str) and SECRET_ENV.fullmatch(value["token_env"]),
+            "invalid studio secret environment",
+        )
     else:
-        _need(isinstance(value["token_file"], str) and Path(value["token_file"]).is_absolute(),
-              "absolute studio secret file required")
+        _need(
+            isinstance(value["token_file"], str) and Path(value["token_file"]).is_absolute(),
+            "absolute studio secret file required",
+        )
 
 
 def read_secret(reference):
@@ -46,8 +53,10 @@ def read_secret(reference):
     else:
         with Path(reference["token_file"]).open(encoding="utf-8") as stream:
             value = stream.read(4097).strip()
-    _need(0 < len(value) <= 4096 and value.isascii() and all(32 < ord(c) < 127 for c in value),
-          "studio secret missing or invalid")
+    _need(
+        0 < len(value) <= 4096 and value.isascii() and all(32 < ord(c) < 127 for c in value),
+        "studio secret missing or invalid",
+    )
     return value
 
 
@@ -56,19 +65,27 @@ def load_users(path):
     raw = Path(path).read_text(encoding="utf-8")
     _need(len(raw) <= 1024 * 1024, "studio user directory too large")
     document = json.loads(raw)
-    _need(isinstance(document, dict) and document.get("format") == FORMAT
-          and set(document) <= {"format", "users", "require_independent_approval", "tenant"},
-          "invalid studio user directory")
+    _need(
+        isinstance(document, dict)
+        and document.get("format") == FORMAT
+        and set(document) <= {"format", "users", "require_independent_approval", "tenant"},
+        "invalid studio user directory",
+    )
     users = document.get("users")
     _need(isinstance(users, list) and 0 < len(users) <= 64, "invalid studio users")
     seen = set()
     normalized = []
     for item in users:
-        _need(isinstance(item, dict) and {"name", "role", "secret"} <= set(item) <= {"name", "role", "secret", "tenant"},
-              "invalid studio user")
+        _need(
+            isinstance(item, dict)
+            and {"name", "role", "secret"} <= set(item) <= {"name", "role", "secret", "tenant"},
+            "invalid studio user",
+        )
         name, role = item["name"], item["role"]
-        _need(isinstance(name, str) and 0 < len(name) <= 128 and ":" not in name and name not in seen,
-              "invalid or duplicate studio user name")
+        _need(
+            isinstance(name, str) and 0 < len(name) <= 128 and ":" not in name and name not in seen,
+            "invalid or duplicate studio user name",
+        )
         _need(role in ROLES, "invalid studio role")
         _secret_ref(item["secret"])
         tenant = item.get("tenant")
@@ -78,7 +95,10 @@ def load_users(path):
     independent = document.get("require_independent_approval", False)
     _need(type(independent) is bool, "invalid independent approval setting")
     tenant = document.get("tenant")
-    _need(tenant is None or isinstance(tenant, str) and 0 < len(tenant) <= 64, "invalid directory tenant")
+    _need(
+        tenant is None or isinstance(tenant, str) and 0 < len(tenant) <= 64,
+        "invalid directory tenant",
+    )
     return {"users": normalized, "require_independent_approval": independent, "tenant": tenant}
 
 

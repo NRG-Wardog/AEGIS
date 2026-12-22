@@ -8,6 +8,7 @@ rejecting a contradictory policy, publishes a signed revision, executes
 allowed and denied requests, prints actual backend receipts and verifies the
 HMAC audit chain. Never calls a model.
 """
+
 import argparse
 import asyncio
 import json
@@ -30,13 +31,25 @@ def emit(steps, name, detail):
 def show_ir(compiled):
     for rule in compiled["result"]["rules"]:
         result = rule["result"]
-        print(json.dumps({"id": rule["id"], "source": rule["source"],
-                          "status": result["status"], "ir": result.get("ir"),
-                          "summary": result.get("summary")}, ensure_ascii=False), flush=True)
+        print(
+            json.dumps(
+                {
+                    "id": rule["id"],
+                    "source": rule["source"],
+                    "status": result["status"],
+                    "ir": result.get("ir"),
+                    "summary": result.get("summary"),
+                },
+                ensure_ascii=False,
+            ),
+            flush=True,
+        )
 
 
 async def run(args):
-    base = (args.workspace or ROOT / "policy-state" / ("judge-" + time.strftime("%Y%m%d-%H%M%S"))).resolve()
+    base = (
+        args.workspace or ROOT / "policy-state" / ("judge-" + time.strftime("%Y%m%d-%H%M%S"))
+    ).resolve()
     if base.exists():
         raise ValueError("choose a fresh workspace: " + str(base))
     base.mkdir(mode=0o700, parents=True)
@@ -48,45 +61,86 @@ async def run(args):
     artifacts = {}
     try:
         await harness.setup()
-        emit(steps, "WORKSPACE", {"path": str(base), "studio": harness.studio_url,
-                                  "api_key_required": False})
+        emit(
+            steps,
+            "WORKSPACE",
+            {"path": str(base), "studio": harness.studio_url, "api_key_required": False},
+        )
 
         # 1. Plain-English policies from SCENARIO.md -> typed IR.
         document = bank_policy(5000, "internal")
         compiled = await harness.api("/api/compile", {"document": document})
         require(compiled["result"]["document_status"] == "ready", "valid policy did not compile")
-        emit(steps, "COMPILED", {"document": document, "status": "ready",
-                                 "rules": len(compiled["result"]["rules"])})
+        emit(
+            steps,
+            "COMPILED",
+            {"document": document, "status": "ready", "rules": len(compiled["result"]["rules"])},
+        )
         show_ir(compiled)
         artifacts["compiled_controls"] = {
             "document": document,
-            "rules": [{"id": r["id"], "source": r["source"], "ir": r["result"].get("ir"),
-                       "summary": r["result"].get("summary")} for r in compiled["result"]["rules"]]}
+            "rules": [
+                {
+                    "id": r["id"],
+                    "source": r["source"],
+                    "ir": r["result"].get("ir"),
+                    "summary": r["result"].get("summary"),
+                }
+                for r in compiled["result"]["rules"]
+            ],
+        }
 
         # 2. Z3 rejects a contradictory policy before publication.
-        conflict_document = ("Customer data may only be exported to internal destinations.\n"
-                             "Agents must never export customer data.")
+        conflict_document = (
+            "Customer data may only be exported to internal destinations.\n"
+            "Agents must never export customer data."
+        )
         conflict = await harness.api("/api/compile", {"document": conflict_document})
         kinds = sorted({finding["kind"] for finding in conflict["result"]["policy_findings"]})
-        require(conflict["result"]["document_status"] == "incomplete" and not conflict["review_token"],
-                "contradictory policy was not blocked")
+        require(
+            conflict["result"]["document_status"] == "incomplete" and not conflict["review_token"],
+            "contradictory policy was not blocked",
+        )
         require({"contradiction"} <= set(kinds), "Z3 contradiction not reported: " + repr(kinds))
-        emit(steps, "CONFLICT_BLOCKED", {"document": conflict_document, "findings": kinds,
-                                         "published": False})
+        emit(
+            steps,
+            "CONFLICT_BLOCKED",
+            {"document": conflict_document, "findings": kinds, "published": False},
+        )
 
         # 3. Human scenario review of the valid revision, then signed publication.
         expectations = []
         for example in compiled["scenarios"]:
             fixture = example["fixture"]
-            expected = ("ALLOW" if bank_oracle(5000, fixture["action"], fixture["args"],
-                                               fixture["context"], "internal") else "DENY")
-            require(example["outcome"] == expected, "SMT scenario disagrees with independent oracle")
+            expected = (
+                "ALLOW"
+                if bank_oracle(
+                    5000, fixture["action"], fixture["args"], fixture["context"], "internal"
+                )
+                else "DENY"
+            )
+            require(
+                example["outcome"] == expected, "SMT scenario disagrees with independent oracle"
+            )
             expectations.append({"id": example["id"], "outcome": expected})
-        receipt = await harness.api("/api/confirm", {"review_token": compiled["review_token"],
-            "expectations": expectations, "acknowledged_catalog": True})
+        receipt = await harness.api(
+            "/api/confirm",
+            {
+                "review_token": compiled["review_token"],
+                "expectations": expectations,
+                "acknowledged_catalog": True,
+            },
+        )
         harness.version = receipt["policy_version"]
-        emit(steps, "PUBLISHED", {"version": harness.version, "signed": True,
-                                  "review": "synthetic independent oracle (not a human)"})
+        emit(
+            steps,
+            "PUBLISHED",
+            {
+                "version": harness.version,
+                "signed": True,
+                "review": "synthetic independent oracle (not a human)",
+            },
+        )
 
         # 4. Real requests through the MCP gateway against the bank backend.
         await harness.start_gateway()
@@ -98,22 +152,34 @@ async def run(args):
             denied_export = await harness.call(session, "export_customer_data", external, False)
             require(denied_export.get("status") == 403, "external export was not 403")
             pending = await harness.call(session, "wire_transfer", transfer, False)
-            require(pending.get("denied") == "human_approval_required", "missing approval challenge")
+            require(
+                pending.get("denied") == "human_approval_required", "missing approval challenge"
+            )
             await harness.approve(pending["request_id"])
             await harness.call(session, "wire_transfer", transfer, True)
             replay = await harness.call(session, "wire_transfer", transfer, False)
             require(replay.get("status") == 403, "replay was not denied")
-        emit(steps, "REQUESTS", {
-            "internal_export": "ALLOW", "external_export": "DENY 403",
-            "unapproved_transfer": "DENY pending", "approved_transfer": "ALLOW",
-            "replay": "DENY 403"})
+        emit(
+            steps,
+            "REQUESTS",
+            {
+                "internal_export": "ALLOW",
+                "external_export": "DENY 403",
+                "unapproved_transfer": "DENY pending",
+                "approved_transfer": "ALLOW",
+                "replay": "DENY 403",
+            },
+        )
 
         # 5. Actual backend receipts: exactly the two authorized effects.
         receipts = harness.receipts()
         expected_receipts = [("export_customer_data", internal), ("wire_transfer", transfer)]
         require(receipts == expected_receipts, "unexpected backend receipts: " + repr(receipts))
-        unauthorized = [row for row in receipts if row[1] == external or row[0] not in
-                        {name for name, _ in expected_receipts}]
+        unauthorized = [
+            row
+            for row in receipts
+            if row[1] == external or row[0] not in {name for name, _ in expected_receipts}
+        ]
         require(not unauthorized, "unauthorized receipt")
         emit(steps, "BACKEND_RECEIPTS", {"receipts": receipts, "unauthorized": 0})
 
@@ -125,19 +191,27 @@ async def run(args):
         if evidence is not None:
             artifacts["banking_trace"] = {"steps": steps}
             artifacts["backend_receipts"] = {"receipts": receipts, "unauthorized": 0}
-            artifacts["audit_verification"] = {"verified": True, **audit,
+            artifacts["audit_verification"] = {
+                "verified": True,
+                **audit,
                 "note": "HMAC-authenticated tamper-evident records under key-custody assumptions; "
-                        "historical completeness requires external checkpoints"}
+                "historical completeness requires external checkpoints",
+            }
             for name, payload in artifacts.items():
                 (evidence / (name.replace("_", "-") + ".json")).write_text(
-                    json.dumps(payload, indent=2, default=str) + "\n", encoding="utf-8")
+                    json.dumps(payload, indent=2, default=str) + "\n", encoding="utf-8"
+                )
 
         print("\nRESIDUAL LIMITATIONS")
         print("- The review above is an automated independent oracle, not a human reviewer.")
         print("- Approval and audit databases are trusted local state; protect their custody.")
         print("- A compromised backend or direct backend credentials bypass the gateway.")
-        print("- The supported schema subset is bounded; unsupported input is refused, not guessed.")
-        print("- Policy H (filesystem/process broker) needs a POSIX host; its Windows lane is skipped.")
+        print(
+            "- The supported schema subset is bounded; unsupported input is refused, not guessed."
+        )
+        print(
+            "- Policy H (filesystem/process broker) needs a POSIX host; its Windows lane is skipped."
+        )
         print("\nJUDGE DEMO PASS")
         return 0
     finally:

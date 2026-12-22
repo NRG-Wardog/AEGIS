@@ -54,10 +54,7 @@ def authorize(artifact, action, *, approved=False):
             for root in p["filesystem"][kind]
         )
     if kind == "process":
-        return (
-            set(action) == {"kind", "name"}
-            and action["name"] in p["processes"]["allow"]
-        )
+        return set(action) == {"kind", "name"} and action["name"] in p["processes"]["allow"]
     if kind == "egress":
         return set(action) == {"kind", "host", "method"} and any(
             action["host"] == r["host"] and action["method"] in r["methods"]
@@ -187,9 +184,7 @@ class LocalBroker:
 
     def grant(self, action):
         """Trusted operator API; never exposed to the untrusted client."""
-        if action.get("kind") != "tool" or not authorize(
-            self.artifact, action, approved=True
-        ):
+        if action.get("kind") != "tool" or not authorize(self.artifact, action, approved=True):
             raise PermissionError("invalid approval")
         token = secrets.token_urlsafe(32)
         with self.lock:
@@ -201,9 +196,9 @@ class LocalBroker:
             raise PermissionError("boolean approval is not a credential")
         kind = action.get("kind")
         with self.lock:
-            authorized = isinstance(approval, str) and self.approvals.get(
-                approval
-            ) == json.dumps(action, sort_keys=True)
+            authorized = isinstance(approval, str) and self.approvals.get(approval) == json.dumps(
+                action, sort_keys=True
+            )
             if not authorize(self.artifact, action, approved=authorized):
                 raise PermissionError("boundary denied")
             if kind == "tool":
@@ -240,8 +235,4 @@ class LocalBroker:
 
 
 if __name__ == "__main__":
-    print(
-        json.dumps(
-            compile_boundary(Path(sys.argv[1]).read_text(encoding="utf-8")), indent=2
-        )
-    )
+    print(json.dumps(compile_boundary(Path(sys.argv[1]).read_text(encoding="utf-8")), indent=2))

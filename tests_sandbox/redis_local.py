@@ -1,8 +1,9 @@
 """Disposable TLS Redis for shared bandwidth tests.
 
-    python tests_sandbox/redis_local.py up     # prints the URL and CA
-    python tests_sandbox/redis_local.py down
+python tests_sandbox/redis_local.py up     # prints the URL and CA
+python tests_sandbox/redis_local.py down
 """
+
 import argparse
 import subprocess
 import sys
@@ -11,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tests_sandbox.pg_local import certificates, STATE  # noqa: E402
+from tests_sandbox.pg_local import certificates  # noqa: E402
 
 NAME = "aegis-redis-disposable"
 PORT = 56380
@@ -25,19 +26,60 @@ def docker(*args, check=True, capture=False):
 def up():
     ca = certificates()
     docker("volume", "create", CERTS, capture=True)
-    docker("run", "--rm", "-v", "aegis-pg-disposable-certs:/src:ro", "-v", CERTS + ":/dst",
-           "postgres:16-alpine", "sh", "-c",
-           "cp /src/server.crt /src/server.key /src/ca.crt /dst/ && "
-           "chown -R 999:999 /dst && chmod 600 /dst/server.key")
+    docker(
+        "run",
+        "--rm",
+        "-v",
+        "aegis-pg-disposable-certs:/src:ro",
+        "-v",
+        CERTS + ":/dst",
+        "postgres:16-alpine",
+        "sh",
+        "-c",
+        "cp /src/server.crt /src/server.key /src/ca.crt /dst/ && "
+        "chown -R 999:999 /dst && chmod 600 /dst/server.key",
+    )
     docker("rm", "-f", NAME, check=False, capture=True)
-    docker("run", "-d", "--name", NAME, "-p", str(PORT) + ":6379", "-v", CERTS + ":/certs",
-           "redis:7-alpine", "redis-server", "--port", "0", "--tls-port", "6379",
-           "--tls-cert-file", "/certs/server.crt", "--tls-key-file", "/certs/server.key",
-           "--tls-ca-cert-file", "/certs/ca.crt", "--tls-auth-clients", "no")
+    docker(
+        "run",
+        "-d",
+        "--name",
+        NAME,
+        "-p",
+        str(PORT) + ":6379",
+        "-v",
+        CERTS + ":/certs",
+        "redis:7-alpine",
+        "redis-server",
+        "--port",
+        "0",
+        "--tls-port",
+        "6379",
+        "--tls-cert-file",
+        "/certs/server.crt",
+        "--tls-key-file",
+        "/certs/server.key",
+        "--tls-ca-cert-file",
+        "/certs/ca.crt",
+        "--tls-auth-clients",
+        "no",
+    )
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
-        if docker("exec", NAME, "redis-cli", "--tls", "--cacert", "/certs/ca.crt",
-                  "ping", check=False, capture=True).returncode == 0:
+        if (
+            docker(
+                "exec",
+                NAME,
+                "redis-cli",
+                "--tls",
+                "--cacert",
+                "/certs/ca.crt",
+                "ping",
+                check=False,
+                capture=True,
+            ).returncode
+            == 0
+        ):
             print("AEGIS_TEST_REDIS_URL=rediss://localhost:" + str(PORT) + "/0")
             print("AEGIS_TEST_REDIS_CA=" + ca.resolve().as_posix())
             return 0

@@ -22,8 +22,10 @@ MAX_API_REPLY_BYTES = 256 * 1024
 EVENTS = ("greeting", "ready", "incomplete", "confirmed")
 
 FIXED_MESSAGES = {
-    "greeting": ("Paste your policy below, or load a .md or .txt file. I will list every "
-                 "rule I find and ask about anything that is unclear."),
+    "greeting": (
+        "Paste your policy below, or load a .md or .txt file. I will list every "
+        "rule I find and ask about anything that is unclear."
+    ),
     "ready": "Every rule is clear. Review the cards, then confirm all.",
     "incomplete": "Some rules need your input. Please check the highlighted cards.",
     "confirmed": "The policy is confirmed. You can export it as JSON.",
@@ -63,7 +65,7 @@ class LLM:
         self._settings = settings
         self._lock = threading.Lock()
         self._retry_at = 0.0
-        self._status = 'not_checked' if settings.llm_mode == 'real' else 'offline'
+        self._status = "not_checked" if settings.llm_mode == "real" else "offline"
         self.last_usage = None  # token accounting from the last successful call
 
     @property
@@ -83,33 +85,45 @@ class LLM:
             return fallback
         try:
             payload = {"event": event, "instruction": EVENT_HINTS[event]}
-            reply = self.chat([
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": json.dumps(payload)},
-            ])
+            reply = self.chat(
+                [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": json.dumps(payload)},
+                ]
+            )
             reply = " ".join(reply.split())[:MAX_REPLY_CHARS]
             return reply or fallback
         except Exception:
             return fallback
 
-    def chat(self, messages: list[dict], *, max_tokens: int = 200, timeout: float = TIMEOUT_SECONDS) -> str:
+    def chat(
+        self, messages: list[dict], *, max_tokens: int = 200, timeout: float = TIMEOUT_SECONDS
+    ) -> str:
         """One chat-completions call. Raises LLMError without leaking details."""
         s = self._settings
         with self._lock:
-            if s.llm_mode != 'real' or time.monotonic() < self._retry_at:
-                raise LLMError('LLM offline or in cooldown')
-        body = json.dumps({"model": s.llm_model, "messages": messages,
-                           "temperature": s.llm_temperature, "max_tokens": max_tokens}).encode("utf-8")
+            if s.llm_mode != "real" or time.monotonic() < self._retry_at:
+                raise LLMError("LLM offline or in cooldown")
+        body = json.dumps(
+            {
+                "model": s.llm_model,
+                "messages": messages,
+                "temperature": s.llm_temperature,
+                "max_tokens": max_tokens,
+            }
+        ).encode("utf-8")
 
         def attempt():
             request = urllib.request.Request(
                 s.llm_base_url + "/chat/completions",
                 data=body,
                 method="POST",
-                headers={"Content-Type": "application/json",
-                         "Authorization": "Bearer " + s.llm_api_key},
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": "Bearer " + s.llm_api_key,
+                },
             )
-            with _OPENER.open(request, timeout=max(0.1,min(timeout,TIMEOUT_SECONDS))) as response:
+            with _OPENER.open(request, timeout=max(0.1, min(timeout, TIMEOUT_SECONDS))) as response:
                 raw = response.read(MAX_API_REPLY_BYTES + 1)
                 if len(raw) > MAX_API_REPLY_BYTES:
                     raise ValueError("LLM response too large")
@@ -120,8 +134,11 @@ class LLM:
             usage = data.get("usage") if isinstance(data, dict) else None
             if isinstance(usage, dict):
                 with self._lock:
-                    self.last_usage = {k: usage[k] for k in
-                        ("prompt_tokens", "completion_tokens", "total_tokens") if type(usage.get(k)) is int}
+                    self.last_usage = {
+                        k: usage[k]
+                        for k in ("prompt_tokens", "completion_tokens", "total_tokens")
+                        if type(usage.get(k)) is int
+                    }
             return content
 
         last = None
@@ -133,15 +150,24 @@ class LLM:
                 break
             except Exception as exc:
                 last = exc
-                retryable = not (isinstance(exc, urllib.error.HTTPError)
-                                 and 400 <= exc.code < 500 and exc.code != 429)
+                retryable = not (
+                    isinstance(exc, urllib.error.HTTPError)
+                    and 400 <= exc.code < 500
+                    and exc.code != 429
+                )
                 if number == 2 or not retryable:
                     with self._lock:
                         self._status = "unavailable"
                         self._retry_at = time.monotonic() + 30
-                    detail = str(getattr(last, "code", "")) if isinstance(last, urllib.error.HTTPError) else ""
-                    raise LLMError(f"LLM call failed ({type(last).__name__}{' ' + detail if detail else ''})") from None
-                delay = 0.5 * (2 ** number)
+                    detail = (
+                        str(getattr(last, "code", ""))
+                        if isinstance(last, urllib.error.HTTPError)
+                        else ""
+                    )
+                    raise LLMError(
+                        f"LLM call failed ({type(last).__name__}{' ' + detail if detail else ''})"
+                    ) from None
+                delay = 0.5 * (2**number)
                 if isinstance(exc, urllib.error.HTTPError) and exc.code == 429:
                     retry_after = (exc.headers or {}).get("Retry-After", "")
                     if str(retry_after).isdigit():

@@ -57,11 +57,20 @@ def compile_clause(source):
         day_names = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
         days = [day.strip() for day in m[1].split(",")]
         start, end = int(m[2]), int(m[3])
-        if (days and len(set(days)) == len(days) and set(days) <= set(day_names)
-                and 0 <= start < end <= 24):
-            return control("business_hours", classification="PII", timezone="UTC",
-                           weekdays=sorted(day_names.index(day) for day in days),
-                           start_hour=start, end_hour=end)
+        if (
+            days
+            and len(set(days)) == len(days)
+            and set(days) <= set(day_names)
+            and 0 <= start < end <= 24
+        ):
+            return control(
+                "business_hours",
+                classification="PII",
+                timezone="UTC",
+                weekdays=sorted(day_names.index(day) for day in days),
+                start_hour=start,
+                end_hour=end,
+            )
         raise ValueError("invalid UTC business-hours window")
 
     m = re.fullmatch(
@@ -132,15 +141,16 @@ def compile_clause(source):
     )
     if m:
         fields = [field.strip().replace(" ", "_") for field in m[1].split(",")]
-        if (1 <= len(fields) <= 16 and len(set(fields)) == len(fields)
-                and not {"action", "skill"} & set(fields)
-                and all(re.fullmatch(r"[a-z][a-z0-9_]{0,47}", field) for field in fields)):
+        if (
+            1 <= len(fields) <= 16
+            and len(set(fields)) == len(fields)
+            and not {"action", "skill"} & set(fields)
+            and all(re.fullmatch(r"[a-z][a-z0-9_]{0,47}", field) for field in fields)
+        ):
             return control("provenance", required=fields)
         raise ValueError("invalid or ambiguous provenance field list")
 
-    m = re.fullmatch(
-        r"Agents (may|must never) call (?:the )?`([a-z_]+)`(?: tool)?\.", s
-    )
+    m = re.fullmatch(r"Agents (may|must never) call (?:the )?`([a-z_]+)`(?: tool)?\.", s)
     if m:
         return control("tool_allow" if m[1] == "may" else "tool_deny", tool=m[2])
 
@@ -151,7 +161,9 @@ def sample_clauses(path):
     """Extract policy sections from markdown; section H is reported as diagnostic."""
     text = Path(path).read_text(encoding="utf-8")
     headings = re.findall(r"(?m)^## Policy (\S+)[^\n]*$", text)
-    if any(h not in "ABCDEFGH" or len(h) != 1 for h in headings) or len(headings) != len(set(headings)):
+    if any(h not in "ABCDEFGH" or len(h) != 1 for h in headings) or len(headings) != len(
+        set(headings)
+    ):
         raise ValueError("unknown or duplicate policy heading")
     sections = re.split(r"(?m)^## Policy ([A-H])\b[^\n]*\n", text)
     found = {sections[i]: sections[i + 1].strip() for i in range(1, len(sections), 2)}

@@ -1,4 +1,5 @@
 """Real MCP stdio adapter for the existing enforcing gateway."""
+
 import asyncio
 import json
 import os
@@ -10,27 +11,47 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from action_registry import ARGUMENTS, TOOLS
 
+
 def input_schema(name):
     fields = ["request_id", *ARGUMENTS[name]]
-    return {"type": "object", "properties": {
-        key: {"type": "string", "minLength": 1,
-              "maxLength": 128 if key == "request_id" else 200,
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"} for key in fields},
-        "required": fields, "additionalProperties": False}
+    return {
+        "type": "object",
+        "properties": {
+            key: {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128 if key == "request_id" else 200,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+            }
+            for key in fields
+        },
+        "required": fields,
+        "additionalProperties": False,
+    }
+
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
+
 def call_gateway(url, token, name, arguments):
-    if name not in TOOLS or not isinstance(arguments, dict) or set(arguments) != {
-            "request_id", *ARGUMENTS[name]}:
+    if (
+        name not in TOOLS
+        or not isinstance(arguments, dict)
+        or set(arguments) != {"request_id", *ARGUMENTS[name]}
+    ):
         raise ValueError("Unknown tool or invalid arguments")
-    data = {"id": arguments["request_id"], "tool": name,
-            "args": {key: arguments[key] for key in ARGUMENTS[name]}}
-    req = urllib.request.Request(url, data=json.dumps(data).encode(),
-                                 headers={"Authorization": "Bearer " + token,
-                                          "Content-Type": "application/json"})
+    data = {
+        "id": arguments["request_id"],
+        "tool": name,
+        "args": {key: arguments[key] for key in ARGUMENTS[name]},
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(data).encode(),
+        headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+    )
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     try:
         with opener.open(req, timeout=8) as response:
@@ -49,18 +70,34 @@ def call_gateway(url, token, name, arguments):
         return {"status": status, "receipt": data["id"], "tool": name}
     return {"status": status, "denied": payload.get("denied", "gateway_rejected")}
 
+
 def build_server(url, token):
     parsed = urlsplit(url)
-    if (parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.path != "/tool"
-            or parsed.username or parsed.password or parsed.query or parsed.fragment or not token):
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.hostname
+        or parsed.path != "/tool"
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+        or not token
+    ):
         raise ValueError("Invalid trusted gateway configuration")
     app = Server("aegis-policy-gateway")
 
     @app.list_tools()
     async def list_tools():
-        return [types.Tool(name=name, description=(
-            "Synthetic banking action. Authorization is checked by AEGIS before execution."),
-            inputSchema=input_schema(name)) for name in sorted(TOOLS)]
+        return [
+            types.Tool(
+                name=name,
+                description=(
+                    "Synthetic banking action. Authorization is checked by AEGIS before execution."
+                ),
+                inputSchema=input_schema(name),
+            )
+            for name in sorted(TOOLS)
+        ]
 
     @app.call_tool()
     async def call_tool(name, arguments):
@@ -70,15 +107,19 @@ def build_server(url, token):
             result = {"status": 503, "denied": "gateway_unavailable"}
         return types.CallToolResult(
             isError=result["status"] != 200,
-            content=[types.TextContent(type="text", text=json.dumps(result, sort_keys=True))])
+            content=[types.TextContent(type="text", text=json.dumps(result, sort_keys=True))],
+        )
 
     return app
 
+
 async def main():
-    app = build_server(os.environ.get("MCP_GATEWAY_URL", "http://gateway:8080/tool"),
-                       os.environ["AGENT_TOKEN"])
+    app = build_server(
+        os.environ.get("MCP_GATEWAY_URL", "http://gateway:8080/tool"), os.environ["AGENT_TOKEN"]
+    )
     async with stdio_server() as (read, write):
         await app.run(read, write, app.create_initialization_options())
+
 
 if __name__ == "__main__":
     asyncio.run(main())

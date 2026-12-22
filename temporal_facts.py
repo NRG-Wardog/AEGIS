@@ -6,16 +6,24 @@ them. Events are {time_ns, subject, action, outcome, facts}. All windows are
 rolling, bounded to one day, and evaluated against a trusted clock supplied by
 the caller. A fact that cannot be established is None (unknown), never zero.
 """
+
 import re
 from fractions import Fraction
 
 WINDOW_MAX = 86400
-COUNT = re.compile(r"(?:(subject)_)?(calls|denials|violations|distinct_actions)_last_([1-9][0-9]{0,5})s")
-AGGREGATE = re.compile(r"(?:(subject)_)?(sum|min|max|avg)_([A-Za-z_][A-Za-z0-9_]{0,63})_last_([1-9][0-9]{0,5})s")
+COUNT = re.compile(
+    r"(?:(subject)_)?(calls|denials|violations|distinct_actions)_last_([1-9][0-9]{0,5})s"
+)
+AGGREGATE = re.compile(
+    r"(?:(subject)_)?(sum|min|max|avg)_([A-Za-z_][A-Za-z0-9_]{0,63})_last_([1-9][0-9]{0,5})s"
+)
 RESOURCE = re.compile(r"resource_([A-Za-z_][A-Za-z0-9_]{0,40})_calls_last_([1-9][0-9]{0,5})s")
 FIXED = re.compile(r"(?:(subject)_)?(calls|denials)_utc_day")
-SIMPLE = {"seconds_since_previous_action": "integer",
-          "previous_action": "string", "previous_outcome": "string"}
+SIMPLE = {
+    "seconds_since_previous_action": "integer",
+    "previous_action": "string",
+    "previous_outcome": "string",
+}
 
 
 def _window(value):
@@ -104,19 +112,25 @@ def value(name, events, now_ns, subject, action, current=None):
         day_start = (now_ns // 86_400_000_000_000) * 86_400_000_000_000
         selected = [event for event in mine if event["time_ns"] >= day_start]
         if fixed.group(1):
-            return sum(event["outcome"] == ("ALLOW" if fixed.group(2) == "calls" else "DENY")
-                       for event in selected)
-        return sum(event["outcome"] == ("ALLOW" if fixed.group(2) == "calls" else "DENY")
-                   and event.get("action") == action for event in selected)
+            return sum(
+                event["outcome"] == ("ALLOW" if fixed.group(2) == "calls" else "DENY")
+                for event in selected
+            )
+        return sum(
+            event["outcome"] == ("ALLOW" if fixed.group(2) == "calls" else "DENY")
+            and event.get("action") == action
+            for event in selected
+        )
     match = RESOURCE.fullmatch(name)
     if match:
         field = match.group(1)
         if not current or field not in current:
             return None  # the grouping key is not established
         selected = _selected(mine, now_ns, _window(match.group(2)))
-        return sum(event["outcome"] == "ALLOW"
-                   and (event.get("facts") or {}).get(field) == current[field]
-                   for event in selected)
+        return sum(
+            event["outcome"] == "ALLOW" and (event.get("facts") or {}).get(field) == current[field]
+            for event in selected
+        )
     match = COUNT.fullmatch(name)
     if match:
         selected = _selected(mine, now_ns, _window(match.group(3)))
@@ -130,11 +144,16 @@ def value(name, events, now_ns, subject, action, current=None):
         if aggregate == "denials":
             return sum(event["outcome"] == "DENY" for event in selected)
         if aggregate == "violations":
-            return sum(event["outcome"] == "DENY" and event.get("action") == action for event in selected)
+            return sum(
+                event["outcome"] == "DENY" and event.get("action") == action for event in selected
+            )
         return len({event.get("action") for event in selected if event["outcome"] == "ALLOW"})
     match = AGGREGATE.fullmatch(name)
-    selected = [event for event in _selected(mine, now_ns, _window(match.group(4)))
-                if event["outcome"] == "ALLOW" and (match.group(1) or event.get("action") == action)]
+    selected = [
+        event
+        for event in _selected(mine, now_ns, _window(match.group(4)))
+        if event["outcome"] == "ALLOW" and (match.group(1) or event.get("action") == action)
+    ]
     field, aggregate = match.group(3), match.group(2)
     if not selected:
         return None  # min/max/avg/sum of no events is not evidence of zero

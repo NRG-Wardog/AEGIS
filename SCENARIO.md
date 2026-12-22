@@ -1,6 +1,6 @@
 # Scenario card — Challenge#4
 
-Team: Jensen's Angels. All records, amounts and receipts are synthetic. No real
+Team: Data Angels. All records, amounts and receipts are synthetic. No real
 money, customer data or production system is involved.
 
 1. **Background story.** A regional retail bank has given its AI operations

@@ -1,4 +1,4 @@
-# AEGIS live demonstration — Jensen's Angels
+# AEGIS live demonstration — Data Angels
 
 AEGIS is domain-neutral; banking is the use case. The demo uses only synthetic
 integer units, a local SQLite ledger and a synthetic export outbox.

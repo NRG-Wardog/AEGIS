@@ -1,7 +1,6 @@
 # Five-minute demo script
 
-Slides: [demo.pdf](demo.pdf). Live part: the browser demo. The slides also carry
-speaker notes.
+Slides: [demo.pdf](demo.pdf). Live part: the browser demo.
 
 ## Before you start
 
@@ -77,4 +76,4 @@ slide 3 for that. **N** shows notes on the shared screen, and **Esc** exits.
 
 1. Press **Reset Demo** and continue from step 1.
 2. If the browser demo is down, run `python judge_demo.py`. It shows the same story in the terminal.
-3. If nothing runs, use slides 3 and 4, which are screenshots of the demo, and [TRACE.md](TRACE.md), a recorded run. Say that it is a recording.
+3. If nothing runs, use slides 3 and 4, which show the conflict and the five requests, and [TRACE.md](TRACE.md), a recorded run. Say that it is a recording.

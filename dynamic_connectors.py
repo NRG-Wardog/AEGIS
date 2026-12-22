@@ -13,21 +13,36 @@ from aegis_limits import BACKEND_IDLE_SECONDS
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from generic_mcp_gateway import catalog_for
-from http_transport import HTTPUpstream
+from http_transport import HTTPUpstream, MCPToolCalls
 from generic_policy import need
 from http_contract import read_contracts
 from dynamic_catalog import targets, build_manifest
+from rest_registry import default_context_schema
 from upstream_pool import UpstreamPools
+
+CONNECT_SECONDS = 10
+INITIALIZE_SECONDS = 10
+DISCOVERY_SECONDS = 20
 
 
 def _client(options):
     return httpx.AsyncClient(
         **options,
         http2=True,
-        timeout=httpx.Timeout(BACKEND_IDLE_SECONDS, connect=10),
+        timeout=httpx.Timeout(BACKEND_IDLE_SECONDS, connect=CONNECT_SECONDS),
         trust_env=False,
         follow_redirects=False,
     )
+
+
+@asynccontextmanager
+async def _initialized_session(target, http):
+    async with streamable_http_client(
+        target["url"], http_client=http, terminate_on_close=False
+    ) as (read, write, _):
+        async with ClientSession(read, write) as session:
+            await asyncio.wait_for(session.initialize(), timeout=INITIALIZE_SECONDS)
+            yield session
 
 
 @asynccontextmanager
@@ -41,15 +56,11 @@ async def connect(target):
             raw, contracts = read_contracts(target["spec"], target["origin"])
             yield HTTPUpstream(contracts, target["origin"], http), raw["tools"], contracts
         else:
-            async with streamable_http_client(
-                target["url"], http_client=http, terminate_on_close=False
-            ) as (r, w, _):
-                async with ClientSession(r, w) as session:
-                    await asyncio.wait_for(session.initialize(), timeout=10)
-                    yield session, await catalog_for(session), {}
+            async with _initialized_session(target, http) as session:
+                yield session, await catalog_for(session), {}
 
 
-class RESTSession:
+class RESTSession(MCPToolCalls):
     """Reused REST client; parsed contracts invalidated by spec mtime/size."""
 
     def __init__(self, target, http):
@@ -77,9 +88,6 @@ class RESTSession:
         need(self._upstream is not None, "upstream contract not loaded")
         return await self._upstream.dispatch(name, args, parts=parts, respond=respond)
 
-    async def call_tool(self, name, arguments):
-        return (await self.dispatch(name, arguments)).as_mcp()
-
 
 @asynccontextmanager
 async def _mcp_session(target):
@@ -88,12 +96,8 @@ async def _mcp_session(target):
     options = await backend_options(target)
     http = _client(options)
     try:
-        async with streamable_http_client(
-            target["url"], http_client=http, terminate_on_close=False
-        ) as (r, w, _):
-            async with ClientSession(r, w) as session:
-                await asyncio.wait_for(session.initialize(), timeout=10)
-                yield session
+        async with _initialized_session(target, http) as session:
+            yield session
     finally:
         await http.aclose()
 
@@ -117,7 +121,7 @@ class _MCPUpstream:
         return await self._lease.run(lambda session: session.call_tool(name, arguments))
 
 
-class _RESTUpstream:
+class _RESTUpstream(MCPToolCalls):
     def __init__(self, lease):
         self._lease = lease
 
@@ -125,9 +129,6 @@ class _RESTUpstream:
         return await self._lease.run(
             lambda session: session.dispatch(name, args, parts=parts, respond=respond)
         )
-
-    async def call_tool(self, name, arguments):
-        return (await self.dispatch(name, arguments)).as_mcp()
 
 
 class PooledConnector:
@@ -166,18 +167,9 @@ async def discover_manifest(inventory_path, subject, context_schema=None):
     inventory = targets(inventory_path)
     discovered = {}
     for name, target in sorted(inventory.items()):
-        async with asyncio.timeout(20):
+        async with asyncio.timeout(DISCOVERY_SECONDS):
             async with connect(target) as (_, catalog, paths):
                 discovered[name] = (catalog, paths)
-    ctx = {
-        "type": "object",
-        "properties": {
-            "subject": {"type": "string", "enum": [subject]},
-            "request_approved": {"type": "boolean"},
-        },
-        "required": ["subject", "request_approved"],
-        "additionalProperties": False,
-    }
-    return build_manifest(
-        inventory, discovered, context_schema if context_schema is not None else ctx
-    )
+    if context_schema is None:
+        context_schema = default_context_schema(subject)
+    return build_manifest(inventory, discovered, context_schema)

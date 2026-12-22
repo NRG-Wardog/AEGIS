@@ -6,6 +6,7 @@ Integer and number overlap in JSON Schema, so that pair is rejected.
 """
 
 from generic_policy import need
+from schema_tree import OPTIONAL
 
 KINDS = {"null", "boolean", "integer", "number", "string", "array", "object"}
 
@@ -52,7 +53,7 @@ def normalize(raw, depth):
         )
         s = normalize(b, depth + 1)
         need(
-            not s.get("nullable") and not s.get("x-aegis-optional"),
+            not s.get("nullable") and not s.get(OPTIONAL),
             "nullable/optional union branch requires explicit null alternative",
         )
         normalized.append(s)

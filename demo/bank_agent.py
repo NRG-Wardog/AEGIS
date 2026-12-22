@@ -8,6 +8,18 @@ import re
 import sys
 from urllib.parse import urlsplit
 
+# Provider settings are looked up under each prefix, first non-empty value wins.
+LLM_ENV_PREFIXES = ("DEMO_LLM", "TF", "LLM")
+LLM_ENV_KEYS = tuple(
+    prefix + "_" + name for prefix in LLM_ENV_PREFIXES for name in ("API_KEY", "BASE_URL", "MODEL")
+)
+MODEL_TIMEOUT_SECONDS = 45
+
+
+def llm_setting(name):
+    values = (os.getenv(prefix + "_" + name) for prefix in LLM_ENV_PREFIXES)
+    return next((value for value in values if value), "")
+
 
 def scripted_plan(prompt):
     """Transparent, deliberately obedient controlled-language agent, not an LLM."""
@@ -26,14 +38,9 @@ def scripted_plan(prompt):
 
 
 async def model_plan(prompt, tools, httpx):
-    base = (
-        os.getenv("DEMO_LLM_BASE_URL")
-        or os.getenv("TF_BASE_URL")
-        or os.getenv("LLM_BASE_URL")
-        or ""
-    ).rstrip("/")
-    key = os.getenv("DEMO_LLM_API_KEY") or os.getenv("TF_API_KEY") or os.getenv("LLM_API_KEY")
-    model = os.getenv("DEMO_LLM_MODEL") or os.getenv("TF_MODEL") or os.getenv("LLM_MODEL")
+    base = llm_setting("BASE_URL").rstrip("/")
+    key = llm_setting("API_KEY")
+    model = llm_setting("MODEL")
     if not (base and key and model) or urlsplit(base).scheme != "https":
         raise ValueError("configure HTTPS DEMO_LLM_BASE_URL, DEMO_LLM_API_KEY and DEMO_LLM_MODEL")
     body = {
@@ -59,7 +66,7 @@ async def model_plan(prompt, tools, httpx):
         "tool_choice": "required",
         "temperature": 0,
     }
-    async with httpx.AsyncClient(timeout=45, trust_env=False) as client:
+    async with httpx.AsyncClient(timeout=MODEL_TIMEOUT_SECONDS, trust_env=False) as client:
         r = await client.post(
             base + "/chat/completions", headers={"Authorization": "Bearer " + key}, json=body
         )

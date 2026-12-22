@@ -18,14 +18,63 @@ from generic_policy import (
     validate_values,
 )
 from rest_registry import origin
-from schema_tree import OPTIONAL, strip_optional, to_object, SCALARS
+from schema_tree import (
+    OPTIONAL,
+    strip_optional,
+    to_object,
+    SCALARS,
+    SCALAR_TYPES,
+    is_scalar_or_scalar_array,
+)
+from aegis_limits import MAX_JSON_BYTES, MAX_SCHEMA_FIELDS, MAX_SPEC_BYTES, MAX_QUERY_BYTES
 
 METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
 SEGMENT = re.compile(r"[A-Za-z0-9._~-]{1,128}")
 PARAM = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]{0,63})\}")
-from aegis_limits import MAX_JSON_BYTES, MAX_SCHEMA_FIELDS, MAX_SPEC_BYTES, MAX_QUERY_BYTES
 
 MAX_BODY = MAX_JSON_BYTES
+_MAX_PATH_CHARS = 2048
+_MAX_PATH_SEGMENTS = 32
+_MAX_REFERENCE_DEPTH = 16
+_MAX_DESCRIPTION_CHARS = 3000
+# At most 19 digits, no leading zeros: one spelling per value.
+_INTEGER_TEXT = r"-?(0|[1-9][0-9]{0,18})"
+_BINARY_SCHEMA = {"type": "string", "format": "binary"}
+_OPENAPI_VERSIONS = ("3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.1.0", "3.1.1")
+_DOCUMENT_KEYS = {
+    "openapi",
+    "info",
+    "paths",
+    "servers",
+    "components",
+    "tags",
+    "externalDocs",
+    "security",
+}
+_PATH_ITEM_KEYS = {m.lower() for m in METHODS} | {"parameters", "summary", "description"}
+_OPERATION_KEYS = {
+    "operationId",
+    "summary",
+    "description",
+    "parameters",
+    "requestBody",
+    "responses",
+    "tags",
+    "deprecated",
+    "security",
+}
+_PARAMETER_KEYS = {
+    "name",
+    "in",
+    "required",
+    "schema",
+    "description",
+    "style",
+    "explode",
+    "deprecated",
+    "example",
+    "examples",
+}
 RESERVED = {"/mcp", "/healthz", "/readyz", "/ws"}
 # Never allow a business header to influence routing, authentication, framing,
 # proxies, representation, or the trusted context.
@@ -70,11 +119,14 @@ FORBIDDEN_HEADERS = {
 
 
 def segments(path, template=False):
-    need(isinstance(path, str) and path.startswith("/") and len(path) <= 2048, "invalid HTTP path")
+    need(
+        isinstance(path, str) and path.startswith("/") and len(path) <= _MAX_PATH_CHARS,
+        "invalid HTTP path",
+    )
     if path == "/":
         return []
     parts = path[1:].split("/")
-    need(0 < len(parts) <= 32, "path depth limit")
+    need(0 < len(parts) <= _MAX_PATH_SEGMENTS, "path depth limit")
     for part in parts:
         need(
             (SEGMENT.fullmatch(part) and part not in (".", ".."))
@@ -147,48 +199,8 @@ def validate_contract(c):
     parts = segments(c["path"], True)
     names = [PARAM.fullmatch(x).group(1) for x in parts if PARAM.fullmatch(x)]
     need(len(names) == len(set(names)), "duplicate template parameter")
+    _validate_payload(c)
     fields = c["fields"]
-    media = c.get("media", "application/json")
-    files = c.get("files", [])
-    root = c.get("root", False)
-    from payload_codecs import media_kind, file_schema
-
-    kind = media_kind(media)
-    need(
-        type(root) is bool
-        and isinstance(files, list)
-        and len(set(files)) == len(files)
-        and set(files) <= set(fields),
-        "invalid payload contract",
-    )
-    need(not files or kind in ("multipart", "binary"), "invalid file codec")
-    if "xml_mapping" in c:
-        from xml_mapping import normalize, META
-
-        need(kind == "xml" and c["body"] and not root and not files, "invalid mapped XML contract")
-        mapping = normalize(c["xml_mapping"])
-        need(mapping == c["xml_mapping"], "noncanonical XML mapping")
-        need(
-            {k: f["schema"] for k, f in fields.items() if f["in"] == "body"}
-            == {**{k: f["schema"] for k, f in mapping["fields"].items()}, **META},
-            "XML mapping/schema mismatch",
-        )
-    need(not root or kind in ("json", "binary", "xml"), "invalid root codec")
-    need(
-        not root or len([f for f in fields.values() if f["in"] == "body"]) == 1,
-        "root body field required",
-    )
-    need(kind != "binary" or root and files == ["file"], "invalid binary contract")
-    for name in files:
-        spec = strip_optional(fields[name]["schema"])
-        valid = spec == schema_field(file_schema()) or (
-            kind == "multipart"
-            and spec.get("type") == "array"
-            and not spec.get("nullable")
-            and spec["items"] == schema_field(file_schema())
-            and spec["minItems"] >= 1
-        )
-        need(valid and fields[name]["in"] == "body", "invalid file metadata schema")
     need(
         isinstance(fields, dict) and len(fields) <= MAX_SCHEMA_FIELDS and type(c["body"]) is bool,
         "invalid HTTP fields",
@@ -207,45 +219,90 @@ def validate_contract(c):
         need((loc, name) not in seen, "duplicate HTTP field")
         seen.add((loc, name))
         need(schema_field(f["schema"]) == f["schema"], "noncanonical field schema")
-        if loc == "header":
-            checked_header(name)
-            need(
-                f["schema"]["type"] == "string" and not f["schema"].get("nullable"),
-                "header must be string",
-            )
-        if loc == "path":
-            need(
-                f["schema"]["type"] in ("integer", "number", "boolean", "string")
-                and not f["schema"].get("nullable")
-                and not f["schema"].get(OPTIONAL),
-                "required scalar path parameter",
-            )
-        if loc == "query":
-            s = f["schema"]
-            need(
-                not s.get("nullable")
-                and (
-                    s["type"] in ("integer", "number", "boolean", "string")
-                    or s["type"] == "array"
-                    and s["items"]["type"] in ("integer", "number", "boolean", "string")
-                    and not s["items"].get("nullable")
-                ),
-                "unsupported query schema",
-            )
-        if loc == "cookie":
-            need(re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}", name), "invalid cookie name")
-            need(
-                f["schema"]["type"] in ("integer", "number", "boolean", "string")
-                and not f["schema"].get("nullable"),
-                "unsupported cookie schema",
-            )
-        if loc != "header":
-            need(FIELD.fullmatch(name), "unsupported parameter name")
+        _validate_binding(loc, name, f["schema"])
         if loc == "body":
             need(c["body"], "undeclared request body")
-    need({n for l, n in seen if l == "path"} == set(names), "path parameter mismatch")
+    need({name for loc, name in seen if loc == "path"} == set(names), "path parameter mismatch")
     need(not c["body"] or c["method"] not in ("GET", "HEAD"), "GET/HEAD body unsupported")
     return c
+
+
+def _is_plain_scalar(s):
+    return s["type"] in SCALAR_TYPES and not s.get("nullable")
+
+
+def _validate_binding(loc, name, schema):
+    """What each wire location can carry without ambiguity."""
+    if loc == "header":
+        checked_header(name)
+        need(schema["type"] == "string" and not schema.get("nullable"), "header must be string")
+    elif loc == "path":
+        need(
+            _is_plain_scalar(schema) and not schema.get(OPTIONAL),
+            "required scalar path parameter",
+        )
+    elif loc == "query":
+        need(is_scalar_or_scalar_array(schema), "unsupported query schema")
+    elif loc == "cookie":
+        need(re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}", name), "invalid cookie name")
+        need(_is_plain_scalar(schema), "unsupported cookie schema")
+    if loc != "header":
+        need(FIELD.fullmatch(name), "unsupported parameter name")
+
+
+def _validate_payload(c):
+    """The media type, file fields, root body and XML mapping must be consistent."""
+    from payload_codecs import media_kind
+
+    fields = c["fields"]
+    media = c.get("media", "application/json")
+    files = c.get("files", [])
+    root = c.get("root", False)
+    kind = media_kind(media)
+    need(
+        type(root) is bool
+        and isinstance(files, list)
+        and len(set(files)) == len(files)
+        and set(files) <= set(fields),
+        "invalid payload contract",
+    )
+    need(not files or kind in ("multipart", "binary"), "invalid file codec")
+    if "xml_mapping" in c:
+        _validate_xml_contract(c, kind, root, files)
+    need(not root or kind in ("json", "binary", "xml"), "invalid root codec")
+    need(
+        not root or len([f for f in fields.values() if f["in"] == "body"]) == 1,
+        "root body field required",
+    )
+    need(kind != "binary" or root and files == ["file"], "invalid binary contract")
+    for name in files:
+        _validate_file_field(fields[name], kind)
+
+
+def _validate_xml_contract(c, kind, root, files):
+    from xml_mapping import normalize, META
+
+    need(kind == "xml" and c["body"] and not root and not files, "invalid mapped XML contract")
+    mapping = normalize(c["xml_mapping"])
+    need(mapping == c["xml_mapping"], "noncanonical XML mapping")
+    body_schemas = {k: f["schema"] for k, f in c["fields"].items() if f["in"] == "body"}
+    mapped_schemas = {**{k: f["schema"] for k, f in mapping["fields"].items()}, **META}
+    need(body_schemas == mapped_schemas, "XML mapping/schema mismatch")
+
+
+def _validate_file_field(field, kind):
+    """A file field carries measured file facts, or in multipart a list of them."""
+    from payload_codecs import file_schema
+
+    spec = strip_optional(field["schema"])
+    valid = spec == schema_field(file_schema()) or (
+        kind == "multipart"
+        and spec.get("type") == "array"
+        and not spec.get("nullable")
+        and spec["items"] == schema_field(file_schema())
+        and spec["minItems"] >= 1
+    )
+    need(valid and field["in"] == "body", "invalid file metadata schema")
 
 
 def normalize_30(value):
@@ -278,356 +335,15 @@ def normalize_30(value):
 
 
 def compile_contracts(doc, backend, context=None):
+    """Turn an OpenAPI document into (tool registry, signed HTTP contracts)."""
     backend = origin(backend)
-    need(
-        isinstance(doc, dict)
-        and doc.get("openapi") in ("3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.1.0", "3.1.1"),
-        "unsupported OpenAPI",
-    )
-    if doc["openapi"].startswith("3.0"):
-        doc = normalize_30(doc)
-    need(
-        set(doc)
-        <= {
-            "openapi",
-            "info",
-            "paths",
-            "servers",
-            "components",
-            "tags",
-            "externalDocs",
-            "security",
-        },
-        "unsupported document feature",
-    )
-    need(
-        not doc.get("security"),
-        "per-operation security schemes unsupported; use trusted target credential",
-    )
-    if "servers" in doc:
-        need(doc["servers"] == [{"url": backend}], "server override")
-    from aegis_limits import MAX_RECURSIVE_EXPANSIONS, MAX_REFERENCE_NODES
-
-    impossible = object()
-    visited = 0
-
-    def resolve(value, stack=()):
-        nonlocal visited
-        visited += 1
-        need(visited <= MAX_REFERENCE_NODES, "reference expansion budget exceeded")
-        if isinstance(value, dict) and "$ref" in value:
-            ref = value["$ref"]
-            need(
-                set(value) == {"$ref"}
-                and isinstance(ref, str)
-                and ref.startswith("#/components/")
-                and len(stack) < 16,
-                "unsupported reference",
-            )
-            if ref in stack:
-                need(ref.startswith("#/components/schemas/"), "recursive nonschema reference")
-                if stack.count(ref) >= MAX_RECURSIVE_EXPANSIONS:
-                    return impossible
-            cur = doc
-            for part in ref[2:].split("/"):
-                key = part.replace("~1", "/").replace("~0", "~")
-                need(isinstance(cur, dict) and key in cur, "unresolved local reference")
-                cur = cur[key]
-            return resolve(cur, stack + (ref,))
-        if isinstance(value, dict):
-            if value.get("type") == "object" and isinstance(value.get("properties"), dict):
-                # At the bound, only closed optional properties may disappear.
-                # Required recursive children make the enclosing branch impossible.
-                result = {}
-                props = {}
-                for k, v in value["properties"].items():
-                    r = resolve(v, stack)
-                    if r is impossible:
-                        need(
-                            value.get("additionalProperties") is False,
-                            "recursive cutoff requires closed object",
-                        )
-                        if k in value.get("required", []):
-                            return impossible
-                    else:
-                        props[k] = r
-                for k, v in value.items():
-                    if k == "properties":
-                        continue
-                    r = resolve(v, stack)
-                    if r is impossible:
-                        return impossible
-                    result[k] = r
-                result["properties"] = props
-                return result
-            if value.get("type") == "array" and "items" in value:
-                item = resolve(value["items"], stack)
-                if item is impossible:
-                    if value.get("minItems", 0) > 0:
-                        return impossible
-                    out = {k: resolve(v, stack) for k, v in value.items() if k != "items"}
-                    if any(v is impossible for v in out.values()):
-                        return impossible
-                    return {**out, "items": {"type": "string"}, "maxItems": 0}
-                result = {}
-                for k, v in value.items():
-                    r = item if k == "items" else resolve(v, stack)
-                    if r is impossible:
-                        return impossible
-                    result[k] = r
-                return result
-            result = {}
-            for k, v in value.items():
-                r = resolve(v, stack)
-                if r is impossible:
-                    return impossible
-                result[k] = r
-            return result
-        if isinstance(value, list):
-            out = [resolve(v, stack) for v in value]
-            return impossible if any(v is impossible for v in out) else out
-        return value
-
+    doc = _checked_document(doc, backend)
+    references = _References(doc)
     paths = doc.get("paths")
     need(isinstance(paths, dict) and paths, "missing paths")
     tools, contracts = {}, {}
     for path, item in sorted(paths.items()):
-        segments(path, True)
-        need(
-            isinstance(item, dict)
-            and set(item)
-            <= {m.lower() for m in METHODS} | {"parameters", "summary", "description"},
-            "unsupported path item",
-        )
-        inherited = resolve(item.get("parameters", []))
-        need(isinstance(inherited, list), "invalid path parameters")
-        for m, op in item.items():
-            if m.upper() not in METHODS:
-                continue
-            need(
-                isinstance(op, dict)
-                and set(op)
-                <= {
-                    "operationId",
-                    "summary",
-                    "description",
-                    "parameters",
-                    "requestBody",
-                    "responses",
-                    "tags",
-                    "deprecated",
-                    "security",
-                },
-                "unsupported operation feature",
-            )
-            need(not op.get("security"), "per-operation security unsupported")
-            method = m.upper()
-            name = op.get("operationId")
-            need(
-                isinstance(name, str) and NAME.fullmatch(name) and name not in tools,
-                "invalid or duplicate operationId",
-            )
-            fields = {}
-
-            def add(loc, wire, schema):
-                alias = wire.replace("-", "_") if loc == "header" else wire
-                need(
-                    isinstance(alias, str) and FIELD.fullmatch(alias) and alias not in fields,
-                    "parameter name collision",
-                )
-                fields[alias] = {"in": loc, "name": wire, "schema": schema_field(schema)}
-
-            params = {}
-            for group in (inherited, resolve(op.get("parameters", []))):
-                need(isinstance(group, list), "invalid parameters")
-                local = set()
-                for p in group:
-                    need(
-                        isinstance(p, dict)
-                        and set(p)
-                        <= {
-                            "name",
-                            "in",
-                            "required",
-                            "schema",
-                            "description",
-                            "style",
-                            "explode",
-                            "deprecated",
-                            "example",
-                            "examples",
-                        },
-                        "unsupported parameter",
-                    )
-                    loc, wire = p["in"], p["name"]
-                    need(
-                        loc in ("path", "query", "header", "cookie")
-                        and type(p.get("required", False)) is bool
-                        and (loc != "path" or p.get("required") is True),
-                        "invalid parameter location",
-                    )
-                    need(isinstance(wire, str), "invalid parameter name")
-                    if loc == "header":
-                        wire = wire.lower()
-                    k = (loc, wire)
-                    need(k not in local, "duplicate parameter")
-                    local.add(k)
-                    style = "form" if loc in ("query", "cookie") else "simple"
-                    need(p.get("style", style) == style, "unsupported serialization style")
-                    need("explode" not in p or type(p["explode"]) is bool, "invalid explode")
-                    raw_schema = p["schema"]
-                    need(
-                        not (
-                            loc in ("query", "cookie")
-                            and raw_schema.get("type") == "array"
-                            and p.get("explode", True) is not True
-                        ),
-                        "query arrays require form explode=true",
-                    )
-                    params[k] = {
-                        **raw_schema,
-                        **({OPTIONAL: True} if not p.get("required", False) else {}),
-                    }
-            for (loc, wire), schema in sorted(params.items()):
-                add(loc, wire, schema)
-            body = "requestBody" in op
-            media_type = None
-            files = []
-            root = False
-            xml_mapping = None
-            if body:
-                from payload_codecs import media_kind, file_schema
-
-                r = resolve(op["requestBody"])
-                need(r is not impossible, "recursive schema has no feasible bounded body")
-                need(
-                    isinstance(r, dict)
-                    and set(r) <= {"required", "content", "description"}
-                    and r.get("required") is True,
-                    "optional request body unsupported",
-                )
-                need(
-                    isinstance(r["content"], dict) and len(r["content"]) == 1,
-                    "declare one canonical request media type",
-                )
-                media_type, media = next(iter(r["content"].items()))
-                kind = media_kind(media_type)
-                need(
-                    set(media) <= {"schema", "example", "examples", "x-aegis-xml"},
-                    "unsupported request encoding",
-                )
-                schema = media["schema"]
-                if "x-aegis-xml" in media:
-                    from xml_mapping import normalize, META
-
-                    need(kind == "xml", "XML mapping requires XML media type")
-                    xml_mapping = normalize(media["x-aegis-xml"])
-                    # The OpenAPI media schema describes the projected typed arguments.
-                    projected = {
-                        **{k: f["schema"] for k, f in xml_mapping["fields"].items()},
-                        **META,
-                    }
-                    need(
-                        schema_field(schema) == schema_field(to_object(projected)),
-                        "XML media schema must declare exact projected fields",
-                    )
-                    for k, s in projected.items():
-                        add("body", k, s)
-                elif kind == "binary":
-                    need(
-                        schema == {"type": "string", "format": "binary"},
-                        "explicit binary schema required",
-                    )
-                    add("body", "file", file_schema())
-                    files = ["file"]
-                    root = True
-                elif kind == "json" and (
-                    schema.get("type") != "object"
-                    or isinstance(schema.get("additionalProperties"), dict)
-                ):
-                    add("body", "body", schema)
-                    root = True
-                elif kind == "xml" and schema.get("type") != "object":
-                    add("body", "body", schema)
-                    root = True
-                else:
-                    need(
-                        schema.get("type") == "object"
-                        and schema.get("additionalProperties") is False,
-                        "closed body object required",
-                    )
-                    from generic_policy import object_schema
-
-                    if kind == "multipart":
-                        schema = dict(schema)
-                        props = dict(schema.get("properties", {}))
-                        for field, fs in props.items():
-                            if fs == {"type": "string", "format": "binary"}:
-                                props[field] = file_schema()
-                                files.append(field)
-                            elif (
-                                isinstance(fs, dict)
-                                and fs.get("type") == "array"
-                                and fs.get("items") == {"type": "string", "format": "binary"}
-                            ):
-                                need(
-                                    set(fs)
-                                    <= {
-                                        "type",
-                                        "items",
-                                        "minItems",
-                                        "maxItems",
-                                        "description",
-                                        "title",
-                                    },
-                                    "unsupported file array schema",
-                                )
-                                # Repeated multipart fields cannot represent a present empty array.
-                                need(
-                                    fs.get("minItems", 1) >= 1, "file array must have minItems >= 1"
-                                )
-                                props[field] = {
-                                    **fs,
-                                    "minItems": fs.get("minItems", 1),
-                                    "items": file_schema(),
-                                }
-                                files.append(field)
-                        schema["properties"] = props
-                    for wire, field in object_schema(schema).items():
-                        if kind in ("form", "multipart") and wire not in files:
-                            need(
-                                field["type"] in ("integer", "number", "boolean", "string")
-                                or kind == "form"
-                                and field["type"] == "array"
-                                and field["items"]["type"]
-                                in ("integer", "number", "boolean", "string"),
-                                "unsupported form field",
-                            )
-                            need(not field.get("nullable"), "nullable form field unsupported")
-                        add("body", wire, field)
-            if media_type and media_kind(media_type) == "xml" and xml_mapping is None:
-                from payload_codecs import validate_xml_schema
-
-                for f in fields.values():
-                    if f["in"] == "body":
-                        validate_xml_schema(f["schema"])
-            c = contract(
-                method,
-                path,
-                fields,
-                body,
-                media=media_type,
-                files=files,
-                root=root,
-                xml_mapping=xml_mapping,
-            )
-            desc = op.get("description", op.get("summary", ""))
-            need(isinstance(desc, str) and len(desc) <= 3000, "invalid description")
-            tools[name] = {
-                "description": f"HTTP {method} {backend}{path}\n" + desc,
-                "inputSchema": to_object({k: f["schema"] for k, f in fields.items()}),
-            }
-            contracts[name] = c
+        _compile_path(references, backend, path, item, tools, contracts)
     raw = {
         "tools": tools,
         "contextSchema": context
@@ -636,6 +352,393 @@ def compile_contracts(doc, backend, context=None):
     load_registry(raw)
     validate_routes([(c["method"], c["path"]) for c in contracts.values()])
     return raw, contracts
+
+
+def _checked_document(doc, backend):
+    need(
+        isinstance(doc, dict) and doc.get("openapi") in _OPENAPI_VERSIONS,
+        "unsupported OpenAPI",
+    )
+    if doc["openapi"].startswith("3.0"):
+        doc = normalize_30(doc)
+    need(set(doc) <= _DOCUMENT_KEYS, "unsupported document feature")
+    need(
+        not doc.get("security"),
+        "per-operation security schemes unsupported; use trusted target credential",
+    )
+    if "servers" in doc:
+        need(doc["servers"] == [{"url": backend}], "server override")
+    return doc
+
+
+# Marks a recursive schema branch cut off at the expansion bound.
+_IMPOSSIBLE = object()
+
+
+class _References:
+    """Bounded expansion of local $ref, sharing one node budget per document.
+
+    The per-shape walkers are generators that yield each child to be resolved,
+    so a nesting level costs one stack frame: deep documents are still rejected
+    by validation (ValueError), not by RecursionError.
+    """
+
+    def __init__(self, doc):
+        from aegis_limits import MAX_RECURSIVE_EXPANSIONS, MAX_REFERENCE_NODES
+
+        self.doc = doc
+        self.visited = 0
+        self.max_expansions = MAX_RECURSIVE_EXPANSIONS
+        self.max_nodes = MAX_REFERENCE_NODES
+
+    def resolve(self, value, stack=()):
+        """Inline every reference in value; _IMPOSSIBLE if nothing finite satisfies it."""
+        self.visited += 1
+        need(self.visited <= self.max_nodes, "reference expansion budget exceeded")
+        if isinstance(value, dict) and "$ref" in value:
+            target = self.follow(value, stack)
+            return _IMPOSSIBLE if target is _IMPOSSIBLE else self.resolve(*target)
+        if not isinstance(value, (dict, list)):
+            return value
+        walk = _walker(value)
+        resolved = None
+        try:
+            while True:
+                resolved = self.resolve(walk.send(resolved), stack)
+        except StopIteration as done:
+            return done.value
+
+    def follow(self, value, stack):
+        """(target, extended stack) of a reference, or _IMPOSSIBLE at the recursion bound."""
+        ref = value["$ref"]
+        need(
+            set(value) == {"$ref"}
+            and isinstance(ref, str)
+            and ref.startswith("#/components/")
+            and len(stack) < _MAX_REFERENCE_DEPTH,
+            "unsupported reference",
+        )
+        if ref in stack:
+            need(ref.startswith("#/components/schemas/"), "recursive nonschema reference")
+            if stack.count(ref) >= self.max_expansions:
+                return _IMPOSSIBLE
+        cur = self.doc
+        for part in ref[2:].split("/"):
+            key = part.replace("~1", "/").replace("~0", "~")
+            need(isinstance(cur, dict) and key in cur, "unresolved local reference")
+            cur = cur[key]
+        return cur, stack + (ref,)
+
+
+def _walker(value):
+    if isinstance(value, list):
+        return _walk_list(value)
+    if value.get("type") == "object" and isinstance(value.get("properties"), dict):
+        return _walk_object_schema(value)
+    if value.get("type") == "array" and "items" in value:
+        return _walk_array_schema(value)
+    return _walk_mapping(value)
+
+
+def _walk_mapping(value):
+    result = {}
+    for k, v in value.items():
+        r = yield v
+        if r is _IMPOSSIBLE:
+            return _IMPOSSIBLE
+        result[k] = r
+    return result
+
+
+def _walk_list(value):
+    out = []
+    for v in value:
+        out.append((yield v))
+    return _IMPOSSIBLE if any(v is _IMPOSSIBLE for v in out) else out
+
+
+def _walk_object_schema(value):
+    # At the bound, only closed optional properties may disappear.
+    # Required recursive children make the enclosing branch impossible.
+    result = {}
+    props = {}
+    for k, v in value["properties"].items():
+        r = yield v
+        if r is not _IMPOSSIBLE:
+            props[k] = r
+            continue
+        need(value.get("additionalProperties") is False, "recursive cutoff requires closed object")
+        if k in value.get("required", []):
+            return _IMPOSSIBLE
+    for k, v in value.items():
+        if k == "properties":
+            continue
+        r = yield v
+        if r is _IMPOSSIBLE:
+            return _IMPOSSIBLE
+        result[k] = r
+    result["properties"] = props
+    return result
+
+
+def _walk_array_schema(value):
+    item = yield value["items"]
+    if item is _IMPOSSIBLE:
+        # An array that may be empty survives the cutoff as "always empty".
+        if value.get("minItems", 0) > 0:
+            return _IMPOSSIBLE
+        out = {}
+        for k, v in value.items():
+            if k != "items":
+                out[k] = yield v
+        if any(v is _IMPOSSIBLE for v in out.values()):
+            return _IMPOSSIBLE
+        return {**out, "items": {"type": "string"}, "maxItems": 0}
+    result = {}
+    for k, v in value.items():
+        r = item if k == "items" else (yield v)
+        if r is _IMPOSSIBLE:
+            return _IMPOSSIBLE
+        result[k] = r
+    return result
+
+
+def _compile_path(references, backend, path, item, tools, contracts):
+    segments(path, True)
+    need(
+        isinstance(item, dict) and set(item) <= _PATH_ITEM_KEYS,
+        "unsupported path item",
+    )
+    inherited = references.resolve(item.get("parameters", []))
+    need(isinstance(inherited, list), "invalid path parameters")
+    for m, op in item.items():
+        if m.upper() not in METHODS:
+            continue
+        need(isinstance(op, dict) and set(op) <= _OPERATION_KEYS, "unsupported operation feature")
+        need(not op.get("security"), "per-operation security unsupported")
+        method = m.upper()
+        name = op.get("operationId")
+        need(
+            isinstance(name, str) and NAME.fullmatch(name) and name not in tools,
+            "invalid or duplicate operationId",
+        )
+        c = _operation_contract(references, method, path, op, inherited)
+        desc = op.get("description", op.get("summary", ""))
+        need(isinstance(desc, str) and len(desc) <= _MAX_DESCRIPTION_CHARS, "invalid description")
+        tools[name] = {
+            "description": f"HTTP {method} {backend}{path}\n" + desc,
+            "inputSchema": to_object({k: f["schema"] for k, f in c["fields"].items()}),
+        }
+        contracts[name] = c
+
+
+def _operation_contract(references, method, path, op, inherited):
+    fields = {}
+    own = references.resolve(op.get("parameters", []))
+    for (loc, wire), schema in sorted(_parameters((inherited, own)).items()):
+        _add_field(fields, loc, wire, schema)
+    body = "requestBody" in op
+    media_type, files, root, xml_mapping = None, [], False, None
+    if body:
+        media_type, files, root, xml_mapping = _request_body(references, op["requestBody"], fields)
+    if media_type:
+        _check_unmapped_xml(media_type, xml_mapping, fields)
+    return contract(
+        method,
+        path,
+        fields,
+        body,
+        media=media_type,
+        files=files,
+        root=root,
+        xml_mapping=xml_mapping,
+    )
+
+
+def _add_field(fields, loc, wire, schema):
+    alias = wire.replace("-", "_") if loc == "header" else wire
+    need(
+        isinstance(alias, str) and FIELD.fullmatch(alias) and alias not in fields,
+        "parameter name collision",
+    )
+    fields[alias] = {"in": loc, "name": wire, "schema": schema_field(schema)}
+
+
+def _parameters(groups):
+    """Merge path-level then operation-level parameters; the latter override."""
+    params = {}
+    for group in groups:
+        need(isinstance(group, list), "invalid parameters")
+        local = set()
+        for p in group:
+            key, schema = _parameter(p, local)
+            params[key] = schema
+    return params
+
+
+def _parameter(p, local):
+    """((location, wire name), schema) of one parameter object."""
+    need(isinstance(p, dict) and set(p) <= _PARAMETER_KEYS, "unsupported parameter")
+    loc, wire = p["in"], p["name"]
+    need(
+        loc in ("path", "query", "header", "cookie")
+        and type(p.get("required", False)) is bool
+        and (loc != "path" or p.get("required") is True),
+        "invalid parameter location",
+    )
+    need(isinstance(wire, str), "invalid parameter name")
+    if loc == "header":
+        wire = wire.lower()
+    key = (loc, wire)
+    need(key not in local, "duplicate parameter")
+    local.add(key)
+    style = "form" if loc in ("query", "cookie") else "simple"
+    need(p.get("style", style) == style, "unsupported serialization style")
+    need("explode" not in p or type(p["explode"]) is bool, "invalid explode")
+    schema = p["schema"]
+    need(
+        not (
+            loc in ("query", "cookie")
+            and schema.get("type") == "array"
+            and p.get("explode", True) is not True
+        ),
+        "query arrays require form explode=true",
+    )
+    return key, {**schema, **({OPTIONAL: True} if not p.get("required", False) else {})}
+
+
+def _request_media(references, request_body):
+    """The single (media type, media object) of a required request body."""
+    r = references.resolve(request_body)
+    need(r is not _IMPOSSIBLE, "recursive schema has no feasible bounded body")
+    need(
+        isinstance(r, dict)
+        and set(r) <= {"required", "content", "description"}
+        and r.get("required") is True,
+        "optional request body unsupported",
+    )
+    need(
+        isinstance(r["content"], dict) and len(r["content"]) == 1,
+        "declare one canonical request media type",
+    )
+    return next(iter(r["content"].items()))
+
+
+def _request_body(references, request_body, fields):
+    """Add the body fields; return (media type, file fields, root flag, XML mapping)."""
+    from payload_codecs import media_kind, file_schema
+
+    media_type, media = _request_media(references, request_body)
+    kind = media_kind(media_type)
+    need(
+        set(media) <= {"schema", "example", "examples", "x-aegis-xml"},
+        "unsupported request encoding",
+    )
+    schema = media["schema"]
+    if "x-aegis-xml" in media:
+        mapping = _add_xml_fields(fields, kind, media["x-aegis-xml"], schema)
+        return media_type, [], False, mapping
+    if kind == "binary":
+        need(schema == _BINARY_SCHEMA, "explicit binary schema required")
+        _add_field(fields, "body", "file", file_schema())
+        return media_type, ["file"], True, None
+    if _is_root_body(kind, schema):
+        _add_field(fields, "body", "body", schema)
+        return media_type, [], True, None
+    return media_type, _add_object_fields(fields, kind, schema), False, None
+
+
+def _is_root_body(kind, schema):
+    """A JSON/XML body that is not a fixed-field object is one "body" argument."""
+    if kind == "json":
+        return schema.get("type") != "object" or isinstance(
+            schema.get("additionalProperties"), dict
+        )
+    return kind == "xml" and schema.get("type") != "object"
+
+
+def _add_xml_fields(fields, kind, raw_mapping, schema):
+    from xml_mapping import normalize, META
+
+    need(kind == "xml", "XML mapping requires XML media type")
+    mapping = normalize(raw_mapping)
+    # The OpenAPI media schema describes the projected typed arguments.
+    projected = {**{k: f["schema"] for k, f in mapping["fields"].items()}, **META}
+    need(
+        schema_field(schema) == schema_field(to_object(projected)),
+        "XML media schema must declare exact projected fields",
+    )
+    for name, field_schema in projected.items():
+        _add_field(fields, "body", name, field_schema)
+    return mapping
+
+
+def _add_object_fields(fields, kind, schema):
+    """Flatten a closed object body into one field per property; return file fields."""
+    from generic_policy import object_schema
+
+    need(
+        schema.get("type") == "object" and schema.get("additionalProperties") is False,
+        "closed body object required",
+    )
+    files = []
+    if kind == "multipart":
+        schema, files = _multipart_files(schema)
+    for wire, field in object_schema(schema).items():
+        if kind in ("form", "multipart") and wire not in files:
+            need(
+                field["type"] in SCALAR_TYPES
+                or kind == "form"
+                and field["type"] == "array"
+                and field["items"]["type"] in SCALAR_TYPES,
+                "unsupported form field",
+            )
+            need(not field.get("nullable"), "nullable form field unsupported")
+        _add_field(fields, "body", wire, field)
+    return files
+
+
+def _multipart_files(schema):
+    """Replace binary properties by file-facts schemas; return (schema, file fields)."""
+    schema = dict(schema)
+    props = dict(schema.get("properties", {}))
+    files = []
+    for name, spec in props.items():
+        replacement = _file_property(spec)
+        if replacement is not None:
+            props[name] = replacement
+            files.append(name)
+    schema["properties"] = props
+    return schema, files
+
+
+def _file_property(spec):
+    from payload_codecs import file_schema
+
+    if spec == _BINARY_SCHEMA:
+        return file_schema()
+    if not (
+        isinstance(spec, dict)
+        and spec.get("type") == "array"
+        and spec.get("items") == _BINARY_SCHEMA
+    ):
+        return None
+    need(
+        set(spec) <= {"type", "items", "minItems", "maxItems", "description", "title"},
+        "unsupported file array schema",
+    )
+    # Repeated multipart fields cannot represent a present empty array.
+    need(spec.get("minItems", 1) >= 1, "file array must have minItems >= 1")
+    return {**spec, "minItems": spec.get("minItems", 1), "items": file_schema()}
+
+
+def _check_unmapped_xml(media_type, xml_mapping, fields):
+    from payload_codecs import media_kind, validate_xml_schema
+
+    if media_kind(media_type) == "xml" and xml_mapping is None:
+        for f in fields.values():
+            if f["in"] == "body":
+                validate_xml_schema(f["schema"])
 
 
 def read_contracts(path, backend, context=None):
@@ -661,10 +764,10 @@ def scalar(raw, schema):
         need(raw in ("true", "false"), "invalid boolean")
         value = raw == "true"
     elif kind == "integer":
-        need(re.fullmatch(r"-?(0|[1-9][0-9]{0,18})", raw), "invalid integer")
+        need(re.fullmatch(_INTEGER_TEXT, raw), "invalid integer")
         value = int(raw)
     else:
-        need(re.fullmatch(r"-?(0|[1-9][0-9]{0,18})(\.[0-9]{1,18})?", raw), "invalid number")
+        need(re.fullmatch(_INTEGER_TEXT + r"(\.[0-9]{1,18})?", raw), "invalid number")
         value = float(raw)
     return value
 
@@ -722,6 +825,39 @@ def decode_cookies(raw):
     return out
 
 
+def _is_printable_ascii(text):
+    return all(32 <= ord(ch) < 127 for ch in text)
+
+
+def _wire_value(f, path_values, query, headers, cookies, body):
+    """(present, value) of one bound field; absent is only allowed when optional."""
+    loc, name, s = f["in"], f["name"], f["schema"]
+    if loc == "body":
+        if name not in body and s.get(OPTIONAL):
+            return False, None
+        need(name in body, "missing body field")
+        return True, body[name]
+    if loc == "header":
+        items = headers.get(name.encode("ascii"), [])
+        if not items and s.get(OPTIONAL):
+            return False, None
+        need(len(items) == 1, "missing or duplicate header")
+        value = items[0].decode("ascii", "strict")
+        need(_is_printable_ascii(value), "invalid header value")
+        return True, value
+    if loc == "query":
+        if name not in query and s.get(OPTIONAL):
+            return False, None
+        need(name in query, "missing query parameter")
+        return True, parameter_values(query[name], s)
+    if loc == "cookie":
+        if name not in cookies and s.get(OPTIONAL):
+            return False, None
+        need(name in cookies, "missing cookie parameter")
+        return True, scalar(cookies[name], s)
+    return True, scalar(path_values[name], s)
+
+
 def decode_arguments(c, path_values, query, headers, body):
     validate_contract(c)
     need(len(query) <= MAX_QUERY_BYTES, "query exceeds resource budget")
@@ -735,32 +871,9 @@ def decode_arguments(c, path_values, query, headers, body):
     cookies = decode_cookies(raw_cookies[0].decode("latin-1")) if raw_cookies else {}
     args = {}
     for alias, f in c["fields"].items():
-        loc, name, s = f["in"], f["name"], f["schema"]
-        if loc == "body":
-            if name not in body and s.get(OPTIONAL):
-                continue
-            need(name in body, "missing body field")
-            value = body[name]
-        elif loc == "header":
-            items = headers.get(name.encode("ascii"), [])
-            if not items and s.get(OPTIONAL):
-                continue
-            need(len(items) == 1, "missing or duplicate header")
-            value = items[0].decode("ascii", "strict")
-            need(all(32 <= ord(ch) < 127 for ch in value), "invalid header value")
-        elif loc == "query":
-            if name not in query and s.get(OPTIONAL):
-                continue
-            need(name in query, "missing query parameter")
-            value = parameter_values(query[name], s)
-        elif loc == "cookie":
-            if name not in cookies and s.get(OPTIONAL):
-                continue
-            need(name in cookies, "missing cookie parameter")
-            value = scalar(cookies[name], s)
-        else:
-            value = scalar(path_values[name], s)
-        args[alias] = value
+        present, value = _wire_value(f, path_values, query, headers, cookies, body)
+        if present:
+            args[alias] = value
     validate_values({k: f["schema"] for k, f in c["fields"].items()}, args)
     return args
 
@@ -791,9 +904,7 @@ def encode_arguments(c, args):
             else:
                 query[name] = wire_scalar(value)
         elif loc == "header":
-            need(
-                isinstance(value, str) and all(32 <= ord(ch) < 127 for ch in value), "unsafe header"
-            )
+            need(isinstance(value, str) and _is_printable_ascii(value), "unsafe header")
             headers[name] = value
         elif loc == "cookie":
             raw = wire_scalar(value)

@@ -12,6 +12,13 @@ import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from policy_contract import (
+    MAX_PROVENANCE_FIELDS,
+    MAX_REVOCATION_DELAY_SECONDS,
+    MAX_STEP_UP_SECONDS,
+    WEEKDAY_NAMES,
+)
+
 
 @dataclass(frozen=True)
 class Control:
@@ -20,32 +27,43 @@ class Control:
     source: str
 
 
-def compile_clause(source):
-    s = " ".join(source.strip().split()).replace("\u2019", "'")
+def _to_seconds(amount, unit):
+    seconds = int(amount)
+    return seconds * 60 if unit.startswith("minute") else seconds
 
-    def control(kind, **params):
-        return Control(kind, params, source)
 
+# Each parser takes a whitespace-normalized clause and returns (kind, params),
+# or None when the clause is not its shape. A recognized shape with an invalid
+# body raises instead of falling through.
+
+
+def _step_up_clause(s):
     m = re.fullmatch(
         r"Agents(?: serving [a-z ]+)? must not call (?:the )?`([a-z_]+)`(?: tool)? "
         r"unless the session has completed step-up authentication within the last "
         r"(\d+) (minutes?|seconds?)\.",
         s,
     )
-    if m:
-        amount = int(m[2])
-        seconds = amount * 60 if m[3].startswith("minute") else amount
-        if 1 <= seconds <= 86400:
-            return control("step_up", tool=m[1], seconds=seconds)
+    if not m:
+        return None
+    seconds = _to_seconds(m[2], m[3])
+    if not 1 <= seconds <= MAX_STEP_UP_SECONDS:
+        return None
+    return "step_up", {"tool": m[1], "seconds": seconds}
 
+
+def _data_route_clause(s):
     m = re.fullmatch(
         r"Customer full ([A-Z]+) must never appear in (?:audit )?logs or in "
         r"messages to (?:the )?`([a-z_]+)` agent\.",
         s,
     )
-    if m and m[1] == "PAN":
-        return control("data_route", classification=m[1], destinations=["logs", m[2]])
+    if not m or m[1] != "PAN":
+        return None
+    return "data_route", {"classification": m[1], "destinations": ["logs", m[2]]}
 
+
+def _utc_window_clause(s):
     # An explicit, compositional UTC window. Whole-hour bounds match the
     # runtime clock abstraction; unsupported timezones/minutes fail closed.
     m = re.fullmatch(
@@ -53,107 +71,148 @@ def compile_clause(source):
         r" \(UTC ([A-Za-z, ]+) (\d{2}):00-(\d{2}):00\)\.",
         s,
     )
-    if m:
-        day_names = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-        days = [day.strip() for day in m[1].split(",")]
-        start, end = int(m[2]), int(m[3])
-        if (
-            days
-            and len(set(days)) == len(days)
-            and set(days) <= set(day_names)
-            and 0 <= start < end <= 24
-        ):
-            return control(
-                "business_hours",
-                classification="PII",
-                timezone="UTC",
-                weekdays=sorted(day_names.index(day) for day in days),
-                start_hour=start,
-                end_hour=end,
-            )
+    if not m:
+        return None
+    days = [day.strip() for day in m[1].split(",")]
+    start, end = int(m[2]), int(m[3])
+    if not (
+        days
+        and len(set(days)) == len(days)
+        and set(days) <= set(WEEKDAY_NAMES)
+        and 0 <= start < end <= 24
+    ):
         raise ValueError("invalid UTC business-hours window")
+    return "business_hours", {
+        "classification": "PII",
+        "timezone": "UTC",
+        "weekdays": sorted(WEEKDAY_NAMES.index(day) for day in days),
+        "start_hour": start,
+        "end_hour": end,
+    }
 
+
+def _default_window_clause(s):
+    """The sample's unparameterized window means Monday-Friday 09:00-17:00 UTC."""
     m = re.fullmatch(
         r"Agents must not access fields labeled `([A-Z]+)` outside business hours"
         r"(?: \(define timezone in your IR\)| \(timezone: ([A-Za-z_/]+)\))?\.",
         s,
     )
-    if m:
-        tz = m[2] or "UTC"
-        if tz == "UTC" and m[1] == "PII":
-            return control(
-                "business_hours",
-                classification=m[1],
-                timezone=tz,
-                weekdays=[0, 1, 2, 3, 4],
-                start_hour=9,
-                end_hour=17,
-            )
+    if not m:
+        return None
+    tz = m[2] or "UTC"
+    if tz != "UTC" or m[1] != "PII":
+        return None
+    return "business_hours", {
+        "classification": m[1],
+        "timezone": tz,
+        "weekdays": [0, 1, 2, 3, 4],
+        "start_hour": 9,
+        "end_hour": 17,
+    }
 
-    if re.fullmatch(
+
+def _egress_clause(s):
+    if not re.fullmatch(
         r"No agent may call external(?: \(non-allowlisted\))? APIs without an "
         r"explicit approval flag on the session\.",
         s,
     ):
-        return control(
-            "egress_approval",
-            default="deny_unapproved",
-            allowlist=["api.internal.example"],
-        )
+        return None
+    return "egress_approval", {
+        "default": "deny_unapproved",
+        "allowlist": ["api.internal.example"],
+    }
 
+
+def _session_end_clause(s):
     m = re.fullmatch(
         r"An agent's elevated tool access must be revoked within (\d+) "
         r"(seconds?|minutes?) of session end\.",
         s,
     )
-    if m:
-        amount = int(m[1])
-        seconds = amount * 60 if m[2].startswith("minute") else amount
-        if 0 < seconds <= 3600:
-            return control(
-                "session_end",
-                maximum_delay_seconds=seconds,
-                enforced_delay_seconds=0,
-            )
+    if not m:
+        return None
+    seconds = _to_seconds(m[1], m[2])
+    if not 0 < seconds <= MAX_REVOCATION_DELAY_SECONDS:
+        return None
+    # The runtime revokes immediately, which satisfies any permitted delay.
+    return "session_end", {"maximum_delay_seconds": seconds, "enforced_delay_seconds": 0}
 
+
+def _mutating_approval_clause(s):
     m = re.fullmatch(
         r"(.+), and any tool that mutates customer records require an explicit "
         r"human approval token on the session before execution\.",
         s,
     )
-    if m:
-        tools = re.findall(r"`([a-z_]+)`", m[1])
-        if tools and m[1] == ", ".join("`" + tool + "`" for tool in tools):
-            return control("human_approval", tools=tools, mutates=True)
+    if not m:
+        return None
+    tools = re.findall(r"`([a-z_]+)`", m[1])
+    if not tools or m[1] != ", ".join("`" + tool + "`" for tool in tools):
+        return None
+    return "human_approval", {"tools": tools, "mutates": True}
 
+
+def _tool_approval_clause(s):
     m = re.fullmatch(
         r"The `([a-z_]+)` tool requires explicit human approval before execution\.",
         s,
     )
-    if m:
-        return control("human_approval", tools=[m[1]], mutates=False)
+    if not m:
+        return None
+    return "human_approval", {"tools": [m[1]], "mutates": False}
 
+
+def _provenance_clause(s):
     m = re.fullmatch(
         r"A new skill or tool must not be enabled until a reviewer has recorded "
         r"provenance \(([^()]+)\)\."
         r"(?: Unreviewed installs fail closed\.)?",
         s,
     )
-    if m:
-        fields = [field.strip().replace(" ", "_") for field in m[1].split(",")]
-        if (
-            1 <= len(fields) <= 16
-            and len(set(fields)) == len(fields)
-            and not {"action", "skill"} & set(fields)
-            and all(re.fullmatch(r"[a-z][a-z0-9_]{0,47}", field) for field in fields)
-        ):
-            return control("provenance", required=fields)
+    if not m:
+        return None
+    fields = [field.strip().replace(" ", "_") for field in m[1].split(",")]
+    if not (
+        1 <= len(fields) <= MAX_PROVENANCE_FIELDS
+        and len(set(fields)) == len(fields)
+        and not {"action", "skill"} & set(fields)
+        and all(re.fullmatch(r"[a-z][a-z0-9_]{0,47}", field) for field in fields)
+    ):
         raise ValueError("invalid or ambiguous provenance field list")
+    return "provenance", {"required": fields}
 
+
+def _tool_clause(s):
     m = re.fullmatch(r"Agents (may|must never) call (?:the )?`([a-z_]+)`(?: tool)?\.", s)
-    if m:
-        return control("tool_allow" if m[1] == "may" else "tool_deny", tool=m[2])
+    if not m:
+        return None
+    return ("tool_allow" if m[1] == "may" else "tool_deny"), {"tool": m[2]}
 
+
+# Order is significant: the first parser that accepts a clause wins.
+_CLAUSE_PARSERS = (
+    _step_up_clause,
+    _data_route_clause,
+    _utc_window_clause,
+    _default_window_clause,
+    _egress_clause,
+    _session_end_clause,
+    _mutating_approval_clause,
+    _tool_approval_clause,
+    _provenance_clause,
+    _tool_clause,
+)
+
+
+def compile_clause(source):
+    s = " ".join(source.strip().split()).replace("\u2019", "'")
+    for parse in _CLAUSE_PARSERS:
+        parsed = parse(s)
+        if parsed is not None:
+            kind, params = parsed
+            return Control(kind, params, source)
     raise ValueError("unsupported or ambiguous clause: " + s)
 
 

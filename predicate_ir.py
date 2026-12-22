@@ -21,11 +21,11 @@ def A(*args):
     return ("and", *args)
 
 
-def O(*args):
+def O(*args):  # noqa: E743 (public one-letter constructor)
     return ("or", *args)
 
 
-def I(a, b):
+def I(a, b):  # noqa: E743 (public one-letter constructor)
     return O(N(a), b)
 
 
@@ -61,9 +61,7 @@ def governed_tools(ir, tools):
     for rule in ir["controls"]:
         kind = rule["kind"]
         params = rule["params"]
-        if kind == "tool_allow":
-            governed.add(params["tool"])
-        elif kind == "step_up":
+        if kind in ("tool_allow", "step_up"):
             governed.add(params["tool"])
         elif kind == "human_approval":
             governed.update(params["tools"])
@@ -80,89 +78,81 @@ def governed_tools(ir, tools):
     return governed
 
 
-def lower(ir, tools):
-    tool = V("tool")
-    classification = V("classification")
-    checks = [("unknown_tool", member(tool, tools))]
-    approval = []
-
+def _grant_checks(ir, tools):
     explicit = [r["params"]["tool"] for r in ir["controls"] if r["kind"] == "tool_allow"]
     if ir.get("default_deny"):
-        checks.append(("explicit_grant_required", member(tool, explicit)))
-    elif explicit:
+        return [("explicit_grant_required", member(V("tool"), explicit))]
+    if explicit:
         # Legacy: explicit permits do not shadow other governed tools.
-        checks.append(("tool_allow", member(tool, sorted(governed_tools(ir, tools)))))
+        return [("tool_allow", member(V("tool"), sorted(governed_tools(ir, tools))))]
+    return []
 
+
+def _session_end_check(params):
+    max_delay = params["maximum_delay_seconds"]
+    within_grace = A(
+        N(V("elevated")),
+        L(0, V("revocation_delay")),
+        L(V("revocation_delay"), max_delay),
+    )
+    return ("session_end", I(V("ended"), within_grace))
+
+
+def _control_condition(kind, params):
+    """Condition a non-approval control imposes on every request."""
+    tool = V("tool")
+    classification = V("classification")
+    if kind == "tool_deny":
+        return N(E(tool, params["tool"]))
+    if kind == "step_up":
+        fresh = A(V("step_exists"), L(0, V("age")), L(V("age"), params["seconds"]))
+        return I(E(tool, params["tool"]), fresh)
+    if kind == "data_route":
+        allowed_routes = [d for d in ("payments",) if d not in params["destinations"]]
+        return I(
+            E(classification, params["classification"]),
+            member(V("destination"), allowed_routes),
+        )
+    if kind == "business_hours":
+        if params["timezone"] != "UTC":
+            raise ValueError("unsupported timezone")
+        open_now = A(
+            member(V("weekday"), params["weekdays"]),
+            L(params["start_hour"], V("hour")),
+            N(L(params["end_hour"], V("hour"))),
+        )
+        return I(E(classification, params["classification"]), open_now)
+    # provenance
+    return I(E(tool, "install_skill"), V("reviewed"))
+
+
+def _approval_trigger(kind, params):
+    """Condition under which an approval control demands human approval."""
+    tool = V("tool")
+    if kind == "egress_approval":
+        return A(E(tool, "external_api"), N(member(V("host"), params["allowlist"])))
+    return O(member(tool, params["tools"]), A(params["mutates"], V("mutates")))
+
+
+def lower(ir, tools):
+    """Compile policy IR to (ordered labelled checks, approval-required predicate)."""
+    checks = [("unknown_tool", member(V("tool"), tools))]
+    checks.extend(_grant_checks(ir, tools))
     # Session end takes priority for clear denial evidence and honors max delay bound.
-    for rule in ir["controls"]:
-        if rule["kind"] == "session_end":
-            max_delay = rule["params"]["maximum_delay_seconds"]
-            checks.append(
-                (
-                    "session_end",
-                    I(
-                        V("ended"),
-                        A(
-                            N(V("elevated")),
-                            L(0, V("revocation_delay")),
-                            L(V("revocation_delay"), max_delay),
-                        ),
-                    ),
-                )
-            )
+    checks.extend(
+        _session_end_check(rule["params"])
+        for rule in ir["controls"]
+        if rule["kind"] == "session_end"
+    )
 
+    approval = []
     for rule in ir["controls"]:
         kind = rule["kind"]
         params = rule["params"]
-        if kind == "tool_deny":
-            checks.append((kind, N(E(tool, params["tool"]))))
-        elif kind == "step_up":
-            checks.append(
-                (
-                    kind,
-                    I(
-                        E(tool, params["tool"]),
-                        A(
-                            V("step_exists"),
-                            L(0, V("age")),
-                            L(V("age"), params["seconds"]),
-                        ),
-                    ),
-                )
-            )
-        elif kind == "data_route":
-            allowed_routes = [d for d in ("payments",) if d not in params["destinations"]]
-            checks.append(
-                (
-                    kind,
-                    I(
-                        E(classification, params["classification"]),
-                        member(V("destination"), allowed_routes),
-                    ),
-                )
-            )
-        elif kind == "business_hours":
-            if params["timezone"] != "UTC":
-                raise ValueError("unsupported timezone")
-            checks.append(
-                (
-                    kind,
-                    I(
-                        E(classification, params["classification"]),
-                        A(
-                            member(V("weekday"), params["weekdays"]),
-                            L(params["start_hour"], V("hour")),
-                            N(L(params["end_hour"], V("hour"))),
-                        ),
-                    ),
-                )
-            )
-        elif kind == "egress_approval":
-            approval.append(A(E(tool, "external_api"), N(member(V("host"), params["allowlist"]))))
-        elif kind == "human_approval":
-            approval.append(O(member(tool, params["tools"]), A(params["mutates"], V("mutates"))))
-        elif kind == "provenance":
-            checks.append((kind, I(E(tool, "install_skill"), V("reviewed"))))
+        if kind in ("egress_approval", "human_approval"):
+            approval.append(_approval_trigger(kind, params))
+        elif kind in ("tool_deny", "step_up", "data_route", "business_hours", "provenance"):
+            checks.append((kind, _control_condition(kind, params)))
         elif kind not in ("session_end", "tool_allow"):
             raise ValueError("unsupported control")
 

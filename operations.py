@@ -10,7 +10,9 @@ from contextlib import closing, contextmanager
 from action_registry import canonical
 from aegis_limits import MAX_PENDING_REQUESTS, MAX_REVIEW_BYTES
 from generic_policy import need, strict_json
-from request_authority import Authority, fingerprint
+from request_authority import MAX_APPROVAL_TTL_SECONDS, Authority, fingerprint
+
+REVIEW_WINDOW_SECONDS = 300
 
 
 class Operations(Authority):
@@ -157,7 +159,17 @@ class Operations(Authority):
                 db.execute(
                     """INSERT INTO pending_requests(id,fingerprint,subject,version,action,args,created,expires,state,reviewer,ticket,review_context)
                     VALUES(?,?,?,?,?,?,?,?, 'pending',NULL,NULL,?)""",
-                    (rid, key, subject, version, action, raw, now, now + 300, ctx),
+                    (
+                        rid,
+                        key,
+                        subject,
+                        version,
+                        action,
+                        raw,
+                        now,
+                        now + REVIEW_WINDOW_SECONDS,
+                        ctx,
+                    ),
                 )
                 return rid
 
@@ -189,7 +201,7 @@ class Operations(Authority):
             type(approve) is bool
             and type(version) is int
             and type(ttl) is int
-            and 1 <= ttl <= 300
+            and 1 <= ttl <= MAX_APPROVAL_TTL_SECONDS
             and isinstance(rid, str)
             and len(rid) == 32
             and isinstance(actor, str)

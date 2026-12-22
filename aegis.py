@@ -13,6 +13,11 @@ from generic_policy import need, read_registry, load_registry, strict_json
 
 ROOT = Path(__file__).resolve().parent
 VERSION = "0.9.0-rc1"
+STUDIO_PORT = 8765
+GATEWAY_PORT = 8766
+DISCOVERY_TIMEOUT_SECONDS = 30
+CALL_TIMEOUT_SECONDS = 25
+MAX_PRINCIPAL_CHARS = 128
 
 
 def write_private(path, text):
@@ -33,6 +38,11 @@ def workspace(path):
         "invalid workspace configuration",
     )
     return p, cfg
+
+
+def _is_principal(name):
+    # Principals must work as HTTP Basic user names, which cannot contain ":".
+    return 0 < len(name) <= MAX_PRINCIPAL_CHARS and ":" not in name
 
 
 def env_for(keys):
@@ -62,8 +72,8 @@ async def initialize(args):
     p = args.workspace.expanduser().resolve()
     cmd = args.command[1:] if args.command and args.command[0] == "--" else args.command
     need(bool(args.demo) != bool(cmd), "choose --demo or an explicit trusted MCP command")
-    need(0 < len(args.subject) <= 128 and ":" not in args.subject, "invalid subject")
-    need(0 < len(args.author) <= 128 and ":" not in args.author, "invalid operator name")
+    need(_is_principal(args.subject), "invalid subject")
+    need(_is_principal(args.author), "invalid operator name")
     need(not p.exists(), "workspace must be a new directory")
     p.mkdir(mode=0o700, parents=True)
     for name in ("author", "gateway", "policy", "runtime"):
@@ -76,7 +86,8 @@ async def initialize(args):
         ]
     env = env_for((*BASE_ENV, *args.upstream_env))
     catalog = await asyncio.wait_for(
-        discover(StdioServerParameters(command=cmd[0], args=cmd[1:], env=env)), timeout=30
+        discover(StdioServerParameters(command=cmd[0], args=cmd[1:], env=env)),
+        timeout=DISCOVERY_TIMEOUT_SECONDS,
     )
     registry = {
         "tools": catalog,
@@ -267,7 +278,9 @@ async def call(p, cfg, args):
     values = strict_json(args.args)
     need(isinstance(values, dict), "arguments must be JSON object")
     async with httpx.AsyncClient(
-        headers={"Authorization": "Bearer " + token}, timeout=25, trust_env=False
+        headers={"Authorization": "Bearer " + token},
+        timeout=CALL_TIMEOUT_SECONDS,
+        trust_env=False,
     ) as http:
         async with streamable_http_client(
             "http://127.0.0.1:%d/mcp" % args.port, http_client=http, terminate_on_close=False
@@ -291,15 +304,15 @@ def main():
     init.add_argument("--upstream-env", action="append", default=[])
     init.add_argument("command", nargs=argparse.REMAINDER)
     st = sub.add_parser("studio")
-    st.add_argument("--port", type=int, default=8765)
+    st.add_argument("--port", type=int, default=STUDIO_PORT)
     st.add_argument("--llm", choices=["offline", "auto"], default="offline")
     gw = sub.add_parser("gateway")
-    gw.add_argument("--port", type=int, default=8766)
+    gw.add_argument("--port", type=int, default=GATEWAY_PORT)
     sub.add_parser("doctor")
     c = sub.add_parser("call")
     c.add_argument("action")
     c.add_argument("--args", default="{}")
-    c.add_argument("--port", type=int, default=8766)
+    c.add_argument("--port", type=int, default=GATEWAY_PORT)
     args = parser.parse_args()
     try:
         if args.mode == "init":

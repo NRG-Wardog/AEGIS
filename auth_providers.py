@@ -25,6 +25,21 @@ class Identity:
 CURRENT = contextvars.ContextVar("aegis_identity", default=None)
 SECRET_ENV = re.compile(r"[A-Z_][A-Z0-9_]{0,127}")
 
+MAX_TOKEN_CHARS = 16384
+MAX_NAME_CHARS = 128
+MAX_PROVIDERS = 256
+MAX_JWKS_KEYS = 128
+MAX_AUTH_CONFIG_BYTES = 1024 * 1024
+MAX_JWKS_BYTES = 1024 * 1024
+MAX_VERIFIER_KEY_BYTES = 65536
+MAX_TOKEN_RESPONSE_BYTES = 65536
+MAX_SCOPE_CHARS = 1024
+INTROSPECTION_SECONDS = 5
+TOKEN_REQUEST_SECONDS = 15
+_JWT_KINDS = ("jwt_rs256", "jwt_jwks")
+# Authorization scheme each local verifier accepts; all others take bearer.
+_SCHEMES = {"api_key": b"x-api-key", "basic": b"basic"}
+
 
 def secret_ref(s):
     need(
@@ -50,22 +65,112 @@ def read_secret(s):
         value = os.environ.get(s["token_env"], "")
     else:
         with Path(s["token_file"]).open(encoding="utf-8") as f:
-            value = f.read(16385).strip()
-    need(
-        0 < len(value) <= 16384 and value.isascii() and all(32 < ord(c) < 127 for c in value),
-        "secret missing or invalid",
-    )
+            value = f.read(MAX_TOKEN_CHARS + 1).strip()
+    need(_is_token(value), "secret missing or invalid")
     return value
 
 
+def _is_token(value):
+    """A bounded visible-ASCII credential: safe to place in a header."""
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= MAX_TOKEN_CHARS
+        and value.isascii()
+        and all(32 < ord(c) < 127 for c in value)
+    )
+
+
 def _text(v):
-    return isinstance(v, str) and 0 < len(v) <= 128 and all(32 <= ord(c) < 127 for c in v)
+    return (
+        isinstance(v, str) and 0 < len(v) <= MAX_NAME_CHARS and all(32 <= ord(c) < 127 for c in v)
+    )
+
+
+def _principal_map(value):
+    return (
+        isinstance(value, dict)
+        and value
+        and all(
+            _text(key)
+            and isinstance(principal, dict)
+            and set(principal) == {"subject", "role"}
+            and _text(principal["subject"])
+            and _text(principal["role"])
+            for key, principal in value.items()
+        )
+    )
+
+
+def _check_static_provider(item):
+    kind = item["kind"]
+    required = {"kind", "subject", "role", "secret"} | ({"username"} if kind == "basic" else set())
+    need(
+        set(item) == required and _text(item["subject"]) and _text(item["role"]),
+        "invalid principal",
+    )
+    secret_ref(item["secret"])
+    if kind == "basic":
+        need(_text(item["username"]) and ":" not in item["username"], "invalid basic username")
+
+
+def _check_jwt_provider(item):
+    key_name = "public_key" if item["kind"] == "jwt_rs256" else "jwks_file"
+    need(
+        set(item) == {"kind", "issuer", "audience", key_name, "principals"},
+        "invalid JWT provider",
+    )
+    need(
+        _text(item["issuer"])
+        and _text(item["audience"])
+        and isinstance(item[key_name], str)
+        and Path(item[key_name]).is_absolute(),
+        "invalid JWT verifier",
+    )
+    need(_principal_map(item["principals"]), "invalid JWT principal mapping")
+
+
+def _check_introspection_provider(item):
+    need(
+        set(item)
+        == {"kind", "issuer", "audience", "introspection_url", "client_id", "secret", "principals"},
+        "invalid introspection provider",
+    )
+    need(
+        all(_text(item[x]) for x in ("issuer", "audience", "client_id")),
+        "invalid introspection identity",
+    )
+    url = urlsplit(item["introspection_url"])
+    need(
+        url.scheme == "https"
+        and bool(url.hostname)
+        and not url.username
+        and not url.password
+        and not url.query
+        and not url.fragment
+        and bool(url.path),
+        "HTTPS introspection endpoint required",
+    )
+    secret_ref(item["secret"])
+    need(_principal_map(item["principals"]), "invalid principal mapping")
+
+
+def _check_provider(item):
+    need(isinstance(item, dict), "invalid auth provider")
+    kind = item.get("kind")
+    if kind in ("bearer", "basic", "api_key"):
+        _check_static_provider(item)
+    elif kind in _JWT_KINDS:
+        _check_jwt_provider(item)
+    elif kind == "oauth2_introspection":
+        _check_introspection_provider(item)
+    else:
+        raise ValueError("unsupported authentication provider")
 
 
 def auth_entries(path):
     with Path(path).open(encoding="utf-8") as f:
-        raw = f.read(1024 * 1024 + 1)
-    need(len(raw) <= 1024 * 1024, "authentication configuration too large")
+        raw = f.read(MAX_AUTH_CONFIG_BYTES + 1)
+    need(len(raw) <= MAX_AUTH_CONFIG_BYTES, "authentication configuration too large")
     doc = strict_json(raw)
     need(
         isinstance(doc, dict)
@@ -74,95 +179,12 @@ def auth_entries(path):
         "invalid auth config",
     )
     entries = doc["providers"]
-    need(isinstance(entries, list) and 0 < len(entries) <= 256, "invalid auth provider list")
+    need(
+        isinstance(entries, list) and 0 < len(entries) <= MAX_PROVIDERS,
+        "invalid auth provider list",
+    )
     for item in entries:
-        need(isinstance(item, dict), "invalid auth provider")
-        k = item.get("kind")
-        if k in ("bearer", "basic", "api_key"):
-            required = {"kind", "subject", "role", "secret"} | (
-                {"username"} if k == "basic" else set()
-            )
-            need(
-                set(item) == required and _text(item["subject"]) and _text(item["role"]),
-                "invalid principal",
-            )
-            secret_ref(item["secret"])
-            if k == "basic":
-                need(
-                    _text(item["username"]) and ":" not in item["username"],
-                    "invalid basic username",
-                )
-        elif k in ("jwt_rs256", "jwt_jwks"):
-            key_name = "public_key" if k == "jwt_rs256" else "jwks_file"
-            need(
-                set(item) == {"kind", "issuer", "audience", key_name, "principals"},
-                "invalid JWT provider",
-            )
-            need(
-                _text(item["issuer"])
-                and _text(item["audience"])
-                and isinstance(item[key_name], str)
-                and Path(item[key_name]).is_absolute(),
-                "invalid JWT verifier",
-            )
-            need(
-                isinstance(item["principals"], dict)
-                and item["principals"]
-                and all(
-                    _text(k)
-                    and isinstance(v, dict)
-                    and set(v) == {"subject", "role"}
-                    and _text(v["subject"])
-                    and _text(v["role"])
-                    for k, v in item["principals"].items()
-                ),
-                "invalid JWT principal mapping",
-            )
-        elif k == "oauth2_introspection":
-            need(
-                set(item)
-                == {
-                    "kind",
-                    "issuer",
-                    "audience",
-                    "introspection_url",
-                    "client_id",
-                    "secret",
-                    "principals",
-                },
-                "invalid introspection provider",
-            )
-            need(
-                all(_text(item[x]) for x in ("issuer", "audience", "client_id")),
-                "invalid introspection identity",
-            )
-            u = urlsplit(item["introspection_url"])
-            need(
-                u.scheme == "https"
-                and bool(u.hostname)
-                and not u.username
-                and not u.password
-                and not u.query
-                and not u.fragment
-                and bool(u.path),
-                "HTTPS introspection endpoint required",
-            )
-            secret_ref(item["secret"])
-            need(
-                isinstance(item["principals"], dict)
-                and item["principals"]
-                and all(
-                    _text(k)
-                    and isinstance(v, dict)
-                    and set(v) == {"subject", "role"}
-                    and _text(v["subject"])
-                    and _text(v["role"])
-                    for k, v in item["principals"].items()
-                ),
-                "invalid principal mapping",
-            )
-        else:
-            raise ValueError("unsupported authentication provider")
+        _check_provider(item)
     return entries
 
 
@@ -171,7 +193,7 @@ def _jwt(token, item):
 
     # Reject duplicate JSON fields and untrusted key-location metadata.
     parts = token.split(".")
-    need(len(parts) == 3 and len(token) <= 16384, "invalid JWT")
+    need(len(parts) == 3 and len(token) <= MAX_TOKEN_CHARS, "invalid JWT")
 
     def decode(s):
         need(re.fullmatch(r"[A-Za-z0-9_-]+", s), "invalid JWT encoding")
@@ -187,17 +209,17 @@ def _jwt(token, item):
     )
     if item["kind"] == "jwt_jwks":
         need(
-            isinstance(header.get("kid"), str) and 0 < len(header["kid"]) <= 128,
+            isinstance(header.get("kid"), str) and 0 < len(header["kid"]) <= MAX_NAME_CHARS,
             "JWT key identifier required",
         )
         with Path(item["jwks_file"]).open("rb") as f:
-            raw = f.read(1024 * 1024 + 1)
-        need(len(raw) <= 1024 * 1024, "JWKS size budget")
+            raw = f.read(MAX_JWKS_BYTES + 1)
+        need(len(raw) <= MAX_JWKS_BYTES, "JWKS size budget")
         jwks = strict_json(raw.decode("utf-8"))
         need(
             isinstance(jwks, dict)
             and isinstance(jwks.get("keys"), list)
-            and len(jwks["keys"]) <= 128,
+            and len(jwks["keys"]) <= MAX_JWKS_KEYS,
             "invalid JWKS",
         )
         candidates = [
@@ -215,8 +237,8 @@ def _jwt(token, item):
         key = jwt.PyJWK.from_dict(j, algorithm="RS256").key
     else:
         with Path(item["public_key"]).open("rb") as f:
-            key = f.read(65537)
-        need(len(key) <= 65536, "JWT verifier key too large")
+            key = f.read(MAX_VERIFIER_KEY_BYTES + 1)
+        need(len(key) <= MAX_VERIFIER_KEY_BYTES, "JWT verifier key too large")
     claims = jwt.decode(
         token,
         key,
@@ -237,15 +259,9 @@ def introspect(token, item):
     """RFC7662, fail closed; no redirects, no token in URLs or logs."""
     import httpx
 
-    need(
-        isinstance(token, str)
-        and 0 < len(token) <= 16384
-        and token.isascii()
-        and all(32 < ord(c) < 127 for c in token),
-        "invalid access token",
-    )
+    need(_is_token(token), "invalid access token")
     with httpx.Client(
-        timeout=5,
+        timeout=INTROSPECTION_SECONDS,
         trust_env=False,
         follow_redirects=False,
         auth=httpx.BasicAuth(item["client_id"], read_secret(item["secret"])),
@@ -264,7 +280,7 @@ def introspect(token, item):
             raw = bytearray()
             for chunk in r.iter_bytes():
                 raw.extend(chunk)
-                need(len(raw) <= 65536, "introspection response too large")
+                need(len(raw) <= MAX_TOKEN_RESPONSE_BYTES, "introspection response too large")
     claims = strict_json(raw.decode("utf-8"))
     need(
         isinstance(claims, dict)
@@ -301,6 +317,41 @@ def _scheme(raw):
     return head.lower(), rest
 
 
+def _legacy_identity(scheme, candidate, has_api_key, legacy_token, subject, ip):
+    need(
+        not has_api_key
+        and scheme == b"bearer"
+        and hmac.compare_digest(candidate, legacy_token.encode()),
+        "unauthorized",
+    )
+    return Identity(subject, "agent", "bearer", ip)
+
+
+def _secret_matches(item, candidate):
+    kind = item["kind"]
+    raw = candidate if kind != "basic" else base64.b64decode(candidate, validate=True)
+    expected = read_secret(item["secret"])
+    if kind == "basic":
+        expected = item["username"] + ":" + expected
+    return hmac.compare_digest(raw, expected.encode("ascii"))
+
+
+def _local_match(item, candidate, ip):
+    """The identity this local verifier vouches for, else None."""
+    kind = item["kind"]
+    try:
+        issued = None
+        if kind in _JWT_KINDS:
+            principal, issued = _jwt(candidate.decode("ascii"), item)
+        elif _secret_matches(item, candidate):
+            principal = item
+        else:
+            return None
+        return Identity(principal["subject"], principal["role"], kind, ip, issued)
+    except Exception:
+        return None
+
+
 def authenticate(headers, scope, *, config=None, legacy_token="", legacy_subject="agent"):
     auth = headers.get(b"authorization", [])
     keys = headers.get(b"x-api-key", [])
@@ -310,13 +361,7 @@ def authenticate(headers, scope, *, config=None, legacy_token="", legacy_subject
     if keys:
         scheme, candidate = b"x-api-key", keys[0]
     if config is None:
-        need(
-            not keys
-            and scheme == b"bearer"
-            and hmac.compare_digest(candidate, legacy_token.encode()),
-            "unauthorized",
-        )
-        return Identity(legacy_subject, "agent", "bearer", ip)
+        return _legacy_identity(scheme, candidate, bool(keys), legacy_token, legacy_subject, ip)
     entries = auth_entries(config)
     # Only verifiers compatible with the presented credential run. Remote
     # introspection is attempted at most once, and only after no local
@@ -324,33 +369,12 @@ def authenticate(headers, scope, *, config=None, legacy_token="", legacy_subject
     local, remote = [], []
     for item in entries:
         kind = item["kind"]
-        if kind == "api_key":
-            compatible = scheme == b"x-api-key"
-        elif kind == "basic":
-            compatible = scheme == b"basic"
-        else:
-            compatible = scheme == b"bearer"
-        if not compatible:
+        if scheme != _SCHEMES.get(kind, b"bearer"):
             continue
         (remote if kind == "oauth2_introspection" else local).append(item)
-    matches = []
-    for item in local:
-        kind = item["kind"]
-        try:
-            issued = None
-            if kind in ("jwt_rs256", "jwt_jwks"):
-                principal, issued = _jwt(candidate.decode("ascii"), item)
-            else:
-                raw = candidate if kind != "basic" else base64.b64decode(candidate, validate=True)
-                expected = read_secret(item["secret"])
-                if kind == "basic":
-                    expected = item["username"] + ":" + expected
-                if not hmac.compare_digest(raw, expected.encode("ascii")):
-                    continue
-                principal = item
-            matches.append(Identity(principal["subject"], principal["role"], kind, ip, issued))
-        except Exception:
-            continue
+    matches = [
+        identity for item in local if (identity := _local_match(item, candidate, ip)) is not None
+    ]
     need(len(matches) <= 1, "ambiguous identity")
     if matches:
         return matches[0]
@@ -383,7 +407,7 @@ def validate_backend_auth(a):
             set(a) == {"kind", "token_url", "client_id", "secret", "scope"}
             and _text(a["client_id"])
             and isinstance(a["scope"], str)
-            and len(a["scope"]) <= 1024,
+            and len(a["scope"]) <= MAX_SCOPE_CHARS,
             "invalid OAuth client",
         )
         secret_ref(a["secret"])
@@ -430,8 +454,15 @@ async def backend_options(target):
         return {"auth": httpx.BasicAuth(a["username"], secret)}
     if kind == "api_key":
         return {"headers": {a["header"]: secret}}
+    value = await _client_credentials_token(a, secret)
+    return {"headers": {"Authorization": "Bearer " + value}}
+
+
+async def _client_credentials_token(a, secret):
+    import httpx
+
     async with httpx.AsyncClient(
-        timeout=15,
+        timeout=TOKEN_REQUEST_SECONDS,
         trust_env=False,
         follow_redirects=False,
         auth=httpx.BasicAuth(a["client_id"], secret),
@@ -446,18 +477,12 @@ async def backend_options(target):
             data = bytearray()
             async for chunk in r.aiter_bytes():
                 data.extend(chunk)
-                need(len(data) <= 65536, "OAuth token response too large")
+                need(len(data) <= MAX_TOKEN_RESPONSE_BYTES, "OAuth token response too large")
             token = strict_json(data.decode("utf-8"))
             need(
                 isinstance(token, dict) and str(token.get("token_type", "")).lower() == "bearer",
                 "invalid OAuth response",
             )
             value = token.get("access_token")
-            need(
-                isinstance(value, str)
-                and 0 < len(value) <= 16384
-                and value.isascii()
-                and all(32 < ord(c) < 127 for c in value),
-                "invalid access token",
-            )
-            return {"headers": {"Authorization": "Bearer " + value}}
+            need(_is_token(value), "invalid access token")
+            return value

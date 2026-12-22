@@ -14,6 +14,8 @@ from auth_providers import CURRENT
 from generic_policy import need, strict_json
 from schema_tree import OPTIONAL
 
+MAX_CONTEXT_FILE_BYTES = 1024 * 1024
+
 TYPES = {
     "subject": "string",
     "request_approved": "boolean",
@@ -42,27 +44,27 @@ def kind(name):
     return value if value is not None else TYPES.get(name)
 
 
+def _unique_argument(name, args, types):
+    """The one argument path ending in `name` with an accepted type, else None."""
+    candidates = [
+        key
+        for key, value in args.items()
+        if (key == name or key.rsplit(".", 1)[-1] == name) and type(value) in types
+    ]
+    return candidates[0] if len(candidates) == 1 else None
+
+
 def temporal_argument_fields(fields, args):
     """Aggregate fact keys referenced by the context schema -> argument path."""
     import temporal_facts
 
+    wanted = [(name, (int, float)) for name in temporal_facts.aggregate_fields(fields)]
+    wanted += [(name, (str, int, float)) for name in temporal_facts.resource_fields(fields)]
     out = {}
-    for name in temporal_facts.aggregate_fields(fields):
-        candidates = [
-            key
-            for key, value in args.items()
-            if (key == name or key.rsplit(".", 1)[-1] == name) and type(value) in (int, float)
-        ]
-        if len(candidates) == 1:
-            out[name] = candidates[0]
-    for name in temporal_facts.resource_fields(fields):
-        candidates = [
-            key
-            for key, value in args.items()
-            if (key == name or key.rsplit(".", 1)[-1] == name) and type(value) in (str, int, float)
-        ]
-        if len(candidates) == 1:
-            out[name] = candidates[0]
+    for name, types in wanted:
+        path = _unique_argument(name, args, types)
+        if path is not None:
+            out[name] = path
     return out
 
 
@@ -87,8 +89,8 @@ def external(subject):
         return None
     need(Path(path).is_absolute(), "absolute external context path required")
     with Path(path).open(encoding="utf-8") as f:
-        raw = f.read(1024 * 1024 + 1)
-    need(len(raw) <= 1024 * 1024, "external context exceeds budget")
+        raw = f.read(MAX_CONTEXT_FILE_BYTES + 1)
+    need(len(raw) <= MAX_CONTEXT_FILE_BYTES, "external context exceeds budget")
     doc = strict_json(raw)
     need(
         isinstance(doc, dict)

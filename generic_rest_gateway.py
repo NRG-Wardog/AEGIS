@@ -14,7 +14,7 @@ import httpx
 from mcp.types import Tool, TextContent, CallToolResult
 from starlette.responses import JSONResponse
 from generic_policy import need, strict_json, read_registry, load_registry
-from generic_mcp_gateway import Proxy, Audit, build_server, serve_http
+from generic_mcp_gateway import MAX_SUBJECT_CHARS, Proxy, Audit, build_server, serve_http
 from policy_custody import public_key, HighWater
 from operations import Operations
 from deployment_state import require_runtime
@@ -22,6 +22,8 @@ from audit_chain import read_key
 from rest_registry import read_spec, origin
 
 MAX_BODY = 128 * 1024
+BODY_TOTAL_SECONDS = 30
+BODY_IDLE_SECONDS = 5
 
 
 class RestUpstream:
@@ -102,9 +104,9 @@ class RestIngress:
             data = bytearray()
             # Per-read timeout alone permits an endless trickle. Bound the
             # whole legacy 128 KiB read with a total deadline.
-            async with asyncio.timeout(30):
+            async with asyncio.timeout(BODY_TOTAL_SECONDS):
                 while True:
-                    event = await asyncio.wait_for(receive(), timeout=5)
+                    event = await asyncio.wait_for(receive(), timeout=BODY_IDLE_SECONDS)
                     need(event.get("type") == "http.request", "request disconnected")
                     data.extend(event.get("body", b""))
                     need(len(data) <= length, "body exceeds declared length")
@@ -200,7 +202,7 @@ def main():
     a = p.parse_args()
     a.http_host = "127.0.0.1"
     a.tls_cert = a.tls_key = None
-    need(0 < len(a.subject) <= 128, "invalid trusted subject")
+    need(0 < len(a.subject) <= MAX_SUBJECT_CHARS, "invalid trusted subject")
     paths = [x.resolve() for x in (a.db, a.audit, a.watermark, a.authority_db)]
     need(len(set(paths)) == len(paths), "runtime DB paths must be distinct")
     asyncio.run(run(a))

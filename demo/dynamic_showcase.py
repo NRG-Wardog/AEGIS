@@ -16,24 +16,38 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-import httpx
-from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
-from tests_sandbox.product_harness import Harness, port
-from tests_sandbox.product_cases import require
-from policy_custody import generate, public_key
-from audit_chain import create_key
-from deployment_state import provision_runtime
-from dynamic_connectors import discover_manifest
-from dynamic_catalog import validate_manifest
-from control_catalog import verify_bundle
-from demo.bank_state import snapshot
+import httpx  # noqa: E402
+from mcp import ClientSession  # noqa: E402
+from mcp.client.streamable_http import streamable_http_client  # noqa: E402
+from tests_sandbox.product_harness import Harness, port  # noqa: E402
+from tests_sandbox.product_cases import require  # noqa: E402
+from policy_custody import generate, public_key  # noqa: E402
+from audit_chain import create_key  # noqa: E402
+from deployment_state import provision_runtime  # noqa: E402
+from dynamic_connectors import discover_manifest  # noqa: E402
+from dynamic_catalog import validate_manifest  # noqa: E402
+from control_catalog import verify_bundle  # noqa: E402
+from demo.bank_state import snapshot  # noqa: E402
+from demo.showcase_harness import (  # noqa: E402
+    BALANCES_AFTER_TRANSFER,
+    INTERNAL_EXPORT_ONLY,
+    TRANSFER,
+    bearer,
+    error_text,
+    fresh_workspace,
+    http_bank_command,
+    record,
+    unused_port,
+)
 
 BANK = 'ALLOW bank__export_customer_data only if destination == "internal"\nALLOW bank__wire_transfer only if amount < 5000 and ctx.request_approved == true'
 CRM = '\nALLOW crm__create_ticket only if priority == "normal"'
+AMOUNT_LIMIT = 5000
+NORMAL_TICKET = {"priority": "normal"}
 
 
 def write(path, value):
+    """Replace atomically: a running gateway may read the file at any moment."""
     temp = path.with_suffix(".tmp")
     temp.write_text(json.dumps(value, indent=2), encoding="utf-8")
     temp.replace(path)
@@ -44,81 +58,80 @@ def tickets(path):
         return [r[0] for r in c.execute("SELECT priority FROM tickets ORDER BY rowid")]
 
 
-async def run(a):
-    base = a.workspace.resolve()
-    require(not base.exists(), "choose a fresh workspace")
-    base.mkdir(mode=0o700, parents=True)
-    h = Harness(base)
-    events = []
+def oracle_allows(fixture, crm_enabled):
+    """The expected decision, written independently of the compiler under test."""
+    action, values = fixture["action"], fixture["args"]
+    if action == "bank__export_customer_data":
+        return values["destination"] == "internal"
+    if action == "bank__wire_transfer":
+        return values["amount"] < AMOUNT_LIMIT and fixture["context"]["request_approved"]
+    if action == "crm__create_ticket":
+        return crm_enabled and values["priority"] == "normal"
+    return False
 
-    def emit(step, **info):
-        row = {"step": step, **info}
-        events.append(row)
-        print(json.dumps(row), flush=True)
 
-    def new_port(used):
-        p = port()
-        while p in used:
-            p = port()
-        used.add(p)
-        return p
+async def listed_tools(session):
+    return {t.name for t in (await session.list_tools()).tools}
 
-    used = {h.author_port, h.gateway_port}
-    bank_port, crm_port = new_port(used), new_port(used)
-    bank_token, crm_token = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-    for name, value in (("bank.token", bank_token), ("crm.token", crm_token)):
-        (base / name).write_text(value, encoding="utf-8")
-    spec = base / "bank.openapi.json"
-    spec.write_bytes((ROOT / "demo/http_bank_openapi.json").read_bytes())
-    descriptor = base / "adapters.json"
-    candidate = base / "candidate.json"
-    bank_db = base / "bank.sqlite"
-    crm_db = base / "crm.sqlite"
-    crm_schema = base / "crm.schema.json"
-    write(crm_schema, ["normal", "high"])
-    bank = {
-        "kind": "rest",
-        "origin": "http://127.0.0.1:" + str(bank_port),
-        "spec": str(spec),
-        "token_file": str(base / "bank.token"),
-        "ingress_prefix": "/api",
-    }
-    crm = {
-        "kind": "mcp",
-        "url": "http://127.0.0.1:" + str(crm_port) + "/mcp",
-        "token_file": str(base / "crm.token"),
-    }
-    inventory = {"bank": bank}
 
-    async def discover():
-        write(descriptor, {"format": "aegis-adapters-v1", "targets": inventory})
-        m = await discover_manifest(descriptor, "demo-agent")
-        write(candidate, m)
-        return m
+class Rehearsal:
+    """Files, origins and evidence of one run against a single long-lived gateway."""
 
-    async def publish(m, enable_crm=False):
-        result = await h.api("/api/compile", {"document": BANK + (CRM if enable_crm else "")})
+    def __init__(self, base, harness):
+        self.base = base
+        self.harness = harness
+        self.events = []
+        used = {harness.author_port, harness.gateway_port}
+        bank_port = unused_port(used, port)
+        crm_port = unused_port(used | {bank_port}, port)
+        self.bank_port, self.crm_port = bank_port, crm_port
+        self.bank_token, self.crm_token = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        for name, value in (("bank.token", self.bank_token), ("crm.token", self.crm_token)):
+            (base / name).write_text(value, encoding="utf-8")
+        spec = base / "bank.openapi.json"
+        spec.write_bytes((ROOT / "demo/http_bank_openapi.json").read_bytes())
+        self.descriptor = base / "adapters.json"
+        self.candidate = base / "candidate.json"
+        self.bank_db = base / "bank.sqlite"
+        self.crm_db = base / "crm.sqlite"
+        self.crm_schema = base / "crm.schema.json"
+        write(self.crm_schema, ["normal", "high"])
+        self.bank = {
+            "kind": "rest",
+            "origin": "http://127.0.0.1:" + str(bank_port),
+            "spec": str(spec),
+            "token_file": str(base / "bank.token"),
+            "ingress_prefix": "/api",
+        }
+        self.crm = {
+            "kind": "mcp",
+            "url": "http://127.0.0.1:" + str(crm_port) + "/mcp",
+            "token_file": str(base / "crm.token"),
+        }
+        self.inventory = {"bank": self.bank}
+
+    def emit(self, step, **info):
+        record(self.events, {"step": step, **info})
+
+    async def discover(self):
+        write(self.descriptor, {"format": "aegis-adapters-v1", "targets": self.inventory})
+        manifest = await discover_manifest(self.descriptor, "demo-agent")
+        write(self.candidate, manifest)
+        return manifest
+
+    async def publish(self, manifest, enable_crm=False):
+        harness = self.harness
+        document = BANK + (CRM if enable_crm else "")
+        result = await harness.api("/api/compile", {"document": document})
         require(result["result"]["document_status"] == "ready", "compile failed")
-        require(result["baseline_version"] == h.version, "wrong baseline")
+        require(result["baseline_version"] == harness.version, "wrong baseline")
         expectations = []
-        for e in result["scenarios"]:
-            f = e["fixture"]
-            n = f["action"]
-            values = f["args"]
-            allowed = (
-                values["destination"] == "internal"
-                if n == "bank__export_customer_data"
-                else values["amount"] < 5000 and f["context"]["request_approved"]
-                if n == "bank__wire_transfer"
-                else enable_crm and values["priority"] == "normal"
-                if n == "crm__create_ticket"
-                else False
-            )
-            outcome = "ALLOW" if allowed else "DENY"
-            require(e["outcome"] == outcome, "independent oracle mismatch")
-            expectations.append({"id": e["id"], "outcome": outcome})
+        for scenario in result["scenarios"]:
+            outcome = "ALLOW" if oracle_allows(scenario["fixture"], enable_crm) else "DENY"
+            require(scenario["outcome"] == outcome, "independent oracle mismatch")
+            expectations.append({"id": scenario["id"], "outcome": outcome})
         gates = result.get("catalog_gates")
-        receipt = await h.api(
+        receipt = await harness.api(
             "/api/confirm",
             {
                 "review_token": result["review_token"],
@@ -127,50 +140,50 @@ async def run(a):
                 "acknowledged_expansion": bool(gates and not gates.get("allowed")),
             },
         )
-        h.version += 1
-        require(receipt["policy_version"] == h.version, "wrong activation")
-        bundle = await h.api("/api/control-catalog")
+        harness.version += 1
+        require(receipt["policy_version"] == harness.version, "wrong activation")
+        bundle = await harness.api("/api/control-catalog")
         require(
             verify_bundle(
-                bundle, validate_manifest(m), public_key(base / "public.pem"), recheck=True
+                bundle,
+                validate_manifest(manifest),
+                public_key(self.base / "public.pem"),
+                recheck=True,
             )[0]
-            == h.version,
+            == harness.version,
             "catalog signature mismatch",
         )
-        emit(
+        self.emit(
             "PUBLISHED",
-            version=h.version,
+            version=harness.version,
             changes=result["catalog_changes"],
-            actions=sorted(m["bindings"]),
+            actions=sorted(manifest["bindings"]),
         )
 
-    async def call_http(http, path, args, code):
-        r = await http.post(h.gateway_url + path, json=args)
-        require(r.status_code == code, "HTTP decision mismatch: " + str(r.status_code))
-        emit("HTTP", path=path, status=code, args=args)
-        return r.json()
+    async def call_http(self, http, path, args, code):
+        response = await http.post(self.harness.gateway_url + path, json=args)
+        require(
+            response.status_code == code, "HTTP decision mismatch: " + str(response.status_code)
+        )
+        self.emit("HTTP", path=path, status=code, args=args)
+        return response.json()
 
-    async def call_mcp(session, name, args, allowed):
-        r = await session.call_tool(name, args)
-        require(r.isError is (not allowed), "MCP decision mismatch: " + name)
-        emit("MCP", name=name, args=args, allowed=allowed)
-        return r
+    async def call_mcp(self, session, name, args, allowed):
+        result = await session.call_tool(name, args)
+        require(result.isError is (not allowed), "MCP decision mismatch: " + name)
+        self.emit("MCP", name=name, args=args, allowed=allowed)
+        return result
 
-    try:
-        p = h.spawn(
+    async def start_bank(self):
+        process = self.harness.spawn(
             "bank",
-            [
-                sys.executable,
-                str(ROOT / "demo/http_bank.py"),
-                "--db",
-                str(bank_db),
-                "--port",
-                str(bank_port),
-            ],
-            {"BANK_BACKEND_TOKEN": bank_token},
+            http_bank_command(self.bank_db, self.bank_port),
+            {"BANK_BACKEND_TOKEN": self.bank_token},
         )
-        await h.wait(p, bank["origin"] + "/healthz", {"Authorization": "Bearer " + bank_token})
-        first = await discover()
+        await self.harness.wait(process, self.bank["origin"] + "/healthz", bearer(self.bank_token))
+
+    def provision_authority(self):
+        base = self.base
         generate(base / "private.pem", base / "public.pem")
         create_key(base / "audit.key")
         provision_runtime(
@@ -179,38 +192,43 @@ async def run(a):
             base / "audit.sqlite",
             base / "audit.key",
         )
-        p = h.spawn(
+
+    async def start_studio(self):
+        base, harness = self.base, self.harness
+        process = harness.spawn(
             "studio",
-            [sys.executable, str(ROOT / "chatbot/server.py"), "--port", str(h.author_port)],
+            [sys.executable, str(ROOT / "chatbot/server.py"), "--port", str(harness.author_port)],
             {
-                "AEGIS_DEPLOYMENT_MANIFEST": str(candidate),
+                "AEGIS_DEPLOYMENT_MANIFEST": str(self.candidate),
                 "POLICY_DB": str(base / "policy.sqlite"),
                 "AEGIS_SIGNING_KEY": str(base / "private.pem"),
                 "AEGIS_AUTHOR_NAME": "operator",
-                "AEGIS_AUTHOR_TOKEN": h.author_token,
+                "AEGIS_AUTHOR_TOKEN": harness.author_token,
                 "AEGIS_AUTHORITY_DB": str(base / "operations.sqlite"),
                 "AEGIS_AUDIT_DB": str(base / "audit.sqlite"),
                 "COMPILER_MODE": "real",
                 "LLM_MODE": "offline",
             },
         )
-        h.http = httpx.AsyncClient(base_url=h.studio_url, auth=h.auth, timeout=90, trust_env=False)
-        await h.wait(
-            p,
-            h.studio_url + "/api/status",
-            {
-                "Authorization": "Basic "
-                + base64.b64encode(("operator:" + h.author_token).encode()).decode()
-            },
+        harness.http = httpx.AsyncClient(
+            base_url=harness.studio_url, auth=harness.auth, timeout=90, trust_env=False
         )
-        await publish(first)
-        gateway = h.spawn(
+        credentials = base64.b64encode(("operator:" + harness.author_token).encode()).decode()
+        await harness.wait(
+            process,
+            harness.studio_url + "/api/status",
+            {"Authorization": "Basic " + credentials},
+        )
+
+    async def start_gateway(self):
+        base, harness = self.base, self.harness
+        gateway = harness.spawn(
             "gateway",
             [
                 sys.executable,
                 str(ROOT / "dynamic_gateway.py"),
                 "--targets",
-                str(descriptor),
+                str(self.descriptor),
                 "--db",
                 str(base / "policy.sqlite"),
                 "--verify-key",
@@ -226,121 +244,133 @@ async def run(a):
                 "--subject",
                 "demo-agent",
                 "--http-port",
-                str(h.gateway_port),
+                str(harness.gateway_port),
             ],
-            {"AEGIS_AGENT_TOKEN": h.agent_token},
+            {"AEGIS_AGENT_TOKEN": harness.agent_token},
         )
-        bearer = {"Authorization": "Bearer " + h.agent_token}
-        await h.wait(gateway, h.gateway_url + "/readyz", bearer)
-        async with httpx.AsyncClient(headers=bearer, timeout=30, trust_env=False) as http:
-            async with streamable_http_client(
-                h.gateway_url + "/mcp", http_client=http, terminate_on_close=False
-            ) as (r, w, _):
-                async with ClientSession(r, w) as session:
-                    await session.initialize()
-                    await call_http(http, "/api/customer-export", {"destination": "external"}, 403)
-                    await call_http(http, "/api/customer-export", {"destination": "internal"}, 200)
-                    transfer = {"recipient_id": "demo-recipient", "amount": 4000}
-                    pending = await call_mcp(session, "bank__wire_transfer", transfer, False)
-                    value = json.loads(pending.content[0].text)
-                    require(
-                        value.get("denied") == "human_approval_required",
-                        "missing approval challenge",
-                    )
-                    await h.approve(value["request_id"])
-                    await call_http(http, "/api/transfers", transfer, 200)
-                    await call_mcp(session, "bank__wire_transfer", transfer, False)
-                    # A second domain and transport is added while the original
-                    # gateway and client session remain running.
-                    p = h.spawn(
-                        "crm",
-                        [
-                            sys.executable,
-                            str(ROOT / "demo/dynamic_crm.py"),
-                            "--db",
-                            str(crm_db),
-                            "--schema",
-                            str(crm_schema),
-                            "--http-port",
-                            str(crm_port),
-                        ],
-                        {"AEGIS_AGENT_TOKEN": crm_token},
-                    )
-                    await h.wait(
-                        p,
-                        crm["url"].removesuffix("/mcp") + "/healthz",
-                        {"Authorization": "Bearer " + crm_token},
-                    )
-                    inventory["crm"] = crm
-                    second = await discover()
-                    require(
-                        "crm__create_ticket"
-                        not in {t.name for t in (await session.list_tools()).tools},
-                        "unpublished action leaked",
-                    )
-                    await call_http(http, "/api/crm/create_ticket", {"priority": "normal"}, 400)
-                    await publish(second)
-                    require(
-                        "crm__create_ticket"
-                        in {t.name for t in (await session.list_tools()).tools},
-                        "new action not discovered",
-                    )
-                    await call_mcp(session, "crm__create_ticket", {"priority": "normal"}, False)
-                    require(tickets(crm_db) == [], "default deny bypass")
-                    await publish(second, True)
-                    await call_http(http, "/api/crm/create_ticket", {"priority": "high"}, 403)
-                    await call_mcp(session, "crm__create_ticket", {"priority": "normal"}, True)
-                    # Live MCP schema drift must deny even an unchanged,
-                    # formerly valid request before a new signed publication.
-                    write(crm_schema, ["normal", "urgent"])
-                    await call_http(http, "/api/crm/create_ticket", {"priority": "normal"}, 503)
-                    third = await discover()
-                    await publish(third, True)
-                    await call_http(http, "/api/crm/create_ticket", {"priority": "normal"}, 200)
-                    del inventory["crm"]
-                    fourth = await discover()
-                    await call_http(http, "/api/crm/create_ticket", {"priority": "normal"}, 503)
-                    await publish(fourth)
-                    require(
-                        "crm__create_ticket"
-                        not in {t.name for t in (await session.list_tools()).tools},
-                        "removed action remains visible",
-                    )
-                    await call_http(http, "/api/customer-export", {"destination": "external"}, 403)
-        state = snapshot(bank_db)
-        require(
-            state["accounts"] == {"bank-demo": 16000, "demo-recipient": 4000},
-            "unexpected bank balances",
+        await harness.wait(gateway, harness.gateway_url + "/readyz", bearer(harness.agent_token))
+        return gateway
+
+    async def exercise_bank(self, http, session):
+        await self.call_http(http, "/api/customer-export", {"destination": "external"}, 403)
+        await self.call_http(http, "/api/customer-export", {"destination": "internal"}, 200)
+        pending = await self.call_mcp(session, "bank__wire_transfer", TRANSFER, False)
+        value = json.loads(pending.content[0].text)
+        require(value.get("denied") == "human_approval_required", "missing approval challenge")
+        await self.harness.approve(value["request_id"])
+        await self.call_http(http, "/api/transfers", TRANSFER, 200)
+        await self.call_mcp(session, "bank__wire_transfer", TRANSFER, False)
+
+    async def add_crm(self, http, session):
+        """A second domain and transport arrives while gateway and client stay up."""
+        process = self.harness.spawn(
+            "crm",
+            [
+                sys.executable,
+                str(ROOT / "demo/dynamic_crm.py"),
+                "--db",
+                str(self.crm_db),
+                "--schema",
+                str(self.crm_schema),
+                "--http-port",
+                str(self.crm_port),
+            ],
+            {"AEGIS_AGENT_TOKEN": self.crm_token},
         )
-        require(
-            state["exports"] == [{"destination": "internal", "record_count": 3}],
-            "unexpected export",
+        await self.harness.wait(
+            process,
+            self.crm["url"].removesuffix("/mcp") + "/healthz",
+            bearer(self.crm_token),
         )
+        self.inventory["crm"] = self.crm
+        manifest = await self.discover()
         require(
-            len(state["receipts"]) == 2 and tickets(crm_db) == ["normal", "normal"],
+            "crm__create_ticket" not in await listed_tools(session), "unpublished action leaked"
+        )
+        await self.call_http(http, "/api/crm/create_ticket", NORMAL_TICKET, 400)
+        await self.publish(manifest)
+        require("crm__create_ticket" in await listed_tools(session), "new action not discovered")
+        await self.call_mcp(session, "crm__create_ticket", NORMAL_TICKET, False)
+        require(tickets(self.crm_db) == [], "default deny bypass")
+        await self.publish(manifest, True)
+        await self.call_http(http, "/api/crm/create_ticket", {"priority": "high"}, 403)
+        await self.call_mcp(session, "crm__create_ticket", NORMAL_TICKET, True)
+
+    async def drift_and_remove_crm(self, http, session):
+        # Live MCP schema drift must deny even an unchanged,
+        # formerly valid request before a new signed publication.
+        write(self.crm_schema, ["normal", "urgent"])
+        await self.call_http(http, "/api/crm/create_ticket", NORMAL_TICKET, 503)
+        drifted = await self.discover()
+        await self.publish(drifted, True)
+        await self.call_http(http, "/api/crm/create_ticket", NORMAL_TICKET, 200)
+        del self.inventory["crm"]
+        removed = await self.discover()
+        await self.call_http(http, "/api/crm/create_ticket", NORMAL_TICKET, 503)
+        await self.publish(removed)
+        require(
+            "crm__create_ticket" not in await listed_tools(session),
+            "removed action remains visible",
+        )
+        await self.call_http(http, "/api/customer-export", {"destination": "external"}, 403)
+
+    def check_final_state(self, gateway):
+        state = snapshot(self.bank_db)
+        require(state["accounts"] == BALANCES_AFTER_TRANSFER, "unexpected bank balances")
+        require(state["exports"] == INTERNAL_EXPORT_ONLY, "unexpected export")
+        require(
+            len(state["receipts"]) == 2 and tickets(self.crm_db) == ["normal", "normal"],
             "unexpected downstream receipt",
         )
         require(gateway.poll() is None, "gateway restarted or exited")
-        emit(
+        self.emit(
             "EVIDENCE",
             gateway_pid=gateway.pid,
-            version=h.version,
+            version=self.harness.version,
             bank=state,
-            crm=tickets(crm_db),
-            audit=h.audit(),
+            crm=tickets(self.crm_db),
+            audit=self.harness.audit(),
         )
+
+    async def scenario(self):
+        await self.start_bank()
+        first = await self.discover()
+        self.provision_authority()
+        await self.start_studio()
+        await self.publish(first)
+        gateway = await self.start_gateway()
+        headers = bearer(self.harness.agent_token)
+        async with httpx.AsyncClient(headers=headers, timeout=30, trust_env=False) as http:
+            async with streamable_http_client(
+                self.harness.gateway_url + "/mcp", http_client=http, terminate_on_close=False
+            ) as (r, w, _):
+                async with ClientSession(r, w) as session:
+                    await session.initialize()
+                    await self.exercise_bank(http, session)
+                    await self.add_crm(http, session)
+                    await self.drift_and_remove_crm(http, session)
+        self.check_final_state(gateway)
+
+
+async def run(a):
+    base = fresh_workspace(a.workspace, "choose a fresh workspace", AssertionError)
+    harness = Harness(base)
+    rehearsal = Rehearsal(base, harness)
+    result_path = base / "dynamic-result.json"
+    try:
+        await rehearsal.scenario()
         write(
-            base / "dynamic-result.json",
-            {"status": "PASS", "review": "synthetic oracle", "events": events},
+            result_path,
+            {"status": "PASS", "review": "synthetic oracle", "events": rehearsal.events},
         )
     except Exception as exc:
         write(
-            base / "dynamic-result.json",
-            {"status": "FAIL", "error": type(exc).__name__ + ": " + str(exc), "events": events},
+            result_path,
+            {"status": "FAIL", "error": error_text(exc), "events": rehearsal.events},
         )
         raise
     finally:
-        await h.close()
+        await harness.close()
 
 
 if __name__ == "__main__":

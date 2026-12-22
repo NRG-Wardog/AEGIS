@@ -18,12 +18,15 @@ from contextlib import contextmanager
 from pathlib import Path
 from action_registry import canonical
 from generic_policy import need, strict_json, decide
-from request_authority import fingerprint
+from request_authority import MAX_APPROVAL_TTL_SECONDS, fingerprint
 from policy_custody import public_key
 from dynamic_catalog import validate_manifest
 from control_catalog import verify_bundle
 from aegis_limits import MAX_PENDING_REQUESTS, MAX_REVIEW_BYTES, MAX_CATALOG_BYTES
 import audit_chain
+
+NANOSECONDS = 1_000_000_000
+REVIEW_WINDOW_NS = 300 * NANOSECONDS
 
 DDL = (
     """CREATE TABLE aegis.runtime (
@@ -358,7 +361,7 @@ class PGState:
             rid = uuid.uuid4().hex
             db.execute(
                 """INSERT INTO aegis.pending VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,'pending',NULL,NULL)""",
-                (rid, key, subject, version, action, raw, ctx, t, t + 300_000_000_000),
+                (rid, key, subject, version, action, raw, ctx, t, t + REVIEW_WINDOW_NS),
             )
             return rid
 
@@ -527,7 +530,7 @@ class PGState:
             and isinstance(actor, str)
             and 0 < len(actor) <= 128
             and type(ttl) is int
-            and 1 <= ttl <= 300,
+            and 1 <= ttl <= MAX_APPROVAL_TTL_SECONDS,
             "invalid review",
         )
         with self.transaction() as db:
@@ -563,7 +566,7 @@ class PGState:
                 )
                 db.execute(
                     "INSERT INTO aegis.approvals VALUES(%s,%s,%s,'issued',%s,%s,NULL)",
-                    (ticket, key, version, t, t + ttl * 1_000_000_000),
+                    (ticket, key, version, t, t + ttl * NANOSECONDS),
                 )
             db.execute(
                 "UPDATE aegis.pending SET state=%s,reviewer=%s,ticket=%s,args='{}',context='{}' WHERE id=%s",
@@ -582,7 +585,7 @@ class PGState:
             return {
                 "id": rid,
                 "approved": approve,
-                "expires_ns": t + ttl * 1_000_000_000 if approve else None,
+                "expires_ns": t + ttl * NANOSECONDS if approve else None,
             }
 
     def _append(self, db, event):
@@ -686,7 +689,7 @@ class PGState:
     def recent(self, subject, action, seconds):
         db = self._db.get()
         need(db is not None, "temporal query requires active admission transaction")
-        cutoff = now_ns(db) - seconds * 1_000_000_000
+        cutoff = now_ns(db) - seconds * NANOSECONDS
         if action is None:
             return db.execute(
                 "SELECT COUNT(*) FROM aegis.decisions WHERE subject=%s AND outcome='ALLOW' AND time_ns>=%s",
@@ -700,7 +703,7 @@ class PGState:
     def clock_seconds(self):
         db = self._db.get()
         need(db is not None, "shared clock requires admission")
-        return now_ns(db) / 1_000_000_000
+        return now_ns(db) / NANOSECONDS
 
     CHECKPOINT_FORMAT = "aegis-audit-checkpoint-v1"
 
@@ -808,6 +811,38 @@ def from_env(verify_key, audit_key, watermark=None):
     return PGState(dsn, public_key(verify_key), audit_chain.read_key(audit_key), watermark)
 
 
+def _provision(state):
+    state.provision()
+    return state.status()
+
+
+def _install_file(state, path):
+    with path.open(encoding="utf-8") as f:
+        raw = f.read(MAX_CATALOG_BYTES + 1)
+    need(len(raw) <= MAX_CATALOG_BYTES, "bundle exceeds budget")
+    return {"version": state.install(strict_json(raw))}
+
+
+def _run_command(state, a):
+    """Run the chosen operator subcommand and return its JSON-ready result."""
+    commands = {
+        "init": lambda: _provision(state),
+        "install": lambda: _install_file(state, a.bundle),
+        "status": lambda: state.status(),
+        "pending": lambda: state.pending(),
+        "verify-audit": lambda: state.verify_audit(),
+        "history": lambda: state.history(),
+        "decisions": lambda: state.recent_decisions(),
+        "revoke": lambda: {"revoked": state.revoke(a.ticket)},
+        "checkpoint": lambda: state.write_checkpoint(a.out),
+        "verify-checkpoint": lambda: state.verify_checkpoint(a.path),
+        "review": lambda: state.review(a.id, a.version, a.actor, a.decision == "approve", a.ttl),
+        "pause": lambda: state.set_pause(True, a.expected, a.actor, a.reason),
+        "resume": lambda: state.set_pause(False, a.expected, a.actor, a.reason),
+    }
+    return commands[a.command]()
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--verify-key", required=True, type=Path)
@@ -836,35 +871,7 @@ def main():
         op.add_argument("--reason", required=True)
     a = p.parse_args()
     state = from_env(a.verify_key, a.audit_key)
-    if a.command == "init":
-        state.provision()
-        out = state.status()
-    elif a.command == "install":
-        with a.bundle.open(encoding="utf-8") as f:
-            raw = f.read(MAX_CATALOG_BYTES + 1)
-        need(len(raw) <= MAX_CATALOG_BYTES, "bundle exceeds budget")
-        out = {"version": state.install(strict_json(raw))}
-    elif a.command == "status":
-        out = state.status()
-    elif a.command == "pending":
-        out = state.pending()
-    elif a.command == "verify-audit":
-        out = state.verify_audit()
-    elif a.command == "history":
-        out = state.history()
-    elif a.command == "decisions":
-        out = state.recent_decisions()
-    elif a.command == "revoke":
-        out = {"revoked": state.revoke(a.ticket)}
-    elif a.command == "checkpoint":
-        out = state.write_checkpoint(a.out)
-    elif a.command == "verify-checkpoint":
-        out = state.verify_checkpoint(a.path)
-    elif a.command == "review":
-        out = state.review(a.id, a.version, a.actor, a.decision == "approve", a.ttl)
-    else:
-        out = state.set_pause(a.command == "pause", a.expected, a.actor, a.reason)
-    print(json.dumps(out, ensure_ascii=False))
+    print(json.dumps(_run_command(state, a), ensure_ascii=False))
 
 
 if __name__ == "__main__":

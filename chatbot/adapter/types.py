@@ -112,6 +112,23 @@ def rephrase() -> NeedsInfoResult:
     return needs_info([{"id": "rephrase", "question": REPHRASE_QUESTION}])
 
 
+def choose(options: list[Option], choice: str | None) -> OkResult | AmbiguousResult:
+    """The option the author picked, or all of them when none was picked."""
+    selected = next((o for o in options if o["id"] == choice), None)
+    return ok(selected["ir"], selected["summary"]) if selected else ambiguous(options)
+
+
+# --- reading the author's input --------------------------------------------------
+
+
+def answers_for(answers: list[Answer] | None, rule_id: str) -> dict[str, str]:
+    return {a["id"]: a["value"] for a in answers or [] if a["rule_id"] == rule_id}
+
+
+def choice_for(choices: list[Choice] | None, rule_id: str) -> str | None:
+    return next((c["option_id"] for c in choices or [] if c["rule_id"] == rule_id), None)
+
+
 def is_ready(rules: list[Rule], findings: list[Finding]) -> bool:
     """Section 3: every rule ok and no error finding (an empty policy is never ready)."""
     return (

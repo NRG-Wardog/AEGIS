@@ -14,7 +14,14 @@ from action_registry import canonical, sha
 from aegis_limits import MAX_CATALOG_BYTES
 from generic_policy import need, strict_json, read_registry, validate_rule, decide, render_condition
 from policy_source import partition
-from policy_custody import verify_revision, public_key, active_revision, create_signature_table
+from policy_custody import (
+    active_revision,
+    create_policy_tables,
+    create_signature_table,
+    public_key,
+    set_active_revision,
+    verify_revision,
+)
 from policy_store import active_snapshot
 
 FORMAT = "aegis-control-catalog-v1"
@@ -50,6 +57,26 @@ def view(payload, registry):
         "verification_findings": payload["findings"],
         "review": payload["scenario_review"],
     }
+
+
+def _verify_review(payload, registry):
+    """Every signed scenario was reviewed, and the runtime still decides it that way."""
+    review = payload["scenario_review"]
+    examples, answers = review["examples"], review["expectations"]
+    need(bool(examples), "missing reviewed scenarios")
+    answer_map = {a["id"]: a["outcome"] for a in answers}
+    need(
+        len(answer_map) == len(answers) == len(examples)
+        and set(answer_map) == {e["id"] for e in examples},
+        "invalid review coverage",
+    )
+    for e in examples:
+        f = e["fixture"]
+        allowed, _ = decide(registry, payload["rules"], f["action"], f["args"], f["context"])
+        need(
+            e["outcome"] == answer_map[e["id"]] == ("ALLOW" if allowed else "DENY"),
+            "review decision mismatch",
+        )
 
 
 def verify_bundle(bundle, registry, verifier, *, recheck=False):
@@ -89,22 +116,7 @@ def verify_bundle(bundle, registry, verifier, *, recheck=False):
         from dynamic_catalog import validate_manifest
 
         need(validate_manifest(payload["deployment"]) == registry, "invalid deployment manifest")
-    review = payload["scenario_review"]
-    examples, answers = review["examples"], review["expectations"]
-    need(bool(examples), "missing reviewed scenarios")
-    answer_map = {a["id"]: a["outcome"] for a in answers}
-    need(
-        len(answer_map) == len(answers) == len(examples)
-        and set(answer_map) == {e["id"] for e in examples},
-        "invalid review coverage",
-    )
-    for e in examples:
-        f = e["fixture"]
-        allowed, _ = decide(registry, payload["rules"], f["action"], f["args"], f["context"])
-        need(
-            e["outcome"] == answer_map[e["id"]] == ("ALLOW" if allowed else "DENY"),
-            "review decision mismatch",
-        )
+    _verify_review(payload, registry)
     if recheck:
         from generic_smt import verify
 
@@ -145,10 +157,7 @@ def install(bundle, path, registry, verifier):
             "unsupported journal mode",
         )
         db.execute("PRAGMA foreign_keys=ON")
-        db.executescript("""CREATE TABLE IF NOT EXISTS policy_versions
-            (id INTEGER PRIMARY KEY,payload TEXT NOT NULL,digest TEXT NOT NULL,confirmed_at TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS active_policy
-            (slot INTEGER PRIMARY KEY CHECK(slot=1),version_id INTEGER NOT NULL REFERENCES policy_versions(id));""")
+        create_policy_tables(db)
         create_signature_table(db)
         with db:
             db.execute("BEGIN IMMEDIATE")
@@ -182,10 +191,7 @@ def install(bundle, path, registry, verifier):
                 ),
             )
             db.execute("INSERT INTO policy_signatures VALUES(?,?,?)", (version, parent, sig))
-            db.execute(
-                "INSERT INTO active_policy VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET version_id=excluded.version_id",
-                (version,),
-            )
+            set_active_revision(db, version)
     return version
 
 

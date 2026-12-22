@@ -5,10 +5,31 @@ normalized constraints to SMT. Object/array composition is rejected rather
 than silently flattening constraints or proving a different domain.
 """
 
+import operator
 from functools import lru_cache
 from action_registry import canonical
+from schema_tree import strip_nullable
 
 KEYS = ("allOf", "anyOf", "oneOf")
+MAX_COMPOSITION_BRANCHES = 32
+_NUMERIC_BOUNDS = (
+    ("minimum", operator.ge),
+    ("maximum", operator.le),
+    ("exclusiveMinimum", operator.gt),
+    ("exclusiveMaximum", operator.lt),
+)
+
+
+def composition_children(raw, key):
+    """The declared branch list under an allOf/anyOf/oneOf keyword, within budget."""
+    from generic_policy import need
+
+    children = raw[key]
+    need(
+        isinstance(children, list) and 0 < len(children) <= MAX_COMPOSITION_BRANCHES,
+        "composition branch budget",
+    )
+    return children
 
 
 def normalize(raw, depth=0):
@@ -21,10 +42,8 @@ def normalize(raw, depth=0):
     for key in KEYS:
         if key not in raw:
             continue
-        children = raw[key]
-        need(isinstance(children, list) and 0 < len(children) <= 32, "composition branch budget")
         out = []
-        for child in children:
+        for child in composition_children(raw, key):
             need(
                 isinstance(child, dict) and child.get("type", kind) == kind,
                 "heterogeneous composition unsupported",
@@ -47,11 +66,22 @@ def validator(encoded):
 def concrete(spec, value):
     # Runtime already checks the base schema and resource constraints.
     # A normalized schema contains no remote reference or arbitrary format.
-    raw = {k: v for k, v in spec.items() if k not in ("nullable", "x-aegis-optional")}
-    return validator(canonical(raw)).is_valid(value)
+    return validator(canonical(strip_nullable(spec))).is_valid(value)
+
+
+def combine(key, terms):
+    """SMT form of allOf/anyOf/oneOf over the already-built branch formulas."""
+    import z3
+
+    if key == "allOf":
+        return z3.And(*terms)
+    if key == "anyOf":
+        return z3.Or(*terms)
+    return z3.Sum(*[z3.If(t, 1, 0) for t in terms]) == 1
 
 
 def symbolic(spec, s, literal):
+    """SMT formula saying the scalar term s satisfies the normalized schema."""
     import z3
 
     kind = spec["type"]
@@ -59,14 +89,7 @@ def symbolic(spec, s, literal):
     if "enum" in spec:
         bounds.append(z3.Or(*[s == literal(v) for v in spec["enum"]]))
     if kind in ("integer", "number"):
-        for k, p in (
-            ("minimum", lambda a, b: a >= b),
-            ("maximum", lambda a, b: a <= b),
-            ("exclusiveMinimum", lambda a, b: a > b),
-            ("exclusiveMaximum", lambda a, b: a < b),
-        ):
-            if k in spec:
-                bounds.append(p(s, literal(spec[k])))
+        bounds.extend(compare(s, literal(spec[k])) for k, compare in _NUMERIC_BOUNDS if k in spec)
     if kind == "string":
         if "minLength" in spec:
             bounds.append(z3.Length(s) >= spec["minLength"])
@@ -74,11 +97,5 @@ def symbolic(spec, s, literal):
             bounds.append(z3.Length(s) <= spec["maxLength"])
     for key in KEYS:
         if key in spec:
-            terms = [symbolic(child, s, literal) for child in spec[key]]
-            if key == "allOf":
-                bounds.append(z3.And(*terms))
-            elif key == "anyOf":
-                bounds.append(z3.Or(*terms))
-            else:
-                bounds.append(z3.Sum(*[z3.If(t, 1, 0) for t in terms]) == 1)
+            bounds.append(combine(key, [symbolic(child, s, literal) for child in spec[key]]))
     return z3.And(*bounds)

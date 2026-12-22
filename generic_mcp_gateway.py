@@ -31,6 +31,14 @@ from deployment_state import require_runtime
 import audit_chain
 from aegis_limits import MAX_ACTIONS, MAX_DISCOVERY_PAGES, MAX_CONNECTIONS
 
+DISCOVERY_PAGE_SECONDS = 5
+UPSTREAM_CALL_SECONDS = 15
+READINESS_SECONDS = 6
+SQLITE_BUSY_SECONDS = 3
+MAX_CONTEXT_CHARS = 65536
+MIN_AGENT_TOKEN_CHARS = 24
+MAX_SUBJECT_CHARS = 128
+
 
 async def catalog_for(session):
     from mcp.types import PaginatedRequestParams
@@ -42,7 +50,7 @@ async def catalog_for(session):
             session.list_tools(params=PaginatedRequestParams(cursor=cursor))
             if cursor
             else session.list_tools(),
-            timeout=5,
+            timeout=DISCOVERY_PAGE_SECONDS,
         )
         for tool in result.tools:
             need(
@@ -66,8 +74,8 @@ def context_from_file(path, schema):
         return {}
     need(path is not None, "trusted context provider missing")
     with open(path, encoding="utf-8") as stream:
-        raw = stream.read(65537)
-        need(len(raw) <= 65536, "trusted context size limit")
+        raw = stream.read(MAX_CONTEXT_CHARS + 1)
+        need(len(raw) <= MAX_CONTEXT_CHARS, "trusted context size limit")
         values = strict_json(raw)
     return validate_values(schema, values)
 
@@ -90,7 +98,7 @@ class Audit:
     def __init__(self, path, key=None):
         self.path = path
         self.key = key
-        with closing(sqlite3.connect(path, timeout=3)) as db, db:
+        with closing(sqlite3.connect(path, timeout=SQLITE_BUSY_SECONDS)) as db, db:
             if key is not None:
                 audit_chain.initialize(db)
                 audit_chain.verify(db, key)
@@ -100,12 +108,13 @@ class Audit:
                 reason TEXT NOT NULL, dispatch TEXT NOT NULL,
                 subject TEXT, approval TEXT, facts TEXT NOT NULL DEFAULT '{}')""")
             columns = {row[1] for row in db.execute("PRAGMA table_info(decisions)")}
-            if "subject" not in columns:
-                db.execute("ALTER TABLE decisions ADD COLUMN subject TEXT")
-            if "approval" not in columns:
-                db.execute("ALTER TABLE decisions ADD COLUMN approval TEXT")
-            if "facts" not in columns:
-                db.execute("ALTER TABLE decisions ADD COLUMN facts TEXT NOT NULL DEFAULT '{}'")
+            for column, definition in (
+                ("subject", "TEXT"),
+                ("approval", "TEXT"),
+                ("facts", "TEXT NOT NULL DEFAULT '{}'"),
+            ):
+                if column not in columns:
+                    db.execute(f"ALTER TABLE decisions ADD COLUMN {column} {definition}")
 
     def record(
         self,
@@ -120,7 +129,7 @@ class Audit:
         approval=None,
         facts=None,
     ):
-        with closing(sqlite3.connect(self.path, timeout=3)) as db, db:
+        with closing(sqlite3.connect(self.path, timeout=SQLITE_BUSY_SECONDS)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             request_digest = (
                 audit_chain.request_tag(self.key, subject, name, args)
@@ -168,7 +177,7 @@ class Audit:
                 )
 
     def temporal_events(self, since_ns):
-        with closing(sqlite3.connect(self.path, timeout=3)) as db:
+        with closing(sqlite3.connect(self.path, timeout=SQLITE_BUSY_SECONDS)) as db:
             rows = db.execute(
                 """SELECT id,time_ns,subject,action,outcome,facts FROM decisions
                 WHERE time_ns>=? ORDER BY time_ns,id""",
@@ -187,7 +196,7 @@ class Audit:
         ]
 
     def finish(self, event, status):
-        with closing(sqlite3.connect(self.path, timeout=3)) as db, db:
+        with closing(sqlite3.connect(self.path, timeout=SQLITE_BUSY_SECONDS)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             changed = db.execute(
                 "UPDATE decisions SET dispatch=? WHERE id=?", (status, event)
@@ -258,109 +267,117 @@ class Proxy:
                 # the current policy was compiled against a different schema.
                 await self.checked_catalog()
             except Exception:
-                if self.audit is not None:
-                    try:
-                        self.audit.record(
-                            event,
-                            None,
-                            name if name in self.registry["tools"] else "<unknown>",
-                            {},
-                            "DENY",
-                            "catalog_unavailable",
-                            subject=self.subject,
-                        )
-                    except (sqlite3.Error, ValueError, TypeError):
-                        pass
+                self._record_rejection(event, name, "catalog_unavailable")
                 return error(503, "catalog_or_policy_unavailable")
             try:
-                if name not in self.registry["tools"]:
-                    raise ValueError("unknown action")
-                if arguments is None:
-                    arguments = {}
-                validate_values(self.registry["tools"][name]["args"], arguments)
+                arguments = self._validated_arguments(name, arguments)
             except (ValueError, TypeError):
                 # Malformed or unmappable caller input is a 4xx, never an
                 # authority outage, and never a grant.
-                if self.audit is not None:
-                    try:
-                        self.audit.record(
-                            event,
-                            None,
-                            name if name in self.registry["tools"] else "<unknown>",
-                            {},
-                            "DENY",
-                            "invalid_request",
-                            subject=self.subject,
-                        )
-                    except (sqlite3.Error, ValueError, TypeError):
-                        pass
+                self._record_rejection(event, name, "invalid_request")
                 return error(400, "invalid_request")
             try:
-                with self.live.admission(self.registry) as (version, rules):
-                    from enforcement_core import authorize
-
-                    allowed, reason, pending = authorize(
-                        self.registry,
-                        rules,
-                        version,
-                        self.subject,
-                        name,
-                        arguments,
-                        self.authority,
-                        self.audit,
-                        event,
-                        context={} if self.production else self.context_provider(),
-                    )
-                    if not allowed:
-                        return error(403, reason, **({"request_id": pending} if pending else {}))
-                    # Authorization linearization point. SQLite read transaction
-                    # prevents a replacement commit before this decision. Once
-                    # admitted, an effect may finish after a policy update.
+                denial = self._admit(event, name, arguments)
             except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, AttributeError):
-                if self.audit is not None:
-                    try:
-                        self.audit.finish(event, "admission_failed")
-                        # If admission failed before the normal decision event,
-                        # preserve a denied incident rather than silently dropping it.
-                        with closing(sqlite3.connect(self.audit.path, timeout=3)) as conn:
-                            exists = conn.execute(
-                                "SELECT 1 FROM decisions WHERE id=?", (event,)
-                            ).fetchone()
-                        if not exists:
-                            self.audit.record(
-                                event,
-                                None,
-                                name,
-                                {},
-                                "DENY",
-                                "policy_or_context_unavailable",
-                                subject=self.subject,
-                            )
-                    except (sqlite3.Error, ValueError, TypeError):
-                        pass
+                self._record_admission_failure(event, name)
                 return error(503, "policy_or_context_unavailable")
-            try:
-                result = await asyncio.wait_for(
-                    self.upstream.call_tool(name, arguments), timeout=15
+            if denial is not None:
+                return denial
+            return await self._forward(event, name, arguments)
+
+    def _validated_arguments(self, name, arguments):
+        if name not in self.registry["tools"]:
+            raise ValueError("unknown action")
+        if arguments is None:
+            arguments = {}
+        validate_values(self.registry["tools"][name]["args"], arguments)
+        return arguments
+
+    def _record_rejection(self, event, name, reason):
+        """Best-effort evidence for a request refused before policy evaluation."""
+        if self.audit is None:
+            return
+        try:
+            self.audit.record(
+                event,
+                None,
+                name if name in self.registry["tools"] else "<unknown>",
+                {},
+                "DENY",
+                reason,
+                subject=self.subject,
+            )
+        except (sqlite3.Error, ValueError, TypeError):
+            pass
+
+    def _admit(self, event, name, arguments):
+        """Authorize under a pinned policy snapshot. Return the denial, or None."""
+        with self.live.admission(self.registry) as (version, rules):
+            from enforcement_core import authorize
+
+            allowed, reason, pending = authorize(
+                self.registry,
+                rules,
+                version,
+                self.subject,
+                name,
+                arguments,
+                self.authority,
+                self.audit,
+                event,
+                context={} if self.production else self.context_provider(),
+            )
+            if not allowed:
+                return error(403, reason, **({"request_id": pending} if pending else {}))
+            # Authorization linearization point. SQLite read transaction
+            # prevents a replacement commit before this decision. Once
+            # admitted, an effect may finish after a policy update.
+        return None
+
+    def _record_admission_failure(self, event, name):
+        if self.audit is None:
+            return
+        try:
+            self.audit.finish(event, "admission_failed")
+            # If admission failed before the normal decision event,
+            # preserve a denied incident rather than silently dropping it.
+            with closing(sqlite3.connect(self.audit.path, timeout=SQLITE_BUSY_SECONDS)) as db:
+                recorded = db.execute("SELECT 1 FROM decisions WHERE id=?", (event,)).fetchone()
+            if not recorded:
+                self.audit.record(
+                    event,
+                    None,
+                    name,
+                    {},
+                    "DENY",
+                    "policy_or_context_unavailable",
+                    subject=self.subject,
                 )
-            except (Exception, asyncio.CancelledError) as exc:
-                if self.audit is not None:
-                    try:
-                        self.audit.finish(event, "unknown")
-                    except sqlite3.Error:
-                        pass
-                if isinstance(exc, asyncio.CancelledError):
-                    raise
-                return error(503, "upstream_outcome_unknown")
+        except (sqlite3.Error, ValueError, TypeError):
+            pass
+
+    async def _forward(self, event, name, arguments):
+        """Dispatch an admitted call exactly once and close out its audit record."""
+        try:
+            result = await asyncio.wait_for(
+                self.upstream.call_tool(name, arguments), timeout=UPSTREAM_CALL_SECONDS
+            )
+        except (Exception, asyncio.CancelledError) as exc:
             if self.audit is not None:
                 try:
-                    self.audit.finish(
-                        event, "backend_error" if result.isError else "backend_returned"
-                    )
+                    self.audit.finish(event, "unknown")
                 except sqlite3.Error:
-                    # The action may already have executed. Never retry it here.
-                    return error(503, "upstream_completed_audit_unavailable")
-            return result
+                    pass
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            return error(503, "upstream_outcome_unknown")
+        if self.audit is not None:
+            try:
+                self.audit.finish(event, "backend_error" if result.isError else "backend_returned")
+            except sqlite3.Error:
+                # The action may already have executed. Never retry it here.
+                return error(503, "upstream_completed_audit_unavailable")
+        return result
 
 
 def build_server(proxy):
@@ -377,11 +394,215 @@ def build_server(proxy):
     return app
 
 
+async def _refuse(scope, receive, send, message, status):
+    from starlette.responses import Response
+
+    await Response(message, status_code=status)(scope, receive, send)
+
+
+def _replay_body(body, receive):
+    """Hand an already validated request body to the next ASGI consumer once."""
+    delivered = False
+
+    async def replay():
+        nonlocal delivered
+        if not delivered:
+            delivered = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        return await receive()
+
+    return replay
+
+
+class _HTTPBoundary:
+    """ASGI trust boundary: capacity, then credential, then protocol routing."""
+
+    def __init__(
+        self, args, proxy, *, manager, hosts, identify, current_identity, rest_adapter=None
+    ):
+        self.args = args
+        self.proxy = proxy
+        self.manager = manager
+        self.hosts = hosts
+        self.identify = identify
+        self.current_identity = current_identity
+        self.rest_adapter = rest_adapter
+        self.slots = asyncio.Semaphore(MAX_CONNECTIONS)
+
+    async def __call__(self, scope, receive, send):
+        kind = scope["type"]
+        if kind == "lifespan":
+            await self._lifespan(receive, send)
+        elif kind == "websocket":
+            await self._websocket(scope, receive, send)
+        elif kind == "http":
+            if self.slots.locked():
+                await _refuse(scope, receive, send, "gateway busy", 503)
+                return
+            async with self.slots:
+                await self._authenticated(scope, receive, send)
+
+    async def _lifespan(self, receive, send):
+        while True:
+            event = await receive()
+            if event["type"] == "lifespan.startup":
+                await send({"type": "lifespan.startup.complete"})
+            elif event["type"] == "lifespan.shutdown":
+                await send({"type": "lifespan.shutdown.complete"})
+                return
+
+    async def _websocket(self, scope, receive, send):
+        if (
+            not getattr(self.args, "websocket", False)
+            or not hasattr(self.proxy, "call_websocket")
+            or self.slots.locked()
+        ):
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        from websocket_transport import handle
+
+        contract = None
+        contract_path = getattr(self.args, "websocket_contract", None)
+        if contract_path is not None:
+            from websocket_contract import read_contract
+
+            contract = read_contract(contract_path)
+        async with self.slots:
+            await handle(
+                scope,
+                receive,
+                send,
+                self.proxy,
+                self.identify,
+                self.hosts,
+                contract=contract,
+            )
+
+    async def _authenticated(self, scope, receive, send):
+        from protocol_parser import header_map
+
+        headers = header_map(scope)
+        try:
+            identity = await self.identify(headers, scope)
+        except (ValueError, TypeError, OSError, KeyError, AttributeError):
+            await _refuse(scope, receive, send, "unauthorized", 401)
+            return
+        marker = self.current_identity.set(identity)
+        try:
+            await self._route(scope, receive, send, headers)
+        finally:
+            self.current_identity.reset(marker)
+
+    async def _route(self, scope, receive, send, headers):
+        if headers.get(b"origin"):
+            await _refuse(scope, receive, send, "browser origins not accepted", 403)
+            return
+        from protocol_parser import classify
+
+        try:
+            protocol = classify(
+                scope,
+                rest=self.rest_adapter is not None,
+                all_paths=getattr(self.rest_adapter, "all_paths", False),
+            )
+        except ValueError:
+            await _refuse(scope, receive, send, "noncanonical endpoint", 400)
+            return
+        if protocol == "control" and scope.get("method") == "GET":
+            await self._control(scope, receive, send, headers)
+        elif protocol == "http":
+            await self._rest(scope, receive, send, headers)
+        elif protocol == "mcp":
+            await self._mcp(scope, receive, send, headers)
+        else:
+            await _refuse(scope, receive, send, "not found", 404)
+
+    async def _control(self, scope, receive, send, headers):
+        from starlette.responses import JSONResponse
+        from protocol_parser import host_allowed
+
+        if not host_allowed(headers, self.hosts):
+            await _refuse(scope, receive, send, "invalid host", 421)
+            return
+        if scope["path"] == "/healthz":
+            await JSONResponse({"healthy": True})(scope, receive, send)
+            return
+        try:
+            async with asyncio.timeout(READINESS_SECONDS):
+                version, paused = await self._readiness()
+            await JSONResponse(
+                {"ready": not paused, "policy_version": version, "paused": paused},
+                status_code=503 if paused else 200,
+            )(scope, receive, send)
+        except Exception:
+            await JSONResponse({"ready": False}, status_code=503)(scope, receive, send)
+
+    async def _readiness(self):
+        proxy = self.proxy
+        if hasattr(proxy, "readiness"):
+            version, paused = await proxy.readiness()
+            return version, paused
+        async with proxy.lock:
+            await proxy.checked_catalog()
+            with proxy.live.admission(proxy.registry) as (version, _):
+                paused = (
+                    proxy.authority.status()["paused"]
+                    if isinstance(proxy.authority, Operations)
+                    else False
+                )
+        return version, paused
+
+    async def _rest(self, scope, receive, send, headers):
+        from protocol_parser import host_matches
+
+        host = headers.get(b"host", [])
+        value = host[0].decode("ascii", errors="replace") if len(host) == 1 else ""
+        if not host_matches(value, self.hosts):
+            await _refuse(scope, receive, send, "invalid host", 421)
+            return
+        await self.rest_adapter.handle(scope, receive, send, headers, self.proxy)
+
+    async def _mcp(self, scope, receive, send, headers):
+        if scope.get("method") not in ("GET", "POST", "DELETE"):
+            await _refuse(scope, receive, send, "unsupported MCP method", 405)
+            return
+        if scope.get("method") == "POST":
+            from http_transport import read_body
+
+            try:
+                body = await read_body(receive, headers)
+                parsed = strict_json(body.decode("utf-8"))
+                need(isinstance(parsed, dict), "MCP JSON-RPC object required")
+            except (ValueError, TypeError, UnicodeError, TimeoutError):
+                await _refuse(scope, receive, send, "invalid MCP request", 400)
+                return
+            receive = _replay_body(body, receive)
+        await self.manager.handle_request(scope, receive, send)
+
+
+async def _serve_http2(app, args):
+    from hypercorn.asyncio import serve as hypercorn_serve
+    from hypercorn.config import Config
+    from aegis_limits import MAX_WS_MESSAGE_BYTES
+    import ssl
+
+    config = Config()
+    config.bind = [f"{args.http_host}:{args.http_port}"]
+    config.certfile = str(args.tls_cert)
+    config.keyfile = str(args.tls_key)
+    config.alpn_protocols = ["h2", "http/1.1"]
+    config.h2_max_concurrent_streams = MAX_CONNECTIONS
+    config.websocket_max_message_size = MAX_WS_MESSAGE_BYTES
+    if getattr(args, "client_ca", None):
+        config.ca_certs = str(args.client_ca)
+        config.verify_mode = ssl.CERT_REQUIRED
+    await hypercorn_serve(app, config)
+
+
 async def serve_http(app, args, proxy, *, rest_adapter=None):
     """Trusted HTTP boundary, with agent-only bearer credential."""
     from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
     from mcp.server.transport_security import TransportSecuritySettings
-    from starlette.responses import Response
     import uvicorn
 
     token = os.environ.get("AEGIS_AGENT_TOKEN", "")
@@ -391,7 +612,10 @@ async def serve_http(app, args, proxy, *, rest_adapter=None):
     if auth_config is not None:
         auth_entries(auth_config)
     else:
-        need(len(token) >= 24 and token.isascii(), "set a strong AEGIS_AGENT_TOKEN")
+        need(
+            len(token) >= MIN_AGENT_TOKEN_CHARS and token.isascii(),
+            "set a strong AEGIS_AGENT_TOKEN",
+        )
     hosts = args.allowed_host or ["127.0.0.1:*", "localhost:*"]
     manager = StreamableHTTPSessionManager(
         app=app,
@@ -403,8 +627,6 @@ async def serve_http(app, args, proxy, *, rest_adapter=None):
     )
     from aegis_limits import MAX_WS_MESSAGE_BYTES
 
-    slots = asyncio.Semaphore(MAX_CONNECTIONS)
-
     async def identify(headers, scope):
         return await asyncio.to_thread(
             authenticate,
@@ -415,143 +637,15 @@ async def serve_http(app, args, proxy, *, rest_adapter=None):
             legacy_subject=getattr(proxy, "subject", "agent"),
         )
 
-    async def boundary(scope, receive, send):
-        if scope["type"] == "lifespan":
-            while True:
-                e = await receive()
-                if e["type"] == "lifespan.startup":
-                    await send({"type": "lifespan.startup.complete"})
-                elif e["type"] == "lifespan.shutdown":
-                    await send({"type": "lifespan.shutdown.complete"})
-                    return
-        if scope["type"] == "websocket":
-            if (
-                not getattr(args, "websocket", False)
-                or not hasattr(proxy, "call_websocket")
-                or slots.locked()
-            ):
-                await send({"type": "websocket.close", "code": 1008})
-                return
-            from websocket_transport import handle
-
-            contract = None
-            contract_path = getattr(args, "websocket_contract", None)
-            if contract_path is not None:
-                from websocket_contract import read_contract
-
-                contract = read_contract(contract_path)
-            async with slots:
-                await handle(scope, receive, send, proxy, identify, hosts, contract=contract)
-            return
-        if scope["type"] != "http":
-            return
-        if slots.locked():
-            return await Response("gateway busy", status_code=503)(scope, receive, send)
-        async with slots:
-            await authenticated_boundary(scope, receive, send)
-
-    async def authenticated_boundary(scope, receive, send):
-        headers = {}
-        for k, v in scope.get("headers", []):
-            headers.setdefault(k, []).append(v)
-        try:
-            identity = await identify(headers, scope)
-        except (ValueError, TypeError, OSError, KeyError, AttributeError):
-            return await Response("unauthorized", status_code=401)(scope, receive, send)
-        handle = CURRENT.set(identity)
-        try:
-            await authenticated(scope, receive, send)
-        finally:
-            CURRENT.reset(handle)
-
-    async def authenticated(scope, receive, send):
-        if scope["type"] != "http":
-            return
-        headers = {}
-        for k, v in scope.get("headers", []):
-            headers.setdefault(k, []).append(v)
-        if headers.get(b"origin"):
-            return await Response("browser origins not accepted", status_code=403)(
-                scope, receive, send
-            )
-        from protocol_parser import classify
-
-        try:
-            protocol = classify(
-                scope,
-                rest=rest_adapter is not None,
-                all_paths=getattr(rest_adapter, "all_paths", False),
-            )
-        except ValueError:
-            return await Response("noncanonical endpoint", status_code=400)(scope, receive, send)
-        if protocol == "control" and scope.get("method") == "GET":
-            from starlette.responses import JSONResponse
-
-            host = headers.get(b"host", [])
-
-            def match_host(value):
-                return any(
-                    value == h or (h.endswith(":*") and value.startswith(h[:-1])) for h in hosts
-                )
-
-            if len(host) != 1 or not match_host(host[0].decode("ascii", errors="replace")):
-                return await Response("invalid host", status_code=421)(scope, receive, send)
-            if scope["path"] == "/healthz":
-                return await JSONResponse({"healthy": True})(scope, receive, send)
-            try:
-                async with asyncio.timeout(6):
-                    if hasattr(proxy, "readiness"):
-                        version, paused = await proxy.readiness()
-                    else:
-                        async with proxy.lock:
-                            await proxy.checked_catalog()
-                            with proxy.live.admission(proxy.registry) as (version, _):
-                                paused = (
-                                    proxy.authority.status()["paused"]
-                                    if isinstance(proxy.authority, Operations)
-                                    else False
-                                )
-                return await JSONResponse(
-                    {"ready": not paused, "policy_version": version, "paused": paused},
-                    status_code=503 if paused else 200,
-                )(scope, receive, send)
-            except Exception:
-                return await JSONResponse({"ready": False}, status_code=503)(scope, receive, send)
-        if protocol == "http":
-            host = headers.get(b"host", [])
-            value = host[0].decode("ascii", errors="replace") if len(host) == 1 else ""
-            if not any(
-                value == h or (h.endswith(":*") and value.startswith(h[:-1])) for h in hosts
-            ):
-                return await Response("invalid host", status_code=421)(scope, receive, send)
-            return await rest_adapter.handle(scope, receive, send, headers, proxy)
-        if protocol != "mcp":
-            return await Response("not found", status_code=404)(scope, receive, send)
-        if scope.get("method") not in ("GET", "POST", "DELETE"):
-            return await Response("unsupported MCP method", status_code=405)(scope, receive, send)
-        if scope.get("method") == "POST":
-            from http_transport import read_body
-            from generic_policy import strict_json
-
-            try:
-                data = await read_body(receive, headers)
-                parsed = strict_json(data.decode("utf-8"))
-                need(isinstance(parsed, dict), "MCP JSON-RPC object required")
-            except (ValueError, TypeError, UnicodeError, TimeoutError):
-                return await Response("invalid MCP request", status_code=400)(scope, receive, send)
-            original_receive = receive
-            delivered = False
-
-            async def replay():
-                nonlocal delivered
-                if not delivered:
-                    delivered = True
-                    return {"type": "http.request", "body": data, "more_body": False}
-                return await original_receive()
-
-            receive = replay
-        await manager.handle_request(scope, receive, send)
-
+    boundary = _HTTPBoundary(
+        args,
+        proxy,
+        manager=manager,
+        hosts=hosts,
+        identify=identify,
+        current_identity=CURRENT,
+        rest_adapter=rest_adapter,
+    )
     from aegis_limits import INGRESS_BYTES_PER_SECOND, EGRESS_BYTES_PER_SECOND
     from bandwidth import middleware
     from distributed_bandwidth import configured
@@ -559,9 +653,9 @@ async def serve_http(app, args, proxy, *, rest_adapter=None):
     redis_client, ingress, egress = await configured(
         INGRESS_BYTES_PER_SECOND, EGRESS_BYTES_PER_SECOND
     )
-    boundary = middleware(boundary, ingress, egress)
+    paced = middleware(boundary, ingress, egress)
     config = uvicorn.Config(
-        boundary,
+        paced,
         host=args.http_host,
         port=args.http_port,
         lifespan="off",
@@ -577,21 +671,7 @@ async def serve_http(app, args, proxy, *, rest_adapter=None):
     try:
         async with manager.run():
             if getattr(args, "http2", False):
-                from hypercorn.asyncio import serve
-                from hypercorn.config import Config
-                import ssl
-
-                h = Config()
-                h.bind = [f"{args.http_host}:{args.http_port}"]
-                h.certfile = str(args.tls_cert)
-                h.keyfile = str(args.tls_key)
-                h.alpn_protocols = ["h2", "http/1.1"]
-                h.h2_max_concurrent_streams = MAX_CONNECTIONS
-                h.websocket_max_message_size = MAX_WS_MESSAGE_BYTES
-                if getattr(args, "client_ca", None):
-                    h.ca_certs = str(args.client_ca)
-                    h.verify_mode = ssl.CERT_REQUIRED
-                await serve(boundary, h)
+                await _serve_http2(paced, args)
             else:
                 if getattr(args, "client_ca", None):
                     import ssl
@@ -605,22 +685,27 @@ async def serve_http(app, args, proxy, *, rest_adapter=None):
             await redis_client.aclose()
 
 
+def _require_production_inputs(args, registry):
+    """Production refuses any state or context that is not operator-provisioned."""
+    require_runtime(args.authority_db, args.watermark, args.audit)
+    need(
+        set(registry["context"]) <= {"subject", "request_approved"},
+        "production context requires an implemented trusted provider",
+    )
+    need(args.context is None, "static context file is disabled in production")
+    if "subject" in registry["context"]:
+        need(registry["context"]["subject"]["type"] == "string", "subject must be a string")
+    if "request_approved" in registry["context"]:
+        need(
+            registry["context"]["request_approved"]["type"] == "boolean" and args.authority_db,
+            "request_approved requires trusted authority database",
+        )
+
+
 async def serve(args):
     registry = read_registry(args.registry)
     if args.production:
-        require_runtime(args.authority_db, args.watermark, args.audit)
-        need(
-            set(registry["context"]) <= {"subject", "request_approved"},
-            "production context requires an implemented trusted provider",
-        )
-        need(args.context is None, "static context file is disabled in production")
-        if "subject" in registry["context"]:
-            need(registry["context"]["subject"]["type"] == "string", "subject must be a string")
-        if "request_approved" in registry["context"]:
-            need(
-                registry["context"]["request_approved"]["type"] == "boolean" and args.authority_db,
-                "request_approved requires trusted authority database",
-            )
+        _require_production_inputs(args, registry)
     # Explicit environment allowlist. Do not propagate all host credentials.
     keys = {"PATH", "SYSTEMROOT", "WINDIR", "HOME", "USERPROFILE", "TMP", "TEMP"}
     keys.update(args.upstream_env)
@@ -706,7 +791,7 @@ def main():
     if args.production and not args.subject:
         parser.error("production requires explicit --subject")
     args.subject = args.subject or "local-agent"
-    if not 0 < len(args.subject) <= 128:
+    if not 0 < len(args.subject) <= MAX_SUBJECT_CHARS:
         parser.error("invalid trusted subject")
     if bool(args.tls_cert) != bool(args.tls_key):
         parser.error("TLS certificate and private key must be supplied together")

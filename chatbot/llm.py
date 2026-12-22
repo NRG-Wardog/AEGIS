@@ -16,6 +16,11 @@ import urllib.request
 from config import Settings
 
 TIMEOUT_SECONDS = 20
+MIN_TIMEOUT_SECONDS = 0.1
+MAX_ATTEMPTS = 3
+BACKOFF_SECONDS = 0.5
+MAX_RETRY_AFTER_SECONDS = 5
+COOLDOWN_SECONDS = 30
 MAX_REPLY_CHARS = 600
 MAX_API_REPLY_BYTES = 256 * 1024
 
@@ -58,6 +63,29 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 _OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def _is_retryable(exc) -> bool:
+    """A 4xx other than 429 is a contract error and is never retried."""
+    return not (
+        isinstance(exc, urllib.error.HTTPError) and 400 <= exc.code < 500 and exc.code != 429
+    )
+
+
+def _retry_delay(exc, attempt_number: int) -> float:
+    """Exponential backoff; a 429 may ask for longer, up to a bound."""
+    delay = BACKOFF_SECONDS * (2**attempt_number)
+    if isinstance(exc, urllib.error.HTTPError) and exc.code == 429:
+        retry_after = (exc.headers or {}).get("Retry-After", "")
+        if str(retry_after).isdigit():
+            delay = max(delay, min(MAX_RETRY_AFTER_SECONDS, int(retry_after)))
+    return delay
+
+
+def _call_failed(exc) -> LLMError:
+    """Name the failure type and HTTP status only, never a key or response body."""
+    detail = str(getattr(exc, "code", "")) if isinstance(exc, urllib.error.HTTPError) else ""
+    return LLMError(f"LLM call failed ({type(exc).__name__}{' ' + detail if detail else ''})")
 
 
 class LLM:
@@ -112,68 +140,49 @@ class LLM:
                 "max_tokens": max_tokens,
             }
         ).encode("utf-8")
-
-        def attempt():
-            request = urllib.request.Request(
-                s.llm_base_url + "/chat/completions",
-                data=body,
-                method="POST",
-                headers={
-                    "Content-Type": "application/json",
-                    "Authorization": "Bearer " + s.llm_api_key,
-                },
-            )
-            with _OPENER.open(request, timeout=max(0.1, min(timeout, TIMEOUT_SECONDS))) as response:
-                raw = response.read(MAX_API_REPLY_BYTES + 1)
-                if len(raw) > MAX_API_REPLY_BYTES:
-                    raise ValueError("LLM response too large")
-                data = json.loads(raw.decode("utf-8"))
-            content = data["choices"][0]["message"]["content"]
-            if not isinstance(content, str) or not content.strip():
-                raise ValueError("LLM response has no text content")
-            usage = data.get("usage") if isinstance(data, dict) else None
-            if isinstance(usage, dict):
-                with self._lock:
-                    self.last_usage = {
-                        k: usage[k]
-                        for k in ("prompt_tokens", "completion_tokens", "total_tokens")
-                        if type(usage.get(k)) is int
-                    }
-            return content
-
-        last = None
-        # Bounded exponential backoff for transient failures and 429; a 4xx
-        # other than 429 is a contract error and is never retried.
-        for number in range(3):
+        for number in range(MAX_ATTEMPTS):
             try:
-                content = attempt()
+                content = self._request(body, timeout)
                 break
             except Exception as exc:
-                last = exc
-                retryable = not (
-                    isinstance(exc, urllib.error.HTTPError)
-                    and 400 <= exc.code < 500
-                    and exc.code != 429
-                )
-                if number == 2 or not retryable:
+                if number == MAX_ATTEMPTS - 1 or not _is_retryable(exc):
                     with self._lock:
                         self._status = "unavailable"
-                        self._retry_at = time.monotonic() + 30
-                    detail = (
-                        str(getattr(last, "code", ""))
-                        if isinstance(last, urllib.error.HTTPError)
-                        else ""
-                    )
-                    raise LLMError(
-                        f"LLM call failed ({type(last).__name__}{' ' + detail if detail else ''})"
-                    ) from None
-                delay = 0.5 * (2**number)
-                if isinstance(exc, urllib.error.HTTPError) and exc.code == 429:
-                    retry_after = (exc.headers or {}).get("Retry-After", "")
-                    if str(retry_after).isdigit():
-                        delay = max(delay, min(5, int(retry_after)))
-                time.sleep(delay)
+                        self._retry_at = time.monotonic() + COOLDOWN_SECONDS
+                    raise _call_failed(exc) from None
+                time.sleep(_retry_delay(exc, number))
         with self._lock:
             self._status = "available"
             self._retry_at = 0.0
+        return content
+
+    def _request(self, body: bytes, timeout: float) -> str:
+        """A single HTTP attempt: the reply text, recording token usage."""
+        s = self._settings
+        request = urllib.request.Request(
+            s.llm_base_url + "/chat/completions",
+            data=body,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": "Bearer " + s.llm_api_key,
+            },
+        )
+        socket_timeout = max(MIN_TIMEOUT_SECONDS, min(timeout, TIMEOUT_SECONDS))
+        with _OPENER.open(request, timeout=socket_timeout) as response:
+            raw = response.read(MAX_API_REPLY_BYTES + 1)
+            if len(raw) > MAX_API_REPLY_BYTES:
+                raise ValueError("LLM response too large")
+            data = json.loads(raw.decode("utf-8"))
+        content = data["choices"][0]["message"]["content"]
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("LLM response has no text content")
+        usage = data.get("usage") if isinstance(data, dict) else None
+        if isinstance(usage, dict):
+            with self._lock:
+                self.last_usage = {
+                    k: usage[k]
+                    for k in ("prompt_tokens", "completion_tokens", "total_tokens")
+                    if type(usage.get(k)) is int
+                }
         return content

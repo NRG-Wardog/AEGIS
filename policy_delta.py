@@ -13,6 +13,7 @@ from policy_ir import compile_document
 from policy_runtime import TOOLS
 from predicate_ir import lower
 
+SOLVER_TIMEOUT_MS = 10000
 SORTS = {
     "String": ("tool", "classification", "destination", "host"),
     "Int": ("weekday", "hour"),
@@ -116,10 +117,18 @@ def pinned_solve(query):
     import z3
 
     solver = z3.Solver()
-    solver.set(timeout=10000)
+    solver.set(timeout=SOLVER_TIMEOUT_MS)
     solver.from_string(query)
     status = solver.check()
     return str(status), str(solver.model()) if status == z3.sat else None
+
+
+def _classify_change(expanded, restricted):
+    if expanded and restricted:
+        return "mixed"
+    if expanded:
+        return "expansion"
+    return "restriction" if restricted else "equivalent"
 
 
 def compare(old, new, solve=pinned_solve):
@@ -136,19 +145,10 @@ def compare(old, new, solve=pinned_solve):
         outcomes[tool] = row
     expanded = [tool for tool, row in outcomes.items() if row["expanded"]["status"] == "sat"]
     restricted = [tool for tool, row in outcomes.items() if row["restricted"]["status"] == "sat"]
-    classification = (
-        "mixed"
-        if expanded and restricted
-        else "expansion"
-        if expanded
-        else "restriction"
-        if restricted
-        else "equivalent"
-    )
     return {
         "old_source_sha256": old.get("source_sha256"),
         "new_source_sha256": new.get("source_sha256"),
-        "classification": classification,
+        "classification": _classify_change(expanded, restricted),
         "expanded_tools": expanded,
         "restricted_tools": restricted,
         "provenance_symbols": names,

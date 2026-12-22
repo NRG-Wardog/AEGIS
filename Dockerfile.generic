@@ -2,7 +2,9 @@ FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0
 WORKDIR /app
 COPY requirements-mcp.txt .
 RUN python -m pip install --no-cache-dir -r requirements-mcp.txt
-COPY action_registry.py policy_contract.py policy_store.py policy_custody.py request_authority.py operations.py deployment_state.py audit_chain.py generic_policy.py policy_source.py generic_store.py generic_mcp_gateway.py /app/
+COPY aegis_limits.py action_registry.py policy_contract.py policy_store.py policy_custody.py request_authority.py operations.py deployment_state.py audit_chain.py generic_policy.py policy_source.py generic_store.py generic_mcp_gateway.py /app/
+# Loaded on demand while serving requests.
+COPY auth_providers.py bandwidth.py distributed_bandwidth.py enforcement_core.py http_contract.py http_transport.py payload_codecs.py payload_spool.py policy_operators.py protocol_parser.py rest_registry.py schema_composition.py schema_tree.py schema_union.py temporal_facts.py trusted_context.py /app/
 COPY tests_sandbox/generic_backend.py tests_sandbox/generic_probe.py /app/
 ENV PYTHONDONTWRITEBYTECODE=1
 USER 65534:65534

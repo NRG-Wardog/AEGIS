@@ -42,6 +42,24 @@ ABBREVIATIONS = {
 }
 
 
+def _ends_sentence(text, start, i, j):
+    """Whether the punctuation at ``i`` closes the sentence; ``j`` is the next non-blank."""
+    if j == len(text):
+        return True
+    # Punctuation only ends a sentence when whitespace (or the end)
+    # follows: this keeps !=, decimals and e.g. intact.
+    if j == i + 1:
+        return False
+    following = text[j]
+    if following.islower() or following in ",;)":
+        return False
+    if text[i] == "." and i > 0 and text[i - 1].isdigit() and following.isdigit():
+        return False
+    words = text[start : i + 1].split()
+    last_word = words[-1].lower().strip("(\"'") if words else ""
+    return last_word not in ABBREVIATIONS
+
+
 def sentences(text):
     """Split prose into sentences without breaking decimals or abbreviations.
 
@@ -58,27 +76,9 @@ def sentences(text):
         j = i + 1
         while j < len(text) and text[j] in " \t":
             j += 1
-        # Punctuation only ends a sentence when whitespace (or the end)
-        # follows: this keeps !=, decimals and e.g. intact.
-        if j == i + 1 and j < len(text):
+        if not _ends_sentence(text, start, i, j):
             i += 1
             continue
-        if j < len(text):
-            nxt = text[j]
-            if nxt.islower() or nxt in ",;)":
-                i += 1
-                continue
-            if text[i] == "." and i > 0 and text[i - 1].isdigit() and nxt.isdigit():
-                i += 1
-                continue
-            token = (
-                text[start : i + 1].split()[-1].lower().strip("(\"'")
-                if text[start : i + 1].split()
-                else ""
-            )
-            if token in ABBREVIATIONS:
-                i += 1
-                continue
         piece = text[start:j].strip()
         if piece:
             out.append(piece)

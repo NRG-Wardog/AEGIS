@@ -8,17 +8,11 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from action_registry import canonical, registry_digest, sha
 from policy_contract import validate_control
-from policy_custody import assert_revision
+from policy_custody import assert_revision, create_policy_tables, set_active_revision
 
 
-def publish(path, document, result, *, scenarios=None, expectations=None, expected_version=None):
-    # Only call from the trusted authoring server after explicit human confirmation.
-    from hybrid_verify import verify_controls
-
-    if result["document_status"] != "ready" or not result["rules"]:
-        raise ValueError("incomplete policy")
-    if any(f["severity"] == "error" for f in result["policy_findings"]):
-        raise ValueError("unresolved policy findings")
+def _validated_rules(document, result):
+    """(rule_id, control) pairs, each bound to a sentence of the reviewed document."""
     rules = []
     for item in result["rules"]:
         if item["result"]["status"] != "ok":
@@ -29,6 +23,18 @@ def publish(path, document, result, *, scenarios=None, expectations=None, expect
         rules.append((item["id"], control))
     if len({rid for rid, _ in rules}) != len(rules):
         raise ValueError("duplicate rule IDs")
+    return rules
+
+
+def publish(path, document, result, *, scenarios=None, expectations=None, expected_version=None):
+    # Only call from the trusted authoring server after explicit human confirmation.
+    from hybrid_verify import verify_controls
+
+    if result["document_status"] != "ready" or not result["rules"]:
+        raise ValueError("incomplete policy")
+    if any(f["severity"] == "error" for f in result["policy_findings"]):
+        raise ValueError("unresolved policy findings")
+    rules = _validated_rules(document, result)
     findings = verify_controls(rules)
     if any(f["severity"] == "error" for f in findings):
         raise ValueError("formal verification failed")
@@ -55,16 +61,7 @@ def publish(path, document, result, *, scenarios=None, expectations=None, expect
     with closing(sqlite3.connect(path, timeout=5)) as db:
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA journal_mode=DELETE")
-        db.executescript("""
-        CREATE TABLE IF NOT EXISTS policy_versions (
-          id INTEGER PRIMARY KEY, payload TEXT NOT NULL, digest TEXT NOT NULL,
-          confirmed_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS active_policy (
-          slot INTEGER PRIMARY KEY CHECK(slot=1),
-          version_id INTEGER NOT NULL REFERENCES policy_versions(id)
-        );
-        """)
+        create_policy_tables(db)
         with db:
             db.execute("BEGIN IMMEDIATE")
             assert_revision(db, expected_version)
@@ -73,10 +70,7 @@ def publish(path, document, result, *, scenarios=None, expectations=None, expect
                 (canonical(payload), sha(payload), dt.datetime.now(dt.timezone.utc).isoformat()),
             )
             version = cur.lastrowid
-            db.execute(
-                "INSERT INTO active_policy VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET version_id=excluded.version_id",
-                (version,),
-            )
+            set_active_revision(db, version)
     return version
 
 

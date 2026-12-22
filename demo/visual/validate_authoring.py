@@ -15,164 +15,133 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_BASE = "http://127.0.0.1:8901"
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", default="http://127.0.0.1:8901")
-    parser.add_argument("--headless", action="store_true", default=True)
-    parser.add_argument("--headed", dest="headless", action="store_false")
-    parser.add_argument("--output", default=str(ROOT / "demo" / "visual" / "authoring-report.json"))
-    args = parser.parse_args(argv)
-    started = time.time()
-    report = {
-        "base": args.base,
-        "templates": [],
-        "coverage": {},
-        "human_flow": {},
-        "console_errors": [],
-    }
+def sweep_templates(page, report):
+    """Template gallery sweep."""
+    page.get_by_role("button", name="Template gallery").click()
+    page.wait_for_selector(".au-template")
+    page.get_by_role("button", name="▶ Run all examples").click()
+    page.wait_for_function(
+        "() => document.querySelectorAll('.au-template .status').length >= 16", timeout=900000
+    )
+    for card in page.locator(".au-template").all():
+        report["templates"].append(
+            {
+                "id": card.get_attribute("data-template-id"),
+                "title": card.locator("h5").inner_text(),
+                "status": card.locator(".status").first.inner_text(),
+                "evidence": card.locator(".au-runline").inner_text()
+                if card.locator(".au-runline").count()
+                else "",
+            }
+        )
+    print("templates:", [(row["id"], row["status"]) for row in report["templates"]], flush=True)
 
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(channel="chrome", headless=args.headless)
-        page = browser.new_page(viewport={"width": 1680, "height": 1200})
-        page.on(
-            "console",
-            lambda message: report["console_errors"].append(message.text)
-            if message.type == "error" and "Failed to load resource" not in message.text
-            else None,
-        )
-        page.on(
-            "pageerror", lambda error: report["console_errors"].append("pageerror: " + str(error))
-        )
-        page.goto(args.base, wait_until="networkidle")
-        page.wait_for_selector("#authoring-root")
 
-        # 1. Template gallery sweep.
-        page.get_by_role("button", name="Template gallery").click()
-        page.wait_for_selector(".au-template")
-        page.get_by_role("button", name="▶ Run all examples").click()
-        page.wait_for_function(
-            "() => document.querySelectorAll('.au-template .status').length >= 16", timeout=900000
-        )
-        for card in page.locator(".au-template").all():
-            report["templates"].append(
-                {
-                    "id": card.get_attribute("data-template-id"),
-                    "title": card.locator("h5").inner_text(),
-                    "status": card.locator(".status").first.inner_text(),
-                    "evidence": card.locator(".au-runline").inner_text()
-                    if card.locator(".au-runline").count()
-                    else "",
-                }
-            )
-        print("templates:", [(row["id"], row["status"]) for row in report["templates"]], flush=True)
-
-        # 2. Capability coverage.
-        page.get_by_role("button", name="Capability coverage").click()
-        page.wait_for_selector(".au-coverage")
-        report["coverage"] = {
-            "percent": page.locator(".au-percent strong").inner_text(),
-            "detail": page.locator(".au-percent span").inner_text(),
-            "counts": page.locator(".au-coverage-counts").inner_text().replace("\n", " · "),
-            "open": page.eval_on_selector_all(
-                ".au-coverage table tr",
-                "els => els.map(e => [...e.children].map(c => c.textContent)).filter(r => r.length && r[r.length-1] !== 'PASS').map(r => [r[0], r[r.length-1]])",
-            ),
-        }
-        print("coverage:", report["coverage"], flush=True)
-
-        # 3. Real multi-turn: answer the question, observe the compiler, then rewrite.
-        report["multi_turn"] = {}
-        page.get_by_role("button", name="Template gallery").click()
-        page.locator('[data-template-id="t-incomplete"]').get_by_role(
-            "button", name="Use template"
-        ).click()
-        page.wait_for_selector(".au-questions input")
-        page.locator(".au-questions input").first.fill("Use the bank wire transfer with approval")
-        page.get_by_role("button", name="Send answer").click()
-        page.wait_for_selector(".au-note.warn", timeout=120000)
-        report["multi_turn"]["answer_sent"] = True
-        report["multi_turn"]["still_open"] = page.locator(".au-questions").count() > 0
-        report["multi_turn"]["offline_note"] = page.locator(".au-note.warn").first.inner_text()
-        page.locator(".au-rewrite summary").first.click()
-        page.locator(".au-rewrite textarea").first.fill(
-            "Wire transfers are permitted only for amounts below 5,000 and after a human approves the specific request."
-        )
-        page.get_by_role("button", name="Recompile corrected clause").click()
-        page.wait_for_selector(".au-review", timeout=180000)
-        report["multi_turn"]["rewrite_ready"] = True
-        print("multi-turn:", report["multi_turn"], flush=True)
-
-        # 4. V1 / V2 interpretation comparison through the real evaluator.
-        report["variants"] = {}
-        page.get_by_role("button", name="Template gallery").click()
-        page.locator('[data-template-id="t-variants"]').get_by_role(
-            "button", name="Use template"
-        ).click()
-        page.wait_for_selector(".au-variants")
-        page.get_by_role("button", name="Compare behavior of V1 / V2").click()
-        page.wait_for_function(
-            "() => document.querySelectorAll('.au-variant .au-note').length >= 2", timeout=120000
-        )
-        report["variants"]["comparison"] = page.eval_on_selector_all(
-            ".au-variant .au-note", "els => els.map(e => e.textContent)"
-        )
-        page.locator(".au-variant").nth(1).get_by_role("button", name="Use this reading").click()
-        page.wait_for_selector(".au-review", timeout=180000)
-        report["variants"]["chosen"] = "V2"
-        print("variants:", report["variants"], flush=True)
-
-        # 5. Human review, signed publication and real gateway requests.
-        page.get_by_role("button", name="Template gallery").click()
-        page.locator('[data-template-id="t-clean"]').get_by_role(
-            "button", name="Use template"
-        ).click()
-        page.wait_for_selector(".au-review")
-        report["human_flow"]["scenarios"] = page.locator(".au-scenario").count()
-        page.get_by_role("button", name="Confirm all SMT proposals").click()
-        publish = page.locator(".au-publish").get_by_role("button", name="Publish signed revision")
-        report["human_flow"]["publish_enabled"] = not publish.is_disabled()
-        publish.click()
-        page.wait_for_selector(".au-requests", timeout=180000)
-        report["human_flow"]["publication"] = page.locator(".au-requests .hint").first.inner_text()
-        page.locator(".au-requests").get_by_role("button", name="Internal export").click()
-        page.wait_for_function(
-            "() => document.querySelector('.au-requests table') && document.querySelector('.au-requests table').textContent.includes('ALLOW')",
-            timeout=120000,
-        )
-        page.locator(".au-requests").get_by_role("button", name="External export").click()
-        page.wait_for_function(
-            "() => document.querySelector('.au-requests table').textContent.includes('DENY')",
-            timeout=120000,
-        )
-        report["human_flow"]["requests"] = page.eval_on_selector_all(
-            ".au-requests table tr", "els => els.map(e => [...e.children].map(c => c.textContent))"
-        )
-        page.get_by_role("button", name="Capability coverage").click()
-        page.wait_for_selector(".au-coverage")
-        report["human_flow"]["coverage_after_review"] = (
-            page.locator(".au-percent").inner_text().replace("\n", " · ")
-        )
-        report["human_flow"]["human_review_row"] = page.eval_on_selector_all(
+def read_coverage(page, report):
+    """Capability coverage."""
+    page.get_by_role("button", name="Capability coverage").click()
+    page.wait_for_selector(".au-coverage")
+    report["coverage"] = {
+        "percent": page.locator(".au-percent strong").inner_text(),
+        "detail": page.locator(".au-percent span").inner_text(),
+        "counts": page.locator(".au-coverage-counts").inner_text().replace("\n", " · "),
+        "open": page.eval_on_selector_all(
             ".au-coverage table tr",
-            "els => els.map(e => [...e.children].map(c => c.textContent)).filter(r => r[0] && r[0].includes('Human scenario'))",
-        )
-        browser.close()
-
-    report["duration_s"] = round(time.time() - started, 1)
-    report["summary"] = {
-        "templates_passed": sum(1 for row in report["templates"] if row["status"] == "PASS"),
-        "templates_total": len(report["templates"]),
-        "coverage_percent": report["coverage"].get("percent"),
-        "console_errors": len(report["console_errors"]),
+            "els => els.map(e => [...e.children].map(c => c.textContent)).filter(r => r.length && r[r.length-1] !== 'PASS').map(r => [r[0], r[r.length-1]])",
+        ),
     }
-    output = Path(args.output)
-    output.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print("coverage:", report["coverage"], flush=True)
+
+
+def check_multi_turn(page, report):
+    """Real multi-turn: answer the question, observe the compiler, then rewrite."""
+    report["multi_turn"] = {}
+    page.get_by_role("button", name="Template gallery").click()
+    page.locator('[data-template-id="t-incomplete"]').get_by_role(
+        "button", name="Use template"
+    ).click()
+    page.wait_for_selector(".au-questions input")
+    page.locator(".au-questions input").first.fill("Use the bank wire transfer with approval")
+    page.get_by_role("button", name="Send answer").click()
+    page.wait_for_selector(".au-note.warn", timeout=120000)
+    report["multi_turn"]["answer_sent"] = True
+    report["multi_turn"]["still_open"] = page.locator(".au-questions").count() > 0
+    report["multi_turn"]["offline_note"] = page.locator(".au-note.warn").first.inner_text()
+    page.locator(".au-rewrite summary").first.click()
+    page.locator(".au-rewrite textarea").first.fill(
+        "Wire transfers are permitted only for amounts below 5,000 and after a human approves the specific request."
+    )
+    page.get_by_role("button", name="Recompile corrected clause").click()
+    page.wait_for_selector(".au-review", timeout=180000)
+    report["multi_turn"]["rewrite_ready"] = True
+    print("multi-turn:", report["multi_turn"], flush=True)
+
+
+def compare_variants(page, report):
+    """V1 / V2 interpretation comparison through the real evaluator."""
+    report["variants"] = {}
+    page.get_by_role("button", name="Template gallery").click()
+    page.locator('[data-template-id="t-variants"]').get_by_role(
+        "button", name="Use template"
+    ).click()
+    page.wait_for_selector(".au-variants")
+    page.get_by_role("button", name="Compare behavior of V1 / V2").click()
+    page.wait_for_function(
+        "() => document.querySelectorAll('.au-variant .au-note').length >= 2", timeout=120000
+    )
+    report["variants"]["comparison"] = page.eval_on_selector_all(
+        ".au-variant .au-note", "els => els.map(e => e.textContent)"
+    )
+    page.locator(".au-variant").nth(1).get_by_role("button", name="Use this reading").click()
+    page.wait_for_selector(".au-review", timeout=180000)
+    report["variants"]["chosen"] = "V2"
+    print("variants:", report["variants"], flush=True)
+
+
+def check_human_flow(page, report):
+    """Human review, signed publication and real gateway requests."""
+    page.get_by_role("button", name="Template gallery").click()
+    page.locator('[data-template-id="t-clean"]').get_by_role("button", name="Use template").click()
+    page.wait_for_selector(".au-review")
+    report["human_flow"]["scenarios"] = page.locator(".au-scenario").count()
+    page.get_by_role("button", name="Confirm all SMT proposals").click()
+    publish = page.locator(".au-publish").get_by_role("button", name="Publish signed revision")
+    report["human_flow"]["publish_enabled"] = not publish.is_disabled()
+    publish.click()
+    page.wait_for_selector(".au-requests", timeout=180000)
+    report["human_flow"]["publication"] = page.locator(".au-requests .hint").first.inner_text()
+    page.locator(".au-requests").get_by_role("button", name="Internal export").click()
+    page.wait_for_function(
+        "() => document.querySelector('.au-requests table') && document.querySelector('.au-requests table').textContent.includes('ALLOW')",
+        timeout=120000,
+    )
+    page.locator(".au-requests").get_by_role("button", name="External export").click()
+    page.wait_for_function(
+        "() => document.querySelector('.au-requests table').textContent.includes('DENY')",
+        timeout=120000,
+    )
+    report["human_flow"]["requests"] = page.eval_on_selector_all(
+        ".au-requests table tr", "els => els.map(e => [...e.children].map(c => c.textContent))"
+    )
+    page.get_by_role("button", name="Capability coverage").click()
+    page.wait_for_selector(".au-coverage")
+    report["human_flow"]["coverage_after_review"] = (
+        page.locator(".au-percent").inner_text().replace("\n", " · ")
+    )
+    report["human_flow"]["human_review_row"] = page.eval_on_selector_all(
+        ".au-coverage table tr",
+        "els => els.map(e => [...e.children].map(c => c.textContent)).filter(r => r[0] && r[0].includes('Human scenario'))",
+    )
+
+
+def markdown_report(report):
     markdown = [
         "# Authoring Studio browser report",
         "",
-        f"Executed against `{args.base}` in {report['duration_s']} s.",
+        f"Executed against `{report['base']}` in {report['duration_s']} s.",
         "",
         f"**{report['summary']['templates_passed']}/{report['summary']['templates_total']} templates PASS · "
         f"coverage {report['summary']['coverage_percent']}**",
@@ -214,9 +183,56 @@ def main(argv=None):
         markdown += ["", "## Console errors", ""] + [
             "- `" + error + "`" for error in report["console_errors"]
         ]
-    (output.parent / "AUTHORING_COVERAGE.md").write_text(
-        "\n".join(markdown) + "\n", encoding="utf-8"
-    )
+    return "\n".join(markdown) + "\n"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base", default=DEFAULT_BASE)
+    parser.add_argument("--headless", action="store_true", default=True)
+    parser.add_argument("--headed", dest="headless", action="store_false")
+    parser.add_argument("--output", default=str(ROOT / "demo" / "visual" / "authoring-report.json"))
+    args = parser.parse_args(argv)
+    started = time.time()
+    report = {
+        "base": args.base,
+        "templates": [],
+        "coverage": {},
+        "human_flow": {},
+        "console_errors": [],
+    }
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="chrome", headless=args.headless)
+        page = browser.new_page(viewport={"width": 1680, "height": 1200})
+        page.on(
+            "console",
+            lambda message: report["console_errors"].append(message.text)
+            if message.type == "error" and "Failed to load resource" not in message.text
+            else None,
+        )
+        page.on(
+            "pageerror", lambda error: report["console_errors"].append("pageerror: " + str(error))
+        )
+        page.goto(args.base, wait_until="networkidle")
+        page.wait_for_selector("#authoring-root")
+        sweep_templates(page, report)
+        read_coverage(page, report)
+        check_multi_turn(page, report)
+        compare_variants(page, report)
+        check_human_flow(page, report)
+        browser.close()
+
+    report["duration_s"] = round(time.time() - started, 1)
+    report["summary"] = {
+        "templates_passed": sum(1 for row in report["templates"] if row["status"] == "PASS"),
+        "templates_total": len(report["templates"]),
+        "coverage_percent": report["coverage"].get("percent"),
+        "console_errors": len(report["console_errors"]),
+    }
+    output = Path(args.output)
+    output.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    (output.parent / "AUTHORING_COVERAGE.md").write_text(markdown_report(report), encoding="utf-8")
     print("report:", output, flush=True)
     return (
         0

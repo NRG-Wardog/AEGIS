@@ -6,10 +6,22 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from urllib.parse import urlencode
 from aegis_limits import MAX_JSON_BYTES, MAX_SCHEMA_FIELDS
-from schema_tree import OPTIONAL, fields, strip_nullable
+from schema_tree import OPTIONAL, SCALAR_TYPES, fields, strip_nullable, strip_optional
 from generic_policy import need, strict_json
 from action_registry import canonical
 from payload_spool import Spool
+
+_SIGNATURES = (
+    (b"%PDF-", "pdf"),
+    (b"\x89PNG\r\n\x1a\n", "png"),
+    (b"\xff\xd8\xff", "jpeg"),
+    (b"GIF87a", "gif"),
+    (b"GIF89a", "gif"),
+    (b"\x1f\x8b", "gzip"),
+)
+_MAX_FILENAME_CHARS = 255
+_MAX_PART_HEADER_NAME = 128
+_MAX_PART_HEADER_VALUE = 4096
 
 
 def media_kind(media):
@@ -47,6 +59,7 @@ def file_schema():
 
 
 def detect(s):
+    """Format measured from the staged bytes, never from the declared type."""
     s.file.seek(0)
     head = s.file.read(16)
     # ZIP validation does not extract members; includes self-extracting ZIPs.
@@ -57,14 +70,7 @@ def detect(s):
     s.file.seek(0)
     if iszip:
         return "zip"
-    for prefix, name in [
-        (b"%PDF-", "pdf"),
-        (b"\x89PNG\r\n\x1a\n", "png"),
-        (b"\xff\xd8\xff", "jpeg"),
-        (b"GIF87a", "gif"),
-        (b"GIF89a", "gif"),
-        (b"\x1f\x8b", "gzip"),
-    ]:
+    for prefix, name in _SIGNATURES:
         if head.startswith(prefix):
             return name
     return "other"
@@ -136,7 +142,7 @@ def xml_value(node, s):
 
     need(not node.attrib, "XML attributes not supported")
     kind = s["type"]
-    if kind in ("integer", "number", "boolean", "string"):
+    if kind in SCALAR_TYPES:
         need(len(node) == 0, "expected scalar XML field")
         return scalar(node.text or "", s)
     need(
@@ -172,136 +178,161 @@ def xml_node(name, s, value):
     return node
 
 
-def multipart(payload, boundary, specs, file_names):
-    from python_multipart import MultipartParser
-    from python_multipart.multipart import parse_options_header
-    from http_contract import scalar
+class _MultipartCollector:
+    """MultipartParser callbacks that validate each part before staging it."""
 
-    need(isinstance(payload, Spool), "multipart requires staged request")
-    output, parts = {}, {}
-    hdrs = {}
-    header_key = bytearray()
-    header_value = bytearray()
-    current = None
-    name = None
-    filename = None
-    content_type = None
-    ended = False
+    def __init__(self, payload, specs, file_names):
+        self.payload = payload
+        self.specs = specs
+        self.file_names = file_names
+        self.output, self.parts = {}, {}
+        self.header_key = bytearray()
+        self.header_value = bytearray()
+        self.ended = False
+        self.part_begin()
 
-    def begin():
-        nonlocal hdrs, current, name, filename, content_type
-        hdrs = {}
-        current = None
-        name = None
-        filename = None
-        content_type = None
+    def callbacks(self):
+        return {
+            "on_part_begin": self.part_begin,
+            "on_header_field": self.header_field_data,
+            "on_header_value": self.header_value_data,
+            "on_header_end": self.header_end,
+            "on_headers_finished": self.headers_finished,
+            "on_part_data": self.part_data,
+            "on_part_end": self.part_end,
+            "on_end": self.end,
+        }
 
-    def hk(data, start, end):
-        header_key.extend(data[start:end])
-        need(len(header_key) <= 128, "multipart header name too large")
+    def part_begin(self):
+        self.headers = {}
+        self.current = None
+        self.name = None
+        self.filename = None
+        self.content_type = None
 
-    def hv(data, start, end):
-        header_value.extend(data[start:end])
-        need(len(header_value) <= 4096, "multipart header too large")
+    def header_field_data(self, data, start, end):
+        self.header_key.extend(data[start:end])
+        need(len(self.header_key) <= _MAX_PART_HEADER_NAME, "multipart header name too large")
 
-    def he():
-        k = bytes(header_key).lower()
-        v = bytes(header_value)
+    def header_value_data(self, data, start, end):
+        self.header_value.extend(data[start:end])
+        need(len(self.header_value) <= _MAX_PART_HEADER_VALUE, "multipart header too large")
+
+    def header_end(self):
+        k = bytes(self.header_key).lower()
+        v = bytes(self.header_value)
         need(
-            k in (b"content-disposition", b"content-type") and k not in hdrs,
+            k in (b"content-disposition", b"content-type") and k not in self.headers,
             "unsupported or duplicate part header",
         )
         need(not any(x in v for x in (b"\r", b"\n", b"\x00")), "invalid part header")
-        hdrs[k] = v
-        header_key.clear()
-        header_value.clear()
+        self.headers[k] = v
+        self.header_key.clear()
+        self.header_value.clear()
 
-    def headers_done():
-        nonlocal name, current, filename, content_type
-        disposition, opts = parse_options_header(hdrs.get(b"content-disposition", b""))
+    def headers_finished(self):
+        from python_multipart.multipart import parse_options_header
+
+        disposition, opts = parse_options_header(self.headers.get(b"content-disposition", b""))
         need(
             disposition == b"form-data" and set(opts) in ({b"name"}, {b"name", b"filename"}),
             "invalid multipart disposition",
         )
-        name = opts[b"name"].decode("utf-8", "strict")
-        need(name in specs, "unknown multipart field")
-        repeated = name in file_names and specs[name]["type"] == "array"
-        if repeated:
-            need(len(output.get(name, [])) < specs[name]["maxItems"], "file array bound exceeded")
-        else:
-            need(name not in output, "duplicate multipart field")
-        need(name in output or len(output) < MAX_SCHEMA_FIELDS, "multipart field budget exceeded")
-        if name in file_names:
-            need(b"filename" in opts, "file part requires filename")
-            filename = opts[b"filename"].decode("utf-8", "strict")
-            need(
-                0 < len(filename) <= 255
-                and not any(c in filename for c in "/\\\r\n\x00")
-                and all(ord(c) >= 32 for c in filename),
-                "unsafe filename",
-            )
-            content_type = (
-                hdrs.get(b"content-type", b"application/octet-stream").decode("ascii").lower()
-            )
-            media_kind(content_type)
+        self.name = opts[b"name"].decode("utf-8", "strict")
+        need(self.name in self.specs, "unknown multipart field")
+        self._check_occurrence()
+        if self.name in self.file_names:
+            self._read_file_headers(opts)
         else:
             need(
                 b"filename" not in opts
-                and hdrs.get(b"content-type", b"text/plain")
+                and self.headers.get(b"content-type", b"text/plain")
                 in (b"text/plain", b"text/plain; charset=utf-8"),
                 "invalid text part",
             )
-        current = payload.child()
+        self.current = self.payload.child()
 
-    def data(d, start, end):
-        need(current is not None, "part without headers")
-        current.write(d[start:end])
-        if name not in file_names:
-            need(current.size <= MAX_JSON_BYTES, "text part too large")
-
-    def end_part():
-        need(current is not None and name is not None, "invalid part")
-        current.seal()
-        if name in file_names:
-            part = FilePart(current, filename, content_type)
-            if specs[name]["type"] == "array":
-                parts.setdefault(name, []).append(part)
-                output.setdefault(name, []).append(part.facts())
-            else:
-                parts[name] = part
-                output[name] = part.facts()
+    def _check_occurrence(self):
+        """Only file-array fields may repeat, and only up to their bound."""
+        name = self.name
+        if name in self.file_names and self.specs[name]["type"] == "array":
+            need(
+                len(self.output.get(name, [])) < self.specs[name]["maxItems"],
+                "file array bound exceeded",
+            )
         else:
-            output[name] = scalar(current.read().decode("utf-8", "strict"), specs[name])
-            current.close()
+            need(name not in self.output, "duplicate multipart field")
+        need(
+            name in self.output or len(self.output) < MAX_SCHEMA_FIELDS,
+            "multipart field budget exceeded",
+        )
 
-    def finish():
-        nonlocal ended
-        ended = True
+    def _read_file_headers(self, opts):
+        need(b"filename" in opts, "file part requires filename")
+        self.filename = opts[b"filename"].decode("utf-8", "strict")
+        need(
+            0 < len(self.filename) <= _MAX_FILENAME_CHARS
+            and not any(c in self.filename for c in "/\\\r\n\x00")
+            and all(ord(c) >= 32 for c in self.filename),
+            "unsafe filename",
+        )
+        declared = self.headers.get(b"content-type", b"application/octet-stream")
+        self.content_type = declared.decode("ascii").lower()
+        media_kind(self.content_type)
 
-    parser = MultipartParser(
-        boundary,
-        {
-            "on_part_begin": begin,
-            "on_header_field": hk,
-            "on_header_value": hv,
-            "on_header_end": he,
-            "on_headers_finished": headers_done,
-            "on_part_data": data,
-            "on_part_end": end_part,
-            "on_end": finish,
-        },
-    )
+    def part_data(self, data, start, end):
+        need(self.current is not None, "part without headers")
+        self.current.write(data[start:end])
+        if self.name not in self.file_names:
+            need(self.current.size <= MAX_JSON_BYTES, "text part too large")
+
+    def part_end(self):
+        from http_contract import scalar
+
+        need(self.current is not None and self.name is not None, "invalid part")
+        self.current.seal()
+        if self.name in self.file_names:
+            self._add_file(FilePart(self.current, self.filename, self.content_type))
+        else:
+            text = self.current.read().decode("utf-8", "strict")
+            self.output[self.name] = scalar(text, self.specs[self.name])
+            self.current.close()
+
+    def _add_file(self, part):
+        if self.specs[self.name]["type"] == "array":
+            self.parts.setdefault(self.name, []).append(part)
+            self.output.setdefault(self.name, []).append(part.facts())
+        else:
+            self.parts[self.name] = part
+            self.output[self.name] = part.facts()
+
+    def end(self):
+        self.ended = True
+
+
+def multipart(payload, boundary, specs, file_names):
+    from python_multipart import MultipartParser
+
+    need(isinstance(payload, Spool), "multipart requires staged request")
+    collector = _MultipartCollector(payload, specs, file_names)
+    parser = MultipartParser(boundary, collector.callbacks())
     for chunk in payload.chunks():
         parser.write(chunk)
     parser.finalize()
-    need(ended, "incomplete multipart")
-    return output, parts
+    need(collector.ended, "incomplete multipart")
+    return collector.output, collector.parts
+
+
+def _body_schemas(c):
+    """Wire name to schema of the contract's body fields."""
+    return {f["name"]: f["schema"] for f in c["fields"].values() if f["in"] == "body"}
 
 
 def decode(c, request):
+    """Decode the request body as the signed contract declares: (values, file parts)."""
     from http_contract import decode_pairs, parameter_values
 
-    specs = {f["name"]: f["schema"] for f in c["fields"].values() if f["in"] == "body"}
+    specs = _body_schemas(c)
     media = c.get("media", "application/json")
     kind = media_kind(media)
     options = content_header(request.headers, media)
@@ -324,26 +355,29 @@ def decode(c, request):
         pairs = decode_pairs(raw)
         need(set(pairs) <= set(specs), "unknown form field")
         return {k: parameter_values(v, specs[k]) for k, v in pairs.items()}, {}
+    return _decode_xml(c, specs, raw), {}
+
+
+def _decode_xml(c, specs, raw):
     from defusedxml.ElementTree import fromstring
 
     node = fromstring(raw, forbid_dtd=True, forbid_entities=True, forbid_external=True)
     need(node.tag == "body", "XML root must be body")
     if c.get("root"):
-        return {"body": xml_value(node, specs["body"])}, {}
+        return {"body": xml_value(node, specs["body"])}
     return xml_value(
         node,
         {
             "type": "object",
-            "properties": {
-                k: {x: y for x, y in s.items() if x != OPTIONAL} for k, s in specs.items()
-            },
+            "properties": {k: strip_optional(s) for k, s in specs.items()},
             "required": [k for k, s in specs.items() if not s.get(OPTIONAL)],
             "additionalProperties": False,
         },
-    ), {}
+    )
 
 
 def encode(c, body, parts):
+    """Rebuild the backend request from admitted values; files must still match."""
     from http_contract import wire_scalar
 
     media = c.get("media", "application/json")
@@ -365,27 +399,7 @@ def encode(c, body, parts):
             "headers": {"Content-Type": media, "Content-Length": str(p.spool.size)},
         }
     if kind == "multipart":
-        items = []
-        for k, v in sorted(body.items()):
-            if k in c.get("files", []):
-                part = parts[k]
-                if isinstance(part, list):
-                    need(
-                        isinstance(v, list)
-                        and len(v) == len(part)
-                        and [p.facts() for p in part] == v,
-                        "file array identity mismatch",
-                    )
-                    for p in part:
-                        p.spool.file.seek(0)
-                        items.append((k, (p.filename, p.spool.file, p.content_type)))
-                else:
-                    need(part.facts() == v, "file payload identity mismatch")
-                    part.spool.file.seek(0)
-                    items.append((k, (part.filename, part.spool.file, part.content_type)))
-            else:
-                items.append((k, (None, wire_scalar(v))))
-        return {"files": items}
+        return {"files": _multipart_items(c, body, parts)}
     if kind == "form":
         need(
             all(not isinstance(v, list) or bool(v) for v in body.values()),
@@ -396,11 +410,41 @@ def encode(c, body, parts):
             for k, v in body.items()
         }
         return {"content": urlencode(data, doseq=True).encode(), "headers": {"Content-Type": media}}
-    specs = {f["name"]: f["schema"] for f in c["fields"].values() if f["in"] == "body"}
+    return {"content": _encode_xml(c, body), "headers": {"Content-Type": media}}
+
+
+def _file_item(name, part):
+    part.spool.file.seek(0)
+    return name, (part.filename, part.spool.file, part.content_type)
+
+
+def _multipart_items(c, body, parts):
+    from http_contract import wire_scalar
+
+    items = []
+    for k, v in sorted(body.items()):
+        if k not in c.get("files", []):
+            items.append((k, (None, wire_scalar(v))))
+            continue
+        part = parts[k]
+        if isinstance(part, list):
+            need(
+                isinstance(v, list) and len(v) == len(part) and [p.facts() for p in part] == v,
+                "file array identity mismatch",
+            )
+            items.extend(_file_item(k, p) for p in part)
+        else:
+            need(part.facts() == v, "file payload identity mismatch")
+            items.append(_file_item(k, part))
+    return items
+
+
+def _encode_xml(c, body):
+    specs = _body_schemas(c)
     if c.get("root"):
         node = xml_node("body", specs["body"], body["body"])
     else:
         node = ET.Element("body")
         for k, v in sorted(body.items()):
             node.append(xml_node(k, specs[k], v))
-    return {"content": ET.tostring(node, encoding="utf-8"), "headers": {"Content-Type": media}}
+    return ET.tostring(node, encoding="utf-8")

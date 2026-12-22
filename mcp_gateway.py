@@ -11,6 +11,9 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from action_registry import ARGUMENTS, TOOLS
 
+GATEWAY_TIMEOUT_SECONDS = 8
+MAX_GATEWAY_RESPONSE_BYTES = 65536
+
 
 def input_schema(name):
     fields = ["request_id", *ARGUMENTS[name]]
@@ -54,12 +57,12 @@ def call_gateway(url, token, name, arguments):
     )
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     try:
-        with opener.open(req, timeout=8) as response:
-            status, raw = response.status, response.read(65537)
+        with opener.open(req, timeout=GATEWAY_TIMEOUT_SECONDS) as response:
+            status, raw = response.status, response.read(MAX_GATEWAY_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as response:
         with response:
-            status, raw = response.code, response.read(65537)
-    if len(raw) > 65536:
+            status, raw = response.code, response.read(MAX_GATEWAY_RESPONSE_BYTES + 1)
+    if len(raw) > MAX_GATEWAY_RESPONSE_BYTES:
         raise ValueError("Invalid gateway response")
     payload = json.loads(raw)
     if not isinstance(payload, dict):

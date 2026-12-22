@@ -55,5 +55,13 @@ def sha(value):
     return hashlib.sha256(canonical(value).encode("utf-8")).hexdigest()
 
 
+SCENARIO_ID_HEX_CHARS = 24
+
+
+def scenario_id(fixture, outcome):
+    """Review identity of one scenario; changes whenever its input or decision does."""
+    return sha({"fixture": fixture, "outcome": outcome})[:SCENARIO_ID_HEX_CHARS]
+
+
 def registry_digest():
     return sha(catalog())

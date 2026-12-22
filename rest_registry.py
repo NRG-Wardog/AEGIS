@@ -45,6 +45,19 @@ def origin(value):
     return p.scheme + "://" + p.netloc
 
 
+def default_context_schema(subject):
+    """Trusted context for one operator-named subject with per-request approval."""
+    return {
+        "type": "object",
+        "properties": {
+            "subject": {"type": "string", "enum": [subject]},
+            "request_approved": {"type": "boolean"},
+        },
+        "required": ["subject", "request_approved"],
+        "additionalProperties": False,
+    }
+
+
 def compile_openapi(doc, backend, context=None):
     backend = origin(backend)
     need(
@@ -121,16 +134,7 @@ def main():
     p.add_argument("--output", required=True, type=Path)
     p.add_argument("--subject", required=True)
     a = p.parse_args()
-    context = {
-        "type": "object",
-        "properties": {
-            "subject": {"type": "string", "enum": [a.subject]},
-            "request_approved": {"type": "boolean"},
-        },
-        "required": ["subject", "request_approved"],
-        "additionalProperties": False,
-    }
-    raw, _ = read_spec(a.spec, a.backend, context)
+    raw, _ = read_spec(a.spec, a.backend, default_context_schema(a.subject))
     with a.output.open("x", encoding="utf-8") as f:
         json.dump(raw, f, indent=2)
     print("Generated", len(raw["tools"]), "HTTP actions")

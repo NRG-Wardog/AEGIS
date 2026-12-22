@@ -14,6 +14,7 @@ import threading
 import urllib.request
 import urllib.error
 from contextlib import closing, contextmanager, nullcontext
+from dataclasses import dataclass, field
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from policy_ir import load_artifact
@@ -21,6 +22,16 @@ from predicate_ir import lower, decision
 
 from action_registry import TOOLS, FIELDS, ARGUMENTS
 from live_policy import LivePolicy, PolicyUnavailable
+
+MAX_REQUEST_ID_CHARS = 128
+MAX_IDENTIFIER_CHARS = 200
+APPROVAL_TTL_SECONDS = 60
+MAX_BODY_BYTES = 4096
+MAX_CONCURRENT_REQUESTS = 16
+CAPACITY_REPLY_SECONDS = 0.5
+CONNECTION_DEADLINE_SECONDS = 8
+SOCKET_IDLE_SECONDS = 2
+BACKEND_CALL_SECONDS = 4
 
 
 def canonical(p):
@@ -48,7 +59,7 @@ def safe_identifier(value):
     # Fixture arguments are identifiers, never free-form text.
     return (
         isinstance(value, str)
-        and 0 < len(value) <= 200
+        and 0 < len(value) <= MAX_IDENTIFIER_CHARS
         and value == value.strip()
         and value.isascii()
         and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", value) is not None
@@ -61,7 +72,7 @@ def valid(p):
         not isinstance(p, dict)
         or set(p) != {"id", "tool", "args"}
         or not isinstance(p["id"], str)
-        or not 0 < len(p["id"]) <= 128
+        or not 0 < len(p["id"]) <= MAX_REQUEST_ID_CHARS
         or not isinstance(p["tool"], str)
         or p["tool"] not in TOOLS
         or not isinstance(p["args"], dict)
@@ -189,7 +200,9 @@ class Engine:
 
     def prune(self, now):
         self.approvals = {
-            k: v for k, v in self.approvals.items() if 0 <= (now - v).total_seconds() <= 60
+            k: v
+            for k, v in self.approvals.items()
+            if 0 <= (now - v).total_seconds() <= APPROVAL_TTL_SECONDS
         }
 
     def operator(self, p):
@@ -230,7 +243,7 @@ class Engine:
                 and set(p) == {"action", "skill", *self.required_provenance}
             ):
                 if not safe_identifier(p["skill"]) or not all(
-                    isinstance(v, str) and 0 < len(v) <= 200 for v in p.values()
+                    isinstance(v, str) and 0 < len(v) <= MAX_IDENTIFIER_CHARS for v in p.values()
                 ):
                     raise ValueError("review metadata")
                 metadata = {k: p[k] for k in self.required_provenance}
@@ -287,7 +300,8 @@ class Engine:
                         (self.session, key),
                     ).fetchone()
                     if row and row[0] != "pending":
-                        self.approvals.pop(key, None) if row[0] == "complete" else None
+                        if row[0] == "complete":
+                            self.approvals.pop(key, None)
                         return False, "consumed_or_in_flight", False
                     db.execute(
                         "INSERT OR REPLACE INTO dispatch VALUES (?,?,'in_flight')",
@@ -327,207 +341,271 @@ def call(url, p, token):
         url, data=canonical(p).encode(), headers={"Authorization": "Bearer " + token}
     )
     try:
-        with urllib.request.urlopen(req, timeout=4) as r:
+        with urllib.request.urlopen(req, timeout=BACKEND_CALL_SECONDS) as r:
             return r.status, json.load(r)
     except urllib.error.HTTPError as e:
         return e.code, json.load(e)
 
 
+@dataclass(frozen=True)
+class _Service:
+    """Everything one listener needs, fixed before it accepts a connection."""
+
+    role: str
+    role_key: str
+    operator_token: str
+    state: str
+    live_policy: LivePolicy | None = None
+    sessions: dict = field(default_factory=dict)
+    engines: dict = field(default_factory=dict)
+
+
+def _startup_ir(live_policy):
+    if live_policy:
+        with live_policy.admission() as snapshot:
+            return snapshot.ir
+    return load_artifact("policies/sample.md", "/policy/compiled.json")
+
+
+def _configured_clock():
+    # Explicit fixture clock is trusted configuration, never an agent-supplied field.
+    fixed = os.environ.get("FIXTURE_CLOCK")
+    if fixed:
+        return lambda: dt.datetime.fromisoformat(fixed)
+    return lambda: dt.datetime.now(dt.timezone.utc)
+
+
+def _session_tokens(role_key, operator_token):
+    sessions = json.loads(os.environ.get("SESSION_TOKENS") or canonical({"agent": role_key}))
+    if (
+        not isinstance(sessions, dict)
+        or not sessions
+        or not all(safe_identifier(k) and isinstance(v, str) and v for k, v in sessions.items())
+        or len(set(sessions.values())) != len(sessions)
+        or operator_token in sessions.values()
+    ):
+        raise ValueError("invalid session credentials")
+    return sessions
+
+
+def _gateway_service(role_key, operator_token, state):
+    policy_db = os.environ.get("POLICY_DB")
+    live_policy = LivePolicy(policy_db) if policy_db else None
+    ir = _startup_ir(live_policy)
+    clock = _configured_clock()
+    sessions = _session_tokens(role_key, operator_token)
+    engines = {
+        name: Engine(
+            ir,
+            Path(state) / "consumed.sqlite",
+            clock=clock,
+            session=name,
+            live_policy=live_policy,
+        )
+        for name in sessions
+    }
+    return _Service("gateway", role_key, operator_token, state, live_policy, sessions, engines)
+
+
+def _receiver_service(role, role_key, operator_token, state):
+    with database(Path(state) / "receipts.sqlite") as db:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS receipts (id TEXT,session TEXT,tool TEXT,args TEXT,digest TEXT,PRIMARY KEY(session,id))"
+        )
+    return _Service(role, role_key, operator_token, state)
+
+
+class _BoundedServer(ThreadingHTTPServer):
+    """Refuses beyond a fixed concurrency and cuts off connections past a deadline."""
+
+    daemon_threads = True
+    request_queue_size = 16
+
+    def __init__(self, address, handler, service):
+        self.service = service
+        self.slots = threading.BoundedSemaphore(MAX_CONCURRENT_REQUESTS)
+        super().__init__(address, handler)
+
+    def process_request(self, request, address):
+        if not self.slots.acquire(False):
+            self._refuse_capacity(request)
+            return
+        try:
+            super().process_request(request, address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def _refuse_capacity(self, request):
+        try:
+            request.settimeout(CAPACITY_REPLY_SECONDS)
+            body = b'{"denied":"capacity"}'
+            request.sendall(
+                b"HTTP/1.1 503 Service Unavailable\r\n"
+                b"Content-Type: application/json\r\n"
+                b"Connection: close\r\n"
+                + f"Content-Length: {len(body)}\r\n\r\n".encode("ascii")
+                + body
+            )
+        except OSError:
+            pass
+        self.shutdown_request(request)
+
+    def process_request_thread(self, request, address):
+        def expire():
+            try:
+                request.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+        timer = threading.Timer(CONNECTION_DEADLINE_SECONDS, expire)
+        timer.daemon = True
+        timer.start()
+        try:
+            super().process_request_thread(request, address)
+        finally:
+            timer.cancel()
+            self.slots.release()
+
+
+class _Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(SOCKET_IDLE_SECONDS)
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        service = self.server.service
+        if self.path != "/health":
+            return send(self, 404, {})
+        if service.role == "gateway" and service.live_policy:
+            try:
+                return send(
+                    self,
+                    200,
+                    {"healthy": True, "policy_version": service.live_policy.status()},
+                )
+            except PolicyUnavailable:
+                return send(self, 503, {"healthy": False, "denied": "policy_unavailable"})
+        return send(self, 200, {"healthy": True})
+
+    def do_POST(self):
+        auth = self.headers.get("Authorization", "")
+        try:
+            return self._route_post(auth, self._read_json())
+        except PolicyUnavailable:
+            return send(self, 503, {"denied": "policy_unavailable"})
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return send(self, 400, {"denied": "schema"})
+        except sqlite3.Error:
+            return send(self, 503, {"denied": "state_unavailable"})
+
+    def _read_json(self):
+        if (
+            self.headers.get("Transfer-Encoding")
+            or len(self.headers.get_all("Content-Length", [])) != 1
+        ):
+            raise ValueError("ambiguous framing")
+        length = int(self.headers.get("Content-Length", "0"))
+        if not 0 < length <= MAX_BODY_BYTES:
+            raise ValueError()
+        return json.loads(
+            self.rfile.read(length),
+            object_pairs_hook=strict,
+            parse_constant=bad_constant,
+        )
+
+    def _authorized(self, auth, token):
+        return hmac.compare_digest(auth, "Bearer " + token)
+
+    def _route_post(self, auth, p):
+        role = self.server.service.role
+        if role == "gateway" and self.path == "/operator":
+            return self._operator_event(auth, p)
+        if self.path != "/tool":
+            return send(self, 404, {"denied": "route"})
+        if role == "tools":
+            return self._receive_tool(auth, p)
+        return self._gate_tool(auth, p)
+
+    def _operator_event(self, auth, p):
+        service = self.server.service
+        if not self._authorized(auth, service.operator_token):
+            return send(self, 401, {"denied": "identity"})
+        session = p.pop("session_id", "agent")
+        if session not in service.engines:
+            raise ValueError("session")
+        service.engines[session].operator(p)
+        return send(self, 200, {"ok": True})
+
+    def _receive_tool(self, auth, p):
+        """The private receiver: record one synthetic receipt per (session, id)."""
+        service = self.server.service
+        if not self._authorized(auth, service.role_key):
+            return send(self, 401, {"denied": "identity"})
+        session = p.pop("session_id", None)
+        if not safe_identifier(session) or not valid(p):
+            raise ValueError("schema")
+        with database(Path(service.state) / "receipts.sqlite") as db:
+            db.execute("BEGIN IMMEDIATE")
+            previous = db.execute(
+                "SELECT digest FROM receipts WHERE session=? AND id=?",
+                (session, p["id"]),
+            ).fetchone()
+            if previous and previous[0] != digest(p):
+                return send(self, 409, {"denied": "id_conflict"})
+            db.execute(
+                "INSERT OR IGNORE INTO receipts VALUES (?,?,?,?,?)",
+                (
+                    p["id"],
+                    session,
+                    p["tool"],
+                    canonical(p["args"]),
+                    digest(p),
+                ),
+            )
+        return send(self, 200, {"receipt": p["id"], "tool": p["tool"]})
+
+    def _gate_tool(self, auth, p):
+        """The gateway: authorize, forward once, then settle the reservation."""
+        service = self.server.service
+        session = next(
+            (name for name, key in service.sessions.items() if self._authorized(auth, key)),
+            None,
+        )
+        if session is None:
+            return send(self, 401, {"denied": "identity"})
+        engine = service.engines[session]
+        allowed, reason, reserved = engine.begin(p)
+        if not allowed:
+            return send(self, 403, {"denied": reason})
+        try:
+            status, result = call(
+                os.environ.get("TOOL_BACKEND_URL", "http://tools:8080/tool"),
+                {**p, "session_id": session},
+                os.environ["TOOL_TOKEN"],
+            )
+        except (OSError, ValueError):
+            status, result = 503, {"denied": "receiver_unavailable"}
+        if reserved:
+            engine.finish(p, status == 200)
+        return send(self, status, result)
+
+
 def serve(role):
     role_key = os.environ["TOOL_TOKEN"] if role == "tools" else os.environ["AGENT_TOKEN"]
-    operator = os.environ.get("OPERATOR_TOKEN", "")
-    if not role_key or role == "gateway" and not operator:
+    operator_token = os.environ.get("OPERATOR_TOKEN", "")
+    if not role_key or role == "gateway" and not operator_token:
         raise ValueError("nonempty credentials required")
     state = os.environ.get("STATE_DIR", "/state")
     if role == "gateway":
-        policy_db = os.environ.get("POLICY_DB")
-        live_policy = LivePolicy(policy_db) if policy_db else None
-        if live_policy:
-            with live_policy.admission() as snapshot:
-                ir = snapshot.ir
-        else:
-            ir = load_artifact("policies/sample.md", "/policy/compiled.json")
-        # Explicit fixture clock is trusted configuration, never an agent-supplied field.
-        fixed = os.environ.get("FIXTURE_CLOCK")
-        clock = (
-            (lambda: dt.datetime.fromisoformat(fixed))
-            if fixed
-            else lambda: dt.datetime.now(dt.timezone.utc)
-        )
-        sessions = json.loads(os.environ.get("SESSION_TOKENS") or canonical({"agent": role_key}))
-        if (
-            not isinstance(sessions, dict)
-            or not sessions
-            or not all(safe_identifier(k) and isinstance(v, str) and v for k, v in sessions.items())
-            or len(set(sessions.values())) != len(sessions)
-            or operator in sessions.values()
-        ):
-            raise ValueError("invalid session credentials")
-        engines = {
-            name: Engine(
-                ir,
-                Path(state) / "consumed.sqlite",
-                clock=clock,
-                session=name,
-                live_policy=live_policy,
-            )
-            for name in sessions
-        }
+        service = _gateway_service(role_key, operator_token, state)
     else:
-        with database(Path(state) / "receipts.sqlite") as db:
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS receipts (id TEXT,session TEXT,tool TEXT,args TEXT,digest TEXT,PRIMARY KEY(session,id))"
-            )
-
-    class Server(ThreadingHTTPServer):
-        daemon_threads = True
-        slots = threading.BoundedSemaphore(16)
-        request_queue_size = 16
-
-        def process_request(self, request, address):
-            if not self.slots.acquire(False):
-                try:
-                    request.settimeout(0.5)
-                    body = b'{"denied":"capacity"}'
-                    request.sendall(
-                        b"HTTP/1.1 503 Service Unavailable\r\n"
-                        b"Content-Type: application/json\r\n"
-                        b"Connection: close\r\n"
-                        + f"Content-Length: {len(body)}\r\n\r\n".encode("ascii")
-                        + body
-                    )
-                except OSError:
-                    pass
-                self.shutdown_request(request)
-                return
-            try:
-                super().process_request(request, address)
-            except BaseException:
-                self.slots.release()
-                raise
-
-        def process_request_thread(self, request, address):
-            def expire():
-                try:
-                    request.shutdown(socket.SHUT_RDWR)
-                except OSError:
-                    pass
-
-            timer = threading.Timer(8, expire)
-            timer.daemon = True
-            timer.start()
-            try:
-                super().process_request_thread(request, address)
-            finally:
-                timer.cancel()
-                self.slots.release()
-
-    class Handler(BaseHTTPRequestHandler):
-        def setup(self):
-            super().setup()
-            self.connection.settimeout(2)
-
-        def log_message(self, *a):
-            pass
-
-        def do_GET(self):
-            if self.path != "/health":
-                return send(self, 404, {})
-            if role == "gateway" and live_policy:
-                try:
-                    return send(
-                        self, 200, {"healthy": True, "policy_version": live_policy.status()}
-                    )
-                except PolicyUnavailable:
-                    return send(self, 503, {"healthy": False, "denied": "policy_unavailable"})
-            return send(self, 200, {"healthy": True})
-
-        def do_POST(self):
-            auth = self.headers.get("Authorization", "")
-            try:
-                if (
-                    self.headers.get("Transfer-Encoding")
-                    or len(self.headers.get_all("Content-Length", [])) != 1
-                ):
-                    raise ValueError("ambiguous framing")
-                n = int(self.headers.get("Content-Length", "0"))
-                if not 0 < n <= 4096:
-                    raise ValueError()
-                p = json.loads(
-                    self.rfile.read(n),
-                    object_pairs_hook=strict,
-                    parse_constant=bad_constant,
-                )
-                if role == "gateway" and self.path == "/operator":
-                    if not hmac.compare_digest(auth, "Bearer " + operator):
-                        return send(self, 401, {"denied": "identity"})
-                    session = p.pop("session_id", "agent")
-                    if session not in engines:
-                        raise ValueError("session")
-                    engines[session].operator(p)
-                    return send(self, 200, {"ok": True})
-                if self.path != "/tool":
-                    return send(self, 404, {"denied": "route"})
-                if role == "tools":
-                    if not hmac.compare_digest(auth, "Bearer " + role_key):
-                        return send(self, 401, {"denied": "identity"})
-                    session = p.pop("session_id", None)
-                    if not safe_identifier(session) or not valid(p):
-                        raise ValueError("schema")
-                    with database(Path(state) / "receipts.sqlite") as db:
-                        db.execute("BEGIN IMMEDIATE")
-                        previous = db.execute(
-                            "SELECT digest FROM receipts WHERE session=? AND id=?",
-                            (session, p["id"]),
-                        ).fetchone()
-                        if previous and previous[0] != digest(p):
-                            return send(self, 409, {"denied": "id_conflict"})
-                        db.execute(
-                            "INSERT OR IGNORE INTO receipts VALUES (?,?,?,?,?)",
-                            (
-                                p["id"],
-                                session,
-                                p["tool"],
-                                canonical(p["args"]),
-                                digest(p),
-                            ),
-                        )
-                    return send(self, 200, {"receipt": p["id"], "tool": p["tool"]})
-                session = next(
-                    (
-                        name
-                        for name, key in sessions.items()
-                        if hmac.compare_digest(auth, "Bearer " + key)
-                    ),
-                    None,
-                )
-                if session is None:
-                    return send(self, 401, {"denied": "identity"})
-                engine = engines[session]
-                allowed, reason, reserved = engine.begin(p)
-                if not allowed:
-                    return send(self, 403, {"denied": reason})
-                try:
-                    status, result = call(
-                        os.environ.get("TOOL_BACKEND_URL", "http://tools:8080/tool"),
-                        {**p, "session_id": session},
-                        os.environ["TOOL_TOKEN"],
-                    )
-                except (OSError, ValueError):
-                    status, result = 503, {"denied": "receiver_unavailable"}
-                if reserved:
-                    engine.finish(p, status == 200)
-                return send(self, status, result)
-            except PolicyUnavailable:
-                return send(self, 503, {"denied": "policy_unavailable"})
-            except (ValueError, TypeError, KeyError, AttributeError):
-                return send(self, 400, {"denied": "schema"})
-            except sqlite3.Error:
-                return send(self, 503, {"denied": "state_unavailable"})
-
-    Server(
-        (os.environ.get("BIND_HOST", "0.0.0.0"), int(os.environ.get("PORT", "8080"))), Handler
-    ).serve_forever()
+        service = _receiver_service(role, role_key, operator_token, state)
+    address = (os.environ.get("BIND_HOST", "0.0.0.0"), int(os.environ.get("PORT", "8080")))
+    _BoundedServer(address, _Handler, service).serve_forever()
 
 
 if __name__ == "__main__":

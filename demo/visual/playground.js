@@ -10,13 +10,6 @@
 const TABS = ["Authoring Studio", "Policy Compiler", "Z3 Verification", "Enforcement", "Human Approval",
   "Security", "Audit", "Policy Lifecycle", "Coverage Matrix"];
 
-const limitPolicy = (n) =>
-  "Customer data may only be exported to internal destinations.\n" +
-  "Wire transfers are permitted only for amounts below " + n +
-  " and after a human approves the specific request.";
-const STANDARD = limitPolicy("5,000");
-const TRANSFER = { recipient_id: "demo-recipient", amount: 4000 };
-
 const EXAMPLES = [
   /* ------------------------------------------------------------------ compiler */
   {
@@ -562,46 +555,10 @@ const ui = {
 
 function exampleById(id) { return EXAMPLES.find((item) => item.id === id); }
 function statusBadge(status) { return el("span", "status " + status, status); }
-function text(value) { return value === undefined || value === null ? "none" : String(value); }
 function bound(value) {
   if (value === undefined || value === null) return "none";
   return Math.abs(value) >= 1e12 ? "∞" : String(value);
 }
-function short(value, size = 8) { return value ? String(value).slice(0, size) + "…" : "none"; }
-
-function detailsBlock(label, value) {
-  const details = el("details");
-  details.appendChild(el("summary", "", label));
-  details.appendChild(el("pre", "", typeof value === "string" ? value : JSON.stringify(value, null, 2)));
-  return details;
-}
-
-function kvTable(rows) {
-  const kv = el("div", "kv");
-  for (const [key, value] of rows) kv.append(el("span", "", key), el("span", "", text(value)));
-  return kv;
-}
-
-function table(headers, rows) {
-  const node = el("table", "boundary-table");
-  const head = el("tr");
-  for (const header of headers) head.appendChild(el("th", "", header));
-  node.appendChild(head);
-  for (const row of rows) {
-    const tr = el("tr");
-    for (const cell of row) tr.appendChild(el("td", "", text(cell)));
-    node.appendChild(tr);
-  }
-  return node;
-}
-
-function outcomeWord(call) {
-  if (call.allowed) return "ALLOW";
-  if (call.pending) return "PENDING";
-  if (call.payload && call.payload.status === 400) return "ERROR 400";
-  return "DENY";
-}
-
 /* ------------------------------------------------------------------- rendering */
 
 function renderTabs() {
@@ -737,23 +694,28 @@ async function runExample(example, card, options = {}) {
 
 /* ------------------------------------------------------------------- dispatch */
 
+const RUNNERS = {
+  compile: (example, run) => runCompile(example, run),
+  verify: (example, run, card, options) => runVerify(example, run, card, options),
+  calls: (example, run) => runCalls(example, run),
+  catalog: (example, run) => runCatalog(run),
+  audit: () => runAudit(),
+  audit_tamper: () => runAuditTamper(),
+  reconcile: () => runReconcile(),
+  unauthorized: () => runUnauthorized(),
+  status: () => runStatus(),
+  publish: (example) => runPublish(example),
+  modify: (example) => runModify(example),
+  revision: () => runRevision(),
+  authorization: (example, run) => runAuthorization(example, run),
+  rulechange: () => runRuleChange()
+};
+
 async function dispatchExample(example, card, options) {
   const run = example.run;
-  if (run.kind === "compile") return runCompile(example, run);
-  if (run.kind === "verify") return runVerify(example, run, card, options);
-  if (run.kind === "calls") return runCalls(example, run);
-  if (run.kind === "catalog") return runCatalog(run);
-  if (run.kind === "audit") return runAudit();
-  if (run.kind === "audit_tamper") return runAuditTamper();
-  if (run.kind === "reconcile") return runReconcile();
-  if (run.kind === "unauthorized") return runUnauthorized();
-  if (run.kind === "status") return runStatus();
-  if (run.kind === "publish") return runPublish(example);
-  if (run.kind === "modify") return runModify(example);
-  if (run.kind === "revision") return runRevision();
-  if (run.kind === "authorization") return runAuthorization(example, run);
-  if (run.kind === "rulechange") return runRuleChange();
-  throw new Error("unknown example kind " + run.kind);
+  const runner = RUNNERS[run.kind];
+  if (!runner) throw new Error("unknown example kind " + run.kind);
+  return runner(example, run, card, options);
 }
 
 async function runCompile(example, run) {
@@ -1113,9 +1075,15 @@ async function ensurePolicy(policy) {
   if (!policy || ui.activeDocument === policy) return;
   const compiled = await api("/api/compile", { document: policy });
   if (compiled.compile.result.document_status !== "ready") throw new Error("example policy did not compile");
-  await api("/api/publish", { review_token: compiled.compile.review_token, auto: true });
-  ui.activeDocument = policy;
+  await activate(policy, compiled.compile.review_token);
+}
+
+/* Sign the reviewed revision (synthetic oracle) and refresh the header state. */
+async function activate(document, reviewToken) {
+  const published = await api("/api/publish", { review_token: reviewToken, auto: true });
+  ui.activeDocument = document;
   renderState(await api("/api/state"));
+  return published.receipt;
 }
 
 async function runCalls(example, run) {
@@ -1254,7 +1222,7 @@ async function runUnauthorized() {
 async function runStatus() {
   const data = await api("/api/state", undefined);
   return { status: data.ready ? "PASS" : "FAIL", expected: "authority reachable",
-    actual: "revision " + text(data.version) + " · gateway " + (data.gateway_started ? "live" : "idle"),
+    actual: "revision " + cellText(data.version) + " · gateway " + (data.gateway_started ? "live" : "idle"),
     why: "The dashboard is connected to the running Studio and gateway.", evidence: { version: data.version, gateway: data.gateway, workspace: data.workspace } };
 }
 
@@ -1262,12 +1230,10 @@ async function runPublish(example) {
   const data = await api("/api/verify", { document: example.policy });
   const result = data.compile.result;
   if (result.document_status !== "ready") return { status: "FAIL", expected: "published", actual: "compile failed" };
-  const receipt = await api("/api/publish", { review_token: data.compile.review_token, auto: true });
-  ui.activeDocument = example.policy;
-  renderState(await api("/api/state", undefined));
-  return { status: "PASS", expected: "signed revision active", actual: "revision " + receipt.receipt.policy_version,
+  const receipt = await activate(example.policy, data.compile.review_token);
+  return { status: "PASS", expected: "signed revision active", actual: "revision " + receipt.policy_version,
     why: "The reviewed revision was signed and activated in the Studio authority (synthetic oracle for scenario classification).",
-    evidence: receipt.receipt };
+    evidence: receipt };
 }
 
 async function runModify(example) {
@@ -1315,20 +1281,15 @@ async function runAuthorization(example, run) {
 async function publishDocument(document) {
   const compiled = await api("/api/compile", { document });
   if (compiled.compile.result.document_status !== "ready") throw new Error("policy did not compile");
-  const receipt = await api("/api/publish", { review_token: compiled.compile.review_token, auto: true });
-  ui.activeDocument = document;
-  renderState(await api("/api/state", undefined));
-  return receipt.receipt.policy_version;
+  return (await activate(document, compiled.compile.review_token)).policy_version;
 }
 
 async function verifyAndPublish(document) {
   const data = await api("/api/verify", { document });
   const result = data.compile.result;
   if (result.document_status !== "ready") throw new Error("policy did not compile");
-  const receipt = await api("/api/publish", { review_token: data.compile.review_token, auto: true });
-  ui.activeDocument = document;
-  renderState(await api("/api/state", undefined));
-  return { revision: receipt.receipt.policy_version, data };
+  const receipt = await activate(document, data.compile.review_token);
+  return { revision: receipt.policy_version, data };
 }
 
 async function runRuleChange() {

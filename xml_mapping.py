@@ -19,6 +19,12 @@ META = {
     "xml_sha256": {"type": "string", "minLength": 64, "maxLength": 64},
     "xml_size_bytes": {"type": "integer", "minimum": 0},
 }
+_MAX_XSD_CHARS = 256 * 1024
+_MAX_NAMESPACES = 32
+_MAX_SELECTOR_CHARS = 1024
+_EXTERNAL_XSD_TAGS = frozenset(
+    "{" + XS + "}" + name for name in ("include", "import", "redefine", "override")
+)
 
 
 def parser():
@@ -66,16 +72,13 @@ def validator(xsd):
     need(root.tag == "{" + XS + "}schema", "invalid XSD root")
     for e in root.iter():
         if isinstance(e.tag, str):
-            need(
-                e.tag
-                not in {"{" + XS + "}" + k for k in ("include", "import", "redefine", "override")},
-                "external XSD reference forbidden",
-            )
-            need(e.tag not in ("{http://www.w3.org/2001/XInclude}include",), "XInclude forbidden")
+            need(e.tag not in _EXTERNAL_XSD_TAGS, "external XSD reference forbidden")
+            need(e.tag != "{http://www.w3.org/2001/XInclude}include", "XInclude forbidden")
     return etree.XMLSchema(root)
 
 
 def normalize(mapping):
+    """Validate a signed XML mapping and return its canonical form."""
     need(
         isinstance(mapping, dict) and set(mapping) == {"xsd", "namespaces", "fields"},
         "invalid XML mapping",
@@ -83,10 +86,10 @@ def normalize(mapping):
     xsd = mapping["xsd"]
     ns = mapping["namespaces"]
     fs = mapping["fields"]
-    need(isinstance(xsd, str) and 0 < len(xsd) <= 256 * 1024, "XSD size budget")
+    need(isinstance(xsd, str) and 0 < len(xsd) <= _MAX_XSD_CHARS, "XSD size budget")
     need(
         isinstance(ns, dict)
-        and len(ns) <= 32
+        and len(ns) <= _MAX_NAMESPACES
         and all(
             isinstance(k, str)
             and FIELD.fullmatch(k)
@@ -97,36 +100,35 @@ def normalize(mapping):
         ),
         "invalid namespace mapping",
     )
-    need(isinstance(fs, dict) and 0 < len(fs) <= MAX_SCHEMA_FIELDS - 2, "invalid XML fields")
-    out = {}
-    from lxml import etree
-
+    # Room is reserved for the META fields added to every mapped request.
+    need(
+        isinstance(fs, dict) and 0 < len(fs) <= MAX_SCHEMA_FIELDS - len(META), "invalid XML fields"
+    )
     validator(xsd)
-    for name, f in sorted(fs.items()):
-        need(
-            isinstance(name, str) and FIELD.fullmatch(name) and name not in META,
-            "invalid XML field",
-        )
-        need(isinstance(f, dict) and set(f) == {"select", "schema"}, "invalid field mapping")
-        select = f["select"]
-        s = schema_field(f["schema"])
-        need(
-            isinstance(select, str) and len(select) <= 1024 and SELECTOR.fullmatch(select),
-            "restricted absolute XPath required",
-        )
-        etree.XPath(select, namespaces=ns, smart_strings=False)
-        need(
-            not s.get("nullable")
-            and (
-                s["type"] in ("integer", "number", "boolean", "string")
-                or s["type"] == "array"
-                and s["items"]["type"] in ("integer", "number", "boolean", "string")
-                and not s["items"].get("nullable")
-            ),
-            "XML field must be scalar or scalar array",
-        )
-        out[name] = {"select": select, "schema": s}
+    out = {name: _normalize_field(name, f, ns) for name, f in sorted(fs.items())}
     return {"xsd": xsd, "namespaces": ns, "fields": out}
+
+
+def _normalize_field(name, f, namespaces):
+    from lxml import etree
+    from schema_tree import is_scalar_or_scalar_array
+
+    need(
+        isinstance(name, str) and FIELD.fullmatch(name) and name not in META,
+        "invalid XML field",
+    )
+    need(isinstance(f, dict) and set(f) == {"select", "schema"}, "invalid field mapping")
+    select = f["select"]
+    s = schema_field(f["schema"])
+    need(
+        isinstance(select, str)
+        and len(select) <= _MAX_SELECTOR_CHARS
+        and SELECTOR.fullmatch(select),
+        "restricted absolute XPath required",
+    )
+    etree.XPath(select, namespaces=namespaces, smart_strings=False)
+    need(is_scalar_or_scalar_array(s), "XML field must be scalar or scalar array")
+    return {"select": select, "schema": s}
 
 
 @dataclass(frozen=True)
@@ -134,9 +136,21 @@ class XMLPayload:
     spool: Spool
 
 
-def decode(mapping, payload):
+def _selection_value(x, s):
+    """Typed value of one XPath match: a leaf element or an attribute string."""
     from lxml import etree
     from http_contract import scalar
+
+    if isinstance(x, etree._Element):
+        need(len(x) == 0, "XML scalar selection contains child nodes")
+        x = x.text or ""
+    need(isinstance(x, str), "XML selection is not text")
+    return scalar(x, s)
+
+
+def decode(mapping, payload):
+    """Validate the sealed payload against the signed XSD and project its fields."""
+    from lxml import etree
     from schema_tree import OPTIONAL
 
     need(isinstance(payload, Spool) and payload.sealed, "sealed XML payload required")
@@ -151,21 +165,13 @@ def decode(mapping, payload):
     for name, f in mapping["fields"].items():
         s = f["schema"]
         matches = root.xpath(f["select"], namespaces=mapping["namespaces"], smart_strings=False)
-
-        def value(x, s):
-            if isinstance(x, etree._Element):
-                need(len(x) == 0, "XML scalar selection contains child nodes")
-                x = x.text or ""
-            need(isinstance(x, str), "XML selection is not text")
-            return scalar(x, s)
-
         if s["type"] == "array":
-            result[name] = [value(x, s["items"]) for x in matches]
+            result[name] = [_selection_value(x, s["items"]) for x in matches]
         elif not matches and s.get(OPTIONAL):
             continue
         else:
             need(len(matches) == 1, "missing or ambiguous XML field")
-            result[name] = value(matches[0], s)
+            result[name] = _selection_value(matches[0], s)
     result.update(xml_sha256=payload.hash.hexdigest(), xml_size_bytes=payload.size)
     return result, {"__xml": XMLPayload(payload)}
 

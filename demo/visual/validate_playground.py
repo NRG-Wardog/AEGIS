@@ -126,6 +126,132 @@ def check_extras(page, rows, timeout):
     )
 
 
+def run_example(page, example, timeout):
+    """Run one supported example card and read back what the console reports."""
+    page.get_by_role("button", name=example["tab"], exact=True).click()
+    card = page.locator(f'[data-example-id="{example["id"]}"]')
+    card.wait_for(state="visible", timeout=15000)
+    card.get_by_role("button", name="Load example").click()
+    card.locator("button.run-example").click()
+    done = card.locator(".example-result .status.PASS, .example-result .status.FAIL").first
+    try:
+        done.wait_for(state="visible", timeout=timeout * 1000)
+        status = done.inner_text().strip()
+    except Exception:  # noqa: BLE001
+        status = "FAIL"
+    head = text_of(card.locator(".result-head"))
+    actual = head.split("actual:", 1)[1].strip() if "actual:" in head else head
+    details = card.locator("details")
+    try:
+        evidence_text = (card.locator("details pre").first.text_content() or "")[:220].replace(
+            "\n", " "
+        )
+    except Exception:  # noqa: BLE001
+        evidence_text = ""
+    evidence = (evidence_text or "browser-executed") + f" · {details.count()} evidence block(s)"
+    return {**example, "status": status, "actual": actual, "evidence": evidence}
+
+
+def run_examples(page, rows, only, timeout):
+    examples = page.evaluate(
+        "window.AEGIS.EXAMPLES.map(e => ({id:e.id, tab:e.tab, name:e.name, expected:e.expected, unsupported:e.unsupported || null}))"
+    )
+    print(f"discovered {len(examples)} examples", flush=True)
+    for example in examples:
+        if only and example["id"] not in only:
+            continue
+        if example["unsupported"]:
+            rows.append(
+                {
+                    **example,
+                    "status": "UNSUPPORTED",
+                    "actual": example["unsupported"],
+                    "evidence": "Labelled in the card; no simulated result.",
+                }
+            )
+            print(f"UNSUPPORTED {example['id']}", flush=True)
+            continue
+        row = run_example(page, example, timeout)
+        rows.append(row)
+        print(f"{row['status']:11} {example['id']}: {row['actual'][:120]}", flush=True)
+
+
+def check_dashboard(page, rows, base):
+    """The "Run Judge Demo" button and deep links must keep working."""
+    page.get_by_role("button", name="Run Judge Demo").click()
+    try:
+        page.wait_for_function(
+            "() => document.getElementById('agent-log').textContent.includes('HMAC audit chain verified')",
+            timeout=180000,
+        )
+        judge_ok = True
+    except Exception:  # noqa: BLE001
+        judge_ok = False
+    rows.append(
+        {
+            "id": "dashboard-judge-demo",
+            "tab": "Dashboard",
+            "name": "Run Judge Demo button",
+            "expected": "the pre-existing automated walkthrough completes",
+            "actual": "completed" if judge_ok else "did not complete",
+            "evidence": "browser · agent log contains the audit verification line",
+            "status": "PASS" if judge_ok else "FAIL",
+        }
+    )
+    print(f"{'PASS' if judge_ok else 'FAIL'} dashboard-judge-demo", flush=True)
+
+    # Hash navigation must open the Z3 contradiction example ready to run.
+    page.goto(base + "/#z-contradiction", wait_until="networkidle")
+    page.wait_for_selector('[data-example-id="z-contradiction"].tour-highlight', timeout=15000)
+    z3_tab = page.locator("#tabs .tab.on").inner_text().strip()
+    ready = z3_tab == "Z3 Verification"
+    rows.append(
+        {
+            "id": "hash-navigation",
+            "tab": "Dashboard",
+            "name": "Deep link #z-contradiction",
+            "expected": "Z3 Verification tab, contradiction card highlighted",
+            "actual": "tab " + z3_tab + ", card highlighted",
+            "evidence": "browser · location.hash",
+            "status": "PASS" if ready else "FAIL",
+        }
+    )
+    print(f"{'PASS' if ready else 'FAIL'} hash-navigation", flush=True)
+
+
+def markdown_report(report):
+    summary = report["summary"]
+    markdown = [
+        "# Playground coverage matrix",
+        "",
+        f"Executed in a real browser against `{report['base']}` in {report['duration_s']} s.",
+        "",
+        f"**{summary.get('PASS', 0)} PASS · {summary.get('FAIL', 0)} FAIL · {summary.get('UNSUPPORTED', 0)} UNSUPPORTED**",
+        "",
+        "| Capability | Example | Expected | Actual | Evidence | Status |",
+        "|---|---|---|---|---|---|",
+    ]
+    for row in report["rows"]:
+        cells = [
+            row["tab"],
+            row["name"],
+            row["expected"],
+            row["actual"],
+            row["evidence"],
+            row["status"],
+        ]
+        markdown.append(
+            "| "
+            + " | ".join(str(cell).replace("|", "\\|").replace("\n", " ") for cell in cells)
+            + " |"
+        )
+    if report["console_errors"]:
+        markdown += ["", "## Console errors", ""] + [
+            "- `" + error.replace("`", "'") + "`" for error in report["console_errors"]
+        ]
+    return "\n".join(markdown) + "\n"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default=DEFAULT_BASE)
@@ -161,96 +287,11 @@ def main(argv=None):
         page.on("pageerror", lambda error: console_errors.append("pageerror: " + str(error)))
         page.goto(args.base, wait_until="networkidle")
         page.wait_for_selector("#tabs .tab")
-        examples = page.evaluate(
-            "window.AEGIS.EXAMPLES.map(e => ({id:e.id, tab:e.tab, name:e.name, expected:e.expected, unsupported:e.unsupported || null}))"
-        )
-        print(f"discovered {len(examples)} examples", flush=True)
-
-        for example in examples:
-            if only and example["id"] not in only:
-                continue
-            if example["unsupported"]:
-                rows.append(
-                    {
-                        **example,
-                        "status": "UNSUPPORTED",
-                        "actual": example["unsupported"],
-                        "evidence": "Labelled in the card; no simulated result.",
-                    }
-                )
-                print(f"UNSUPPORTED {example['id']}", flush=True)
-                continue
-            page.get_by_role("button", name=example["tab"], exact=True).click()
-            card = page.locator(f'[data-example-id="{example["id"]}"]')
-            card.wait_for(state="visible", timeout=15000)
-            card.get_by_role("button", name="Load example").click()
-            card.locator("button.run-example").click()
-            done = card.locator(".example-result .status.PASS, .example-result .status.FAIL").first
-            try:
-                done.wait_for(state="visible", timeout=args.timeout * 1000)
-                status = done.inner_text().strip()
-            except Exception:  # noqa: BLE001
-                status = "FAIL"
-            head = text_of(card.locator(".result-head"))
-            actual = head.split("actual:", 1)[1].strip() if "actual:" in head else head
-            details = card.locator("details")
-            try:
-                evidence_text = (card.locator("details pre").first.text_content() or "")[
-                    :220
-                ].replace("\n", " ")
-            except Exception:  # noqa: BLE001
-                evidence_text = ""
-            evidence = (
-                evidence_text or "browser-executed"
-            ) + f" · {details.count()} evidence block(s)"
-            rows.append({**example, "status": status, "actual": actual, "evidence": evidence})
-            print(f"{status:11} {example['id']}: {actual[:120]}", flush=True)
-
-        # The pre-existing "Run Judge Demo" control must still complete.
+        run_examples(page, rows, only, args.timeout)
         if not args.no_extras:
             check_extras(page, rows, args.timeout)
         if not args.no_dashboard:
-            page.get_by_role("button", name="Run Judge Demo").click()
-            try:
-                page.wait_for_function(
-                    "() => document.getElementById('agent-log').textContent.includes('HMAC audit chain verified')",
-                    timeout=180000,
-                )
-                judge_ok = True
-            except Exception:  # noqa: BLE001
-                judge_ok = False
-            rows.append(
-                {
-                    "id": "dashboard-judge-demo",
-                    "tab": "Dashboard",
-                    "name": "Run Judge Demo button",
-                    "expected": "the pre-existing automated walkthrough completes",
-                    "actual": "completed" if judge_ok else "did not complete",
-                    "evidence": "browser · agent log contains the audit verification line",
-                    "status": "PASS" if judge_ok else "FAIL",
-                }
-            )
-            print(f"{'PASS' if judge_ok else 'FAIL'} dashboard-judge-demo", flush=True)
-
-            # Hash navigation must open the Z3 contradiction example ready to run.
-            page.goto(args.base + "/#z-contradiction", wait_until="networkidle")
-            page.wait_for_selector(
-                '[data-example-id="z-contradiction"].tour-highlight', timeout=15000
-            )
-            z3_tab = page.locator("#tabs .tab.on").inner_text().strip()
-            ready = z3_tab == "Z3 Verification"
-            rows.append(
-                {
-                    "id": "hash-navigation",
-                    "tab": "Dashboard",
-                    "name": "Deep link #z-contradiction",
-                    "expected": "Z3 Verification tab, contradiction card highlighted",
-                    "actual": "tab " + z3_tab + ", card highlighted",
-                    "evidence": "browser · location.hash",
-                    "status": "PASS" if ready else "FAIL",
-                }
-            )
-            print(f"{'PASS' if ready else 'FAIL'} hash-navigation", flush=True)
+            check_dashboard(page, rows, args.base)
         browser.close()
 
     summary = {"PASS": 0, "FAIL": 0, "UNSUPPORTED": 0}
@@ -266,35 +307,7 @@ def main(argv=None):
     }
     output = Path(args.output)
     output.write_text(json.dumps(report, indent=2), encoding="utf-8")
-    markdown = [
-        "# Playground coverage matrix",
-        "",
-        f"Executed in a real browser against `{args.base}` in {report['duration_s']} s.",
-        "",
-        f"**{summary.get('PASS', 0)} PASS · {summary.get('FAIL', 0)} FAIL · {summary.get('UNSUPPORTED', 0)} UNSUPPORTED**",
-        "",
-        "| Capability | Example | Expected | Actual | Evidence | Status |",
-        "|---|---|---|---|---|---|",
-    ]
-    for row in rows:
-        cells = [
-            row["tab"],
-            row["name"],
-            row["expected"],
-            row["actual"],
-            row["evidence"],
-            row["status"],
-        ]
-        markdown.append(
-            "| "
-            + " | ".join(str(cell).replace("|", "\\|").replace("\n", " ") for cell in cells)
-            + " |"
-        )
-    if console_errors:
-        markdown += ["", "## Console errors", ""] + [
-            "- `" + error.replace("`", "'") + "`" for error in console_errors
-        ]
-    (output.parent / "COVERAGE.md").write_text("\n".join(markdown) + "\n", encoding="utf-8")
+    (output.parent / "COVERAGE.md").write_text(markdown_report(report), encoding="utf-8")
     print(json.dumps(summary), flush=True)
     print("report:", output, flush=True)
     return 1 if summary.get("FAIL") else 0

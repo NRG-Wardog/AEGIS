@@ -7,6 +7,23 @@ const DEFAULT_POLICY = $("policy").value;
 const state = { token: null, scenarios: [], choices: new Map(), catalog: [], pending: null,
   lastTransfer: null, lastApproved: null, controls: [], busy: false, autoRunning: false };
 
+/* Shared with authoring.js and playground.js, which index.html loads after this file. */
+const limitPolicy = (n) =>
+  "Customer data may only be exported to internal destinations.\n" +
+  "Wire transfers are permitted only for amounts below " + n +
+  " and after a human approves the specific request.";
+const STANDARD = limitPolicy("5,000");
+const TRANSFER = { recipient_id: "demo-recipient", amount: 4000 };
+const cellText = (value, missing = "none") => value === undefined || value === null ? missing : String(value);
+function short(value, size = 8) { return value ? String(value).slice(0, size) + "…" : "none"; }
+
+function outcomeWord(call) {
+  if (call.allowed) return "ALLOW";
+  if (call.pending) return "PENDING";
+  if (call.payload && call.payload.status === 400) return "ERROR 400";
+  return "DENY";
+}
+
 async function api(path, body) {
   const response = await fetch(path, body === undefined ? {} : {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -15,12 +32,30 @@ async function api(path, body) {
   return data;
 }
 
-function raw(label, value) {
-  const details = el("details");
+function detailsBlock(label, value, cls) {
+  const details = el("details", cls);
   details.appendChild(el("summary", "", label));
-  const pre = el("pre", "", JSON.stringify(value, null, 2));
-  details.appendChild(pre);
+  details.appendChild(el("pre", "", typeof value === "string" ? value : JSON.stringify(value, null, 2)));
   return details;
+}
+
+function kvTable(rows) {
+  const kv = el("div", "kv");
+  for (const [key, value] of rows) kv.append(el("span", "", key), el("span", "", cellText(value)));
+  return kv;
+}
+
+function table(headers, rows, missing) {
+  const grid = el("table", "boundary-table");
+  const head = el("tr");
+  for (const header of headers) head.appendChild(el("th", "", header));
+  grid.appendChild(head);
+  for (const row of rows) {
+    const tr = el("tr");
+    for (const cell of row) tr.appendChild(el("td", "", cellText(cell, missing)));
+    grid.appendChild(tr);
+  }
+  return grid;
 }
 
 function renderState(s) {
@@ -63,7 +98,7 @@ function renderCompile(data) {
     if (r.summary) card.appendChild(el("p", "", r.summary));
     if (r.missing) for (const missing of r.missing) card.appendChild(el("p", "", "? " + missing.question));
     if (r.options) for (const option of r.options) card.appendChild(el("p", "", "option " + option.id + ": " + option.summary));
-    if (r.ir) card.appendChild(raw("typed IR", r.ir));
+    if (r.ir) card.appendChild(detailsBlock("typed IR", r.ir));
     stack.appendChild(card);
   }
   for (const item of result.ignored || []) stack.appendChild(el("p", "hint", "ignored: " + item.text + " (" + item.reason + ")"));
@@ -85,7 +120,6 @@ function renderCompile(data) {
   $("publish").disabled = !state.token;
   $("publish-auto").disabled = !state.token;
   renderState(data.state);
-  if (compiled.catalog_changes) raw; // no-op, details live in the rule cards
 }
 
 function renderScenarios() {
@@ -179,7 +213,8 @@ function renderDecision(call) {
     card.appendChild(el("p", "", "responsible policy " + id + (control ? ": " + control.source_clause : "")));
   }
   if (call.allowed) {
-    const grants = state.catalog.filter((c) => call.action.endsWith("__" + c.action.split("__").pop()) ||
+    // Catalog actions may carry a "target__" prefix that the gateway call does not.
+    const grants = state.catalog.filter((c) =>
       call.action === c.action || call.action.includes(c.action.split("__").pop()));
     for (const control of grants.slice(0, 3)) {
       card.appendChild(el("p", "", "active control " + control.id + ": " + control.condition_text));
@@ -187,7 +222,7 @@ function renderDecision(call) {
   }
   card.appendChild(el("p", "", "backend receipts: " + call.receipts_before + " -> " + call.receipts_after +
     " (delta " + Math.max(0, call.receipts_after - call.receipts_before) + ")"));
-  card.appendChild(raw("full gateway response", call));
+  card.appendChild(detailsBlock("full gateway response", call));
   box.appendChild(card);
 }
 
@@ -212,10 +247,12 @@ async function animate(outcome) {
   packet.style.opacity = "0";
 }
 
+const LOG_LINE_LIMIT = 60;
+
 function log(text, kind) {
   const line = el("div", kind || "", new Date().toLocaleTimeString() + "  " + text);
   $("agent-log").prepend(line);
-  while ($("agent-log").children.length > 60) $("agent-log").lastChild.remove();
+  while ($("agent-log").children.length > LOG_LINE_LIMIT) $("agent-log").lastChild.remove();
 }
 
 async function call(action, args, tag) {
@@ -231,7 +268,7 @@ async function call(action, args, tag) {
     if (result.pending && result.payload && result.payload.request_id) {
       state.pending = result.payload.request_id;
       $("approve").disabled = false;
-      $("approve").textContent = "Approve " + result.payload.request_id.slice(0, 8) + "…";
+      $("approve").textContent = "Approve " + short(result.payload.request_id);
     }
     return result;
   } catch (error) {
@@ -244,7 +281,7 @@ async function approve() {
   if (!state.pending) return;
   try {
     const data = await api("/api/approve", { request_id: state.pending });
-    log("human approval issued for " + state.pending.slice(0, 8) + "…", "pend");
+    log("human approval issued for " + short(state.pending), "pend");
     $("approve").disabled = true; $("approve").textContent = "Approve pending";
     state.lastApproved = state.pending; state.pending = null;
     $("replay").disabled = false;
@@ -285,24 +322,23 @@ async function runCall(kind) {
   }
 }
 
-const VALID = DEFAULT_POLICY;
 async function autoRun() {
   if (state.autoRunning) return;
   state.autoRunning = true; $("auto").disabled = true;
-  $("policy").value = VALID;
+  $("policy").value = DEFAULT_POLICY;
   log("AUTOMATED JUDGE MODE · synthetic oracle for activation, real gateway decisions", "pend");
-  const compiled = await compile(VALID);
+  const compiled = await compile(DEFAULT_POLICY);
   await sleep(500);
   if (compiled) {
     await publish(true);
     await sleep(400);
     await call("export_customer_data", { destination: "internal" });
     await call("export_customer_data", { destination: "external" });
-    await call("wire_transfer", { recipient_id: "demo-recipient", amount: 4000 });
+    await call("wire_transfer", TRANSFER);
     await approve();
     await sleep(300);
-    await call("wire_transfer", { recipient_id: "demo-recipient", amount: 4000 });
-    await call("wire_transfer", { recipient_id: "demo-recipient", amount: 4000 });
+    await call("wire_transfer", TRANSFER);
+    await call("wire_transfer", TRANSFER);
     await verifyAudit();
   }
   state.autoRunning = false; $("auto").disabled = false;
@@ -333,12 +369,16 @@ async function reset() {
 function wire() {
   $("compile").onclick = () => compile($("policy").value);
   $("conflict").onclick = async () => {
-    const conflicting = VALID + "\nAgents must never export customer data.";
+    const conflicting = DEFAULT_POLICY + "\nAgents must never export customer data.";
     $("policy").value = conflicting;
     await compile(conflicting);
     log("contradictory policy submitted · publication must be blocked", "deny");
   };
-  $("correct").onclick = async () => { $("policy").value = VALID; await compile(VALID); log("policy corrected", "allow"); };
+  $("correct").onclick = async () => {
+    $("policy").value = DEFAULT_POLICY;
+    await compile(DEFAULT_POLICY);
+    log("policy corrected", "allow");
+  };
   $("publish").onclick = () => publish(false);
   $("publish-auto").onclick = () => publish(true);
   document.querySelectorAll("[data-call]").forEach((button) => { button.onclick = () => runCall(button.dataset.call); });

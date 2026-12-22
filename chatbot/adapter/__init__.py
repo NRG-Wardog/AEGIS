@@ -32,6 +32,10 @@ from .types import (
 
 IMPLEMENTATIONS = {"mock": mock.compile_document, "real": real.compile_document}
 SEVERITIES = {"error", "warning"}
+DOCUMENT_STATUSES = ("ready", "incomplete")
+RESPONSE_KEYS = {"interface_version", "document_status", "rules", "ignored", "policy_findings"}
+ANSWER_KEYS = ("rule_id", "id", "value")
+CHOICE_KEYS = ("rule_id", "option_id")
 
 __all__ = ["compile_document", "check_response", "DocumentResult", "Answer", "Choice"]
 
@@ -94,60 +98,65 @@ def _valid_rule_result(result, source: str) -> bool:
     return False
 
 
+def _is_rule(rule) -> bool:
+    """The envelope of one rule; its result is checked separately."""
+    return (
+        isinstance(rule, dict)
+        and set(rule) == {"id", "source", "result"}
+        and _is_str(rule["id"])
+        and _is_str(rule["source"])
+    )
+
+
+def _checked_rule(rule):
+    """A copy of the rule, with a malformed result replaced by "rephrase"."""
+    result = rule["result"] if _valid_rule_result(rule["result"], rule["source"]) else rephrase()
+    return {"id": rule["id"], "source": rule["source"], "result": result}
+
+
+def _is_ignored(item) -> bool:
+    return (
+        isinstance(item, dict)
+        and set(item) == {"text", "reason"}
+        and isinstance(item["text"], str)
+        and _is_str(item["reason"])
+    )
+
+
+def _is_finding(finding, rule_ids) -> bool:
+    return (
+        isinstance(finding, dict)
+        and set(finding) == {"severity", "kind", "rules", "message"}
+        and finding["severity"] in SEVERITIES
+        and _is_str(finding["kind"])
+        and isinstance(finding["rules"], list)
+        and all(r in rule_ids for r in finding["rules"])
+        and _is_str(finding["message"])
+    )
+
+
 def check_response(response) -> DocumentResult | None:
     """Return a contract-conforming copy of the response, or None if it is unusable."""
-    if not isinstance(response, dict) or set(response) != {
-        "interface_version",
-        "document_status",
-        "rules",
-        "ignored",
-        "policy_findings",
-    }:
+    if not isinstance(response, dict) or set(response) != RESPONSE_KEYS:
         return None
     if response["interface_version"] != INTERFACE_VERSION:
         return None
-    if response["document_status"] not in ("ready", "incomplete"):
+    if response["document_status"] not in DOCUMENT_STATUSES:
         return None
     rules, ignored, findings = (response["rules"], response["ignored"], response["policy_findings"])
-    if not (isinstance(rules, list) and isinstance(ignored, list) and isinstance(findings, list)):
+    if not all(isinstance(part, list) for part in (rules, ignored, findings)):
+        return None
+    if not all(_is_rule(rule) for rule in rules):
         return None
 
-    clean_rules = []
-    for rule in rules:
-        if not (
-            isinstance(rule, dict)
-            and set(rule) == {"id", "source", "result"}
-            and _is_str(rule["id"])
-            and _is_str(rule["source"])
-        ):
-            return None
-        result = (
-            rule["result"] if _valid_rule_result(rule["result"], rule["source"]) else rephrase()
-        )
-        clean_rules.append({"id": rule["id"], "source": rule["source"], "result": result})
+    clean_rules = [_checked_rule(rule) for rule in rules]
     ids = [rule["id"] for rule in clean_rules]
     if len(set(ids)) != len(ids):
         return None
-
-    for item in ignored:
-        if not (
-            isinstance(item, dict)
-            and set(item) == {"text", "reason"}
-            and isinstance(item["text"], str)
-            and _is_str(item["reason"])
-        ):
-            return None
-    for finding in findings:
-        if not (
-            isinstance(finding, dict)
-            and set(finding) == {"severity", "kind", "rules", "message"}
-            and finding["severity"] in SEVERITIES
-            and _is_str(finding["kind"])
-            and isinstance(finding["rules"], list)
-            and all(r in ids for r in finding["rules"])
-            and _is_str(finding["message"])
-        ):
-            return None
+    if not all(_is_ignored(item) for item in ignored):
+        return None
+    if not all(_is_finding(finding, ids) for finding in findings):
+        return None
 
     checked = document_result(clean_rules, ignored, findings)
     # "ready" needs both: the compiler's claim and our own recomputation.
@@ -156,24 +165,14 @@ def check_response(response) -> DocumentResult | None:
     return checked
 
 
-def _clean_answers(answers) -> list[Answer]:
-    if not isinstance(answers, list):
+def _string_records(items, keys) -> list:
+    """Copies of the entries that carry a string under every key; the rest are dropped."""
+    if not isinstance(items, list):
         return []
     return [
-        {"rule_id": a["rule_id"], "id": a["id"], "value": a["value"]}
-        for a in answers
-        if isinstance(a, dict)
-        and all(isinstance(a.get(k), str) for k in ("rule_id", "id", "value"))
-    ]
-
-
-def _clean_choices(choices) -> list[Choice]:
-    if not isinstance(choices, list):
-        return []
-    return [
-        {"rule_id": c["rule_id"], "option_id": c["option_id"]}
-        for c in choices
-        if isinstance(c, dict) and all(isinstance(c.get(k), str) for k in ("rule_id", "option_id"))
+        {key: item[key] for key in keys}
+        for item in items
+        if isinstance(item, dict) and all(isinstance(item.get(key), str) for key in keys)
     ]
 
 
@@ -184,7 +183,11 @@ def compile_document(
         if not _is_str(document):
             return failure(document)
         mode = os.environ.get("COMPILER_MODE", "mock").strip().lower()
-        response = IMPLEMENTATIONS[mode](document, _clean_answers(answers), _clean_choices(choices))
+        response = IMPLEMENTATIONS[mode](
+            document,
+            _string_records(answers, ANSWER_KEYS),
+            _string_records(choices, CHOICE_KEYS),
+        )
         return check_response(response) or failure(document)
     except Exception:
         return failure(document)

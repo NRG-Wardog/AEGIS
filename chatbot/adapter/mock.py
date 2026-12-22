@@ -34,7 +34,8 @@ from .types import (
     MissingItem,
     Rule,
     RuleResult,
-    ambiguous,
+    choice_for,
+    choose,
     document_result,
     needs_info,
     ok,
@@ -218,8 +219,7 @@ def _recognise(text: str, answers: dict[str, str], choice: str | None) -> RuleRe
                 "source": text,
             }
             options.append({"id": option_id, "ir": ir, "summary": summarize(ir)})
-        picked = next((o for o in options if o["id"] == choice), None)
-        return ok(picked["ir"], picked["summary"]) if picked else ambiguous(options)
+        return choose(options, choice)
 
     tool = _tool(text)
     if tool and re.search(
@@ -282,7 +282,7 @@ def compile_document(
             for a in answers or []
             if a["rule_id"] == rule_id and a["value"].strip()
         }
-        choice = next((c["option_id"] for c in choices or [] if c["rule_id"] == rule_id), None)
+        choice = choice_for(choices, rule_id)
         try:
             result = _recognise(text, rule_answers, choice)
         except Exception:

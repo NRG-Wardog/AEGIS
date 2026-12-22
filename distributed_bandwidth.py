@@ -10,6 +10,8 @@ import re
 from pathlib import Path
 from generic_policy import need
 
+MICROSECONDS = 1_000_000
+
 SCRIPT = """
 local rate = tonumber(ARGV[1])
 local size = tonumber(ARGV[2])
@@ -35,7 +37,7 @@ class RedisPacer:
         )
         need(type(rate) is int and 0 <= rate <= 10**12, "invalid bandwidth rate")
         self.client, self.key, self.rate, self.sleep = client, key, rate, sleep
-        self.max_wait = max_wait_seconds * 1000000
+        self.max_wait = max_wait_seconds * MICROSECONDS
 
     async def charge(self, n):
         from bandwidth import TransportLimited, TransportUnavailable
@@ -55,7 +57,7 @@ class RedisPacer:
             "shared bandwidth reservation rejected",
         )
         if wait:
-            await self.sleep(wait / 1000000)
+            await self.sleep(wait / MICROSECONDS)
 
 
 async def configured(ingress, egress):

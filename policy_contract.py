@@ -3,6 +3,15 @@
 import re
 from action_registry import TOOLS
 
+# Clause limits, shared with the deterministic compiler (policy_ir).
+MAX_STEP_UP_SECONDS = 86400
+MAX_REVOCATION_DELAY_SECONDS = 3600
+MAX_PROVENANCE_FIELDS = 16
+MAX_LIST_ITEMS = 64
+MAX_SOURCE_CHARS = 50000
+# The IR numbers weekdays by position in this tuple.
+WEEKDAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
 
 def require(condition, message="unsupported or invalid control"):
     if not condition:
@@ -17,7 +26,7 @@ def strings(value, pattern, *, empty=False):
     return (
         isinstance(value, list)
         and (empty or bool(value))
-        and len(value) <= 64
+        and len(value) <= MAX_LIST_ITEMS
         and all(isinstance(x, str) and re.fullmatch(pattern, x) for x in value)
         and len(set(value)) == len(value)
     )
@@ -31,7 +40,7 @@ def validate_control(rule):
         and isinstance(p, dict)
         and isinstance(source, str)
         and bool(source.strip())
-        and len(source) <= 50000
+        and len(source) <= MAX_SOURCE_CHARS
     )
 
     def keys(*names):
@@ -43,7 +52,7 @@ def validate_control(rule):
     elif k == "step_up":
         keys("tool", "seconds")
         require(isinstance(p["tool"], str) and p["tool"] in TOOLS, "unknown tool")
-        require(integer(p["seconds"], 1, 86400))
+        require(integer(p["seconds"], 1, MAX_STEP_UP_SECONDS))
     elif k == "human_approval":
         keys("tools", "mutates")
         require(
@@ -78,7 +87,7 @@ def validate_control(rule):
     elif k == "session_end":
         keys("maximum_delay_seconds", "enforced_delay_seconds")
         require(
-            integer(p["maximum_delay_seconds"], 1, 3600)
+            integer(p["maximum_delay_seconds"], 1, MAX_REVOCATION_DELAY_SECONDS)
             and type(p["enforced_delay_seconds"]) is int
             and p["enforced_delay_seconds"] == 0
         )
@@ -86,7 +95,7 @@ def validate_control(rule):
         keys("required")
         require(
             strings(p["required"], r"[a-z][a-z0-9_]{0,47}")
-            and len(p["required"]) <= 16
+            and len(p["required"]) <= MAX_PROVENANCE_FIELDS
             and not {"action", "skill"} & set(p["required"])
         )
     else:

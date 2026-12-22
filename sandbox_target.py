@@ -13,6 +13,9 @@ import subprocess
 from contextlib import contextmanager
 from pathlib import Path
 
+MAX_READ_CHARS = 4096
+PROCESS_TIMEOUT_SECONDS = 3
+
 
 def compile_boundary(source):
     source = " ".join(source.split())
@@ -71,16 +74,17 @@ def authorize(artifact, action, *, approved=False):
     return False
 
 
+def _is_reparse_point(meta):
+    """Windows junctions and symlinks; always false where the attribute is absent."""
+    return getattr(meta, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+
+
 def verify_directory(path):
     """Reject symlinks/reparse points in every existing ancestor."""
     path = Path(os.path.abspath(path))
     for component in (*reversed(path.parents), path):
         meta = component.lstat()
-        if (
-            stat.S_ISLNK(meta.st_mode)
-            or not stat.S_ISDIR(meta.st_mode)
-            or getattr(meta, "st_file_attributes", 0) & 0x400
-        ):
+        if stat.S_ISLNK(meta.st_mode) or not stat.S_ISDIR(meta.st_mode) or _is_reparse_point(meta):
             raise PermissionError("unsafe directory")
     return path
 
@@ -95,11 +99,7 @@ def file_name(value):
 
 
 def check_regular(meta):
-    if (
-        not stat.S_ISREG(meta.st_mode)
-        or meta.st_nlink != 1
-        or getattr(meta, "st_file_attributes", 0) & 0x400
-    ):
+    if not stat.S_ISREG(meta.st_mode) or meta.st_nlink != 1 or _is_reparse_point(meta):
         raise PermissionError("unsafe file")
 
 
@@ -191,10 +191,8 @@ class LocalBroker:
             self.approvals[token] = json.dumps(action, sort_keys=True)
         return token
 
-    def execute(self, action, *, approval=None, approved=False):
-        if approved:
-            raise PermissionError("boolean approval is not a credential")
-        kind = action.get("kind")
+    def _admit(self, kind, action, approval):
+        """Authorize atomically, consuming a tool approval so it cannot be replayed."""
         with self.lock:
             authorized = isinstance(approval, str) and self.approvals.get(approval) == json.dumps(
                 action, sort_keys=True
@@ -203,32 +201,45 @@ class LocalBroker:
                 raise PermissionError("boundary denied")
             if kind == "tool":
                 self.approvals.pop(approval)
-        result = {"ok": True}
+
+    def _file_effect(self, kind, action):
+        """Perform an authorized read or write, returning the result fields it adds."""
+        directory = self.input if kind == "read" else self.output
+        try:
+            with safe_open(directory, file_name(action["path"]), write=kind == "write") as stream:
+                if kind == "write":
+                    stream.write("synthetic write")
+                    return {}
+                content = stream.read(MAX_READ_CHARS + 1)
+                if len(content) > MAX_READ_CHARS:
+                    raise PermissionError("oversize file")
+                return {"text": content}
+        except OSError as exc:
+            raise PermissionError("file operation denied") from exc
+
+    def _effect(self, kind, action):
         if kind in ("read", "write"):
-            directory = self.input if kind == "read" else self.output
-            try:
-                with safe_open(
-                    directory, file_name(action["path"]), write=kind == "write"
-                ) as stream:
-                    if kind == "read":
-                        result["text"] = stream.read(4097)
-                        if len(result["text"]) > 4096:
-                            raise PermissionError("oversize file")
-                    else:
-                        stream.write("synthetic write")
-            except OSError as exc:
-                raise PermissionError("file operation denied") from exc
-        elif kind == "process":
-            result["stdout"] = subprocess.check_output(
+            return self._file_effect(kind, action)
+        if kind == "process":
+            output = subprocess.check_output(
                 [sys.executable, "-I", "-c", "print('fixture process')"],
                 text=True,
-                timeout=3,
+                timeout=PROCESS_TIMEOUT_SECONDS,
                 env={},
-            ).strip()
-        elif kind == "egress":
-            result["receipt"] = "synthetic local host/method receipt"
-        elif kind == "tool":
-            result["receipt"] = "synthetic approved tool"
+            )
+            return {"stdout": output.strip()}
+        if kind == "egress":
+            return {"receipt": "synthetic local host/method receipt"}
+        if kind == "tool":
+            return {"receipt": "synthetic approved tool"}
+        return {}
+
+    def execute(self, action, *, approval=None, approved=False):
+        if approved:
+            raise PermissionError("boolean approval is not a credential")
+        kind = action.get("kind")
+        self._admit(kind, action, approval)
+        result = {"ok": True, **self._effect(kind, action)}
         with self.lock:
             self.receipts.append(dict(action))
         return result

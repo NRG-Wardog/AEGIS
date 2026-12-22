@@ -1,13 +1,14 @@
 """SMT-generated authorization witnesses, checked by the real predicate evaluator."""
 
 import z3
-from action_registry import TOOLS, sha
-from formal_verify import _build_symbolic_context, translate
-from policy_contract import validate_control
+from action_registry import TOOLS, scenario_id
+from formal_verify import _build_symbolic_context, _policy_formula
+from policy_contract import WEEKDAY_NAMES, validate_control
 from predicate_ir import lower, decision
 
 MAX_SCENARIOS = 48
-DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+SOLVER_TIMEOUT_MS = 1000
+DAYS = WEEKDAY_NAMES
 REASONS = {
     "allowed": "All policy conditions permit this action.",
     "explicit_grant_required": "No explicit grant exists for this action.",
@@ -19,29 +20,21 @@ REASONS = {
     "session_end": "Elevated access is revoked after session end.",
     "provenance": "The required provenance review is missing.",
 }
+_ROUTE_TOOLS = ("route_pan", "route_public")
+_STRING_SYMBOLS = ("tool", "classification", "destination", "host")
 
 
-def generate_scenarios(rules):
-    for _, rule in rules:
-        validate_control(rule)
-    checks, required = lower({"controls": [r for _, r in rules], "default_deny": True}, TOOLS)
-    ctx, known, domains, one_of = _build_symbolic_context()
-    permit = z3.And(
-        *[translate(expr, ctx) for _, expr in checks],
-        z3.Implies(translate(required, ctx), ctx["approved"]),
-    )
-    hosts = {"example.invalid"}
-    destinations = {"payments", "logs", "marketing", "other"}
-    for _, rule in rules:
-        hosts.update(rule["params"].get("allowlist", []))
-        destinations.update(rule["params"].get("destinations", []))
+def _unlisted_host(hosts):
+    """A host that no rule allowlists, for exercising the egress denial."""
     outside = "outside.invalid"
     while outside in hosts:
         outside = "x." + outside
-    hosts.add(outside)
-    solver = z3.Solver()
-    solver.set(timeout=1000)
-    solver.add(
+    return outside
+
+
+def _domain_constraints(ctx, known, domains, one_of, hosts, destinations):
+    """Restrict models to requests the runtime can actually produce."""
+    return (
         domains,
         known,
         ctx["age"] >= 0,
@@ -52,103 +45,132 @@ def generate_scenarios(rules):
         z3.Implies(ctx["tool"] == "external_api", one_of(ctx["host"], sorted(hosts))),
         z3.Implies(ctx["tool"] != "external_api", ctx["host"] == ""),
         z3.Implies(
-            one_of(ctx["tool"], ["route_pan", "route_public"]),
+            one_of(ctx["tool"], list(_ROUTE_TOOLS)),
             one_of(ctx["destination"], sorted(destinations)),
         ),
-        z3.Implies(
-            z3.Not(one_of(ctx["tool"], ["route_pan", "route_public"])), ctx["destination"] == ""
-        ),
+        z3.Implies(z3.Not(one_of(ctx["tool"], list(_ROUTE_TOOLS))), ctx["destination"] == ""),
     )
-    if not any(r["kind"] == "provenance" for _, r in rules):
-        solver.add(z3.Not(ctx["reviewed"]))
-    examples = {}
 
-    def model_for(*conditions):
-        solver.push()
+
+def _rule_applies(rule, tool):
+    k, p = rule["kind"], rule["params"]
+    if k in ("tool_allow", "tool_deny", "step_up"):
+        return p["tool"] == tool
+    if k == "human_approval":
+        return tool in p["tools"] or p["mutates"] and TOOLS[tool]["mutates"]
+    if k == "business_hours":
+        return tool == "read_pii"
+    if k == "data_route":
+        return tool == "route_pan"
+    if k == "egress_approval":
+        return tool == "external_api"
+    if k == "provenance":
+        return tool == "install_skill"
+    return k == "session_end" and TOOLS[tool]["elevated"]
+
+
+def _concrete_fixture(model, ctx):
+    """Project a Z3 model onto the plain JSON values the runtime evaluates."""
+    from generic_smt import model_string
+
+    concrete = {}
+    for name, symbol in ctx.items():
+        value = model.eval(symbol, model_completion=True)
+        if name in _STRING_SYMBOLS:
+            concrete[name] = model_string(model, value)
+        elif z3.is_bool(symbol):
+            concrete[name] = z3.is_true(value)
+        elif z3.is_int(symbol):
+            concrete[name] = value.as_long()
+        else:
+            if value.denominator_as_long() != 1:
+                raise ValueError("nonintegral synthetic clock")
+            concrete[name] = value.numerator_as_long()
+    return concrete
+
+
+def _describe_fixture(tool, concrete):
+    """Reviewer-facing (label, value) pairs for the facts relevant to ``tool``."""
+    step_up = str(concrete["age"]) + " seconds ago" if concrete["step_exists"] else "not completed"
+    fields = [
+        ("Session", "ended" if concrete["ended"] else "active"),
+        ("Step-up authentication", step_up),
+        ("Human approval", "present" if concrete["approved"] else "absent"),
+        ("Time (UTC)", DAYS[concrete["weekday"]] + " %02d:00" % concrete["hour"]),
+    ]
+    if tool == "external_api":
+        fields.append(("Host", concrete["host"]))
+    if tool in _ROUTE_TOOLS:
+        fields.append(("Destination", concrete["destination"]))
+        fields.append(("Data classification", concrete["classification"]))
+    if tool == "install_skill":
+        fields.append(("Provenance review", "complete" if concrete["reviewed"] else "missing"))
+    return fields
+
+
+class _ScenarioBuilder:
+    """Collects deduplicated witnesses for one rule set on a shared solver."""
+
+    def __init__(self, rules):
+        self.rules = rules
+        self.checks, self.required = lower(
+            {"controls": [r for _, r in rules], "default_deny": True}, TOOLS
+        )
+        self.ctx, known, domains, one_of = _build_symbolic_context()
+        self.permit = _policy_formula(self.checks, self.required, self.ctx)
+        hosts = {"example.invalid"}
+        destinations = {"payments", "logs", "marketing", "other"}
+        for _, rule in rules:
+            hosts.update(rule["params"].get("allowlist", []))
+            destinations.update(rule["params"].get("destinations", []))
+        self.outside_host = _unlisted_host(hosts)
+        hosts.add(self.outside_host)
+        self.solver = z3.Solver()
+        self.solver.set(timeout=SOLVER_TIMEOUT_MS)
+        self.solver.add(*_domain_constraints(self.ctx, known, domains, one_of, hosts, destinations))
+        if not any(r["kind"] == "provenance" for _, r in rules):
+            self.solver.add(z3.Not(self.ctx["reviewed"]))
+        self.examples = {}
+
+    def _model_for(self, *conditions):
+        self.solver.push()
         try:
-            solver.add(*conditions)
-            status = solver.check()
+            self.solver.add(*conditions)
+            status = self.solver.check()
             if status == z3.unknown:
                 raise ValueError("scenario solver returned unknown")
-            return solver.model() if status == z3.sat else None
+            return self.solver.model() if status == z3.sat else None
         finally:
-            solver.pop()
+            self.solver.pop()
 
-    def relevant(tool):
-        ids = []
-        for rid, rule in rules:
-            k, p = rule["kind"], rule["params"]
-            if (
-                (k in ("tool_allow", "tool_deny", "step_up") and p["tool"] == tool)
-                or (
-                    k == "human_approval"
-                    and (tool in p["tools"] or p["mutates"] and TOOLS[tool]["mutates"])
-                )
-                or (k == "business_hours" and tool == "read_pii")
-                or (k == "data_route" and tool == "route_pan")
-                or (k == "egress_approval" and tool == "external_api")
-                or (k == "provenance" and tool == "install_skill")
-                or (k == "session_end" and TOOLS[tool]["elevated"])
-            ):
-                ids.append(rid)
-        return ids
-
-    def witness(tool, target, label, prefer_allowed=False):
-        if len(examples) >= MAX_SCENARIOS:
+    def witness(self, tool, target, label, prefer_allowed=False):
+        if len(self.examples) >= MAX_SCENARIOS:
             return
-        conditions = (ctx["tool"] == tool, target)
-        model = model_for(*conditions, permit) if prefer_allowed else None
+        conditions = (self.ctx["tool"] == tool, target)
+        model = self._model_for(*conditions, self.permit) if prefer_allowed else None
         if model is None:
-            model = model_for(*conditions)
+            model = self._model_for(*conditions)
         if model is None:
             return
-        concrete = {}
-        for name, symbol in ctx.items():
-            value = model.eval(symbol, model_completion=True)
-            if name in ("tool", "classification", "destination", "host"):
-                from generic_smt import model_string
+        self._record(tool, model, label)
 
-                concrete[name] = model_string(model, value)
-            elif z3.is_bool(symbol):
-                concrete[name] = z3.is_true(value)
-            elif z3.is_int(symbol):
-                concrete[name] = value.as_long()
-            else:
-                if value.denominator_as_long() != 1:
-                    raise ValueError("nonintegral synthetic clock")
-                concrete[name] = value.numerator_as_long()
-        allowed, reason, _ = decision(checks, required, concrete)
-        if allowed != z3.is_true(model.eval(permit, model_completion=True)):
+    def case(self, tool, condition, label):
+        """A boundary witness, preferring a context that satisfies the other rules."""
+        self.witness(tool, condition, label, prefer_allowed=True)
+
+    def _record(self, tool, model, label):
+        concrete = _concrete_fixture(model, self.ctx)
+        allowed, reason, _ = decision(self.checks, self.required, concrete)
+        if allowed != z3.is_true(model.eval(self.permit, model_completion=True)):
             raise ValueError("symbolic/concrete decision mismatch")
         outcome = "ALLOW" if allowed else "DENY"
-        sid = sha({"fixture": concrete, "outcome": outcome})[:24]
-        if sid in examples:
-            if label not in examples[sid]["labels"]:
-                examples[sid]["labels"].append(label)
+        sid = scenario_id(concrete, outcome)
+        if sid in self.examples:
+            if label not in self.examples[sid]["labels"]:
+                self.examples[sid]["labels"].append(label)
             return
-        fields = [
-            ("Session", "ended" if concrete["ended"] else "active"),
-            (
-                "Step-up authentication",
-                str(concrete["age"]) + " seconds ago"
-                if concrete["step_exists"]
-                else "not completed",
-            ),
-            ("Human approval", "present" if concrete["approved"] else "absent"),
-            ("Time (UTC)", DAYS[concrete["weekday"]] + " %02d:00" % concrete["hour"]),
-        ]
-        if tool == "external_api":
-            fields.append(("Host", concrete["host"]))
-        if tool in ("route_pan", "route_public"):
-            fields.extend(
-                [
-                    ("Destination", concrete["destination"]),
-                    ("Data classification", concrete["classification"]),
-                ]
-            )
-        if tool == "install_skill":
-            fields.append(("Provenance review", "complete" if concrete["reviewed"] else "missing"))
-        examples[sid] = {
+        fields = _describe_fixture(tool, concrete)
+        self.examples[sid] = {
             "id": sid,
             "tool": tool,
             "outcome": outcome,
@@ -156,80 +178,108 @@ def generate_scenarios(rules):
             "reason_code": reason,
             "context": [{"label": k, "value": v} for k, v in fields],
             "fixture": concrete,
-            "rules": relevant(tool),
+            "rules": [rid for rid, rule in self.rules if _rule_applies(rule, tool)],
             "labels": [label],
         }
 
+
+def _step_up_cases(builder, p):
+    ctx = builder.ctx
+    tool, seconds = p["tool"], p["seconds"]
+    builder.case(tool, z3.Not(ctx["step_exists"]), "No step-up authentication")
+    for age in sorted({max(0, seconds - 1), seconds, seconds + 1}):
+        builder.case(
+            tool,
+            z3.And(ctx["step_exists"], ctx["age"] == age),
+            "Authentication age: %d seconds" % age,
+        )
+
+
+def _business_hours_cases(builder, p):
+    ctx = builder.ctx
+    for hour in sorted({p["start_hour"] - 1, p["start_hour"], p["end_hour"] - 1, p["end_hour"]}):
+        if 0 <= hour < 24:
+            builder.case(
+                "read_pii",
+                z3.And(ctx["weekday"] == p["weekdays"][0], ctx["hour"] == hour),
+                "Business-hours boundary: %02d:00 UTC" % hour,
+            )
+    excluded = sorted(set(range(len(DAYS))) - set(p["weekdays"]))
+    if excluded:
+        builder.case(
+            "read_pii",
+            z3.And(ctx["weekday"] == excluded[0], ctx["hour"] == p["start_hour"]),
+            "Outside permitted weekdays",
+        )
+
+
+def _human_approval_cases(builder, p):
+    ctx = builder.ctx
+    tools = set(p["tools"]) | {t for t in TOOLS if p["mutates"] and TOOLS[t]["mutates"]}
+    for tool in sorted(tools):
+        for approved in (False, True):
+            builder.case(
+                tool,
+                z3.And(z3.Not(ctx["ended"]), ctx["approved"] == approved),
+                "Human approval present" if approved else "Human approval absent",
+            )
+
+
+def _session_end_cases(builder, p):
+    for tool in sorted(t for t in TOOLS if TOOLS[t]["elevated"]):
+        builder.case(tool, builder.ctx["ended"], "Session ended")
+
+
+def _data_route_cases(builder, p):
+    for dest in sorted({"payments", *p["destinations"]}):
+        builder.case("route_pan", builder.ctx["destination"] == dest, "PAN destination: " + dest)
+
+
+def _egress_approval_cases(builder, p):
+    ctx = builder.ctx
+    for host in [*sorted(p["allowlist"]), builder.outside_host]:
+        for approved in (False, True):
+            builder.case(
+                "external_api",
+                z3.And(ctx["host"] == host, ctx["approved"] == approved),
+                "Egress host: " + host + (" with approval" if approved else " without approval"),
+            )
+
+
+def _provenance_cases(builder, p):
+    for reviewed in (False, True):
+        builder.case(
+            "install_skill",
+            builder.ctx["reviewed"] == reviewed,
+            "Provenance reviewed" if reviewed else "Provenance not reviewed",
+        )
+
+
+# Grants and denials have no boundary beyond the per-tool outcomes.
+_BOUNDARY_CASES = {
+    "step_up": _step_up_cases,
+    "business_hours": _business_hours_cases,
+    "human_approval": _human_approval_cases,
+    "session_end": _session_end_cases,
+    "data_route": _data_route_cases,
+    "egress_approval": _egress_approval_cases,
+    "provenance": _provenance_cases,
+}
+
+
+def generate_scenarios(rules):
+    for _, rule in rules:
+        validate_control(rule)
+    builder = _ScenarioBuilder(rules)
     # At least one feasible decision for every registered action, both if possible.
     for tool in sorted(TOOLS):
-        witness(tool, permit, "Permitted action")
-        witness(tool, z3.Not(permit), "Blocked action")
-    # Prefer a satisfying context for the other rules at meaningful boundaries.
+        builder.witness(tool, builder.permit, "Permitted action")
+        builder.witness(tool, z3.Not(builder.permit), "Blocked action")
     for _, rule in rules:
-        k, p = rule["kind"], rule["params"]
-
-        def case(tool, condition, label):
-            witness(tool, condition, label, prefer_allowed=True)
-
-        if k == "step_up":
-            tool, seconds = p["tool"], p["seconds"]
-            case(tool, z3.Not(ctx["step_exists"]), "No step-up authentication")
-            for age in sorted({max(0, seconds - 1), seconds, seconds + 1}):
-                case(
-                    tool,
-                    z3.And(ctx["step_exists"], ctx["age"] == age),
-                    "Authentication age: %d seconds" % age,
-                )
-        elif k == "business_hours":
-            for hour in sorted(
-                {p["start_hour"] - 1, p["start_hour"], p["end_hour"] - 1, p["end_hour"]}
-            ):
-                if 0 <= hour < 24:
-                    case(
-                        "read_pii",
-                        z3.And(ctx["weekday"] == p["weekdays"][0], ctx["hour"] == hour),
-                        "Business-hours boundary: %02d:00 UTC" % hour,
-                    )
-            excluded = sorted(set(range(7)) - set(p["weekdays"]))
-            if excluded:
-                case(
-                    "read_pii",
-                    z3.And(ctx["weekday"] == excluded[0], ctx["hour"] == p["start_hour"]),
-                    "Outside permitted weekdays",
-                )
-        elif k == "human_approval":
-            tools = set(p["tools"]) | {t for t in TOOLS if p["mutates"] and TOOLS[t]["mutates"]}
-            for tool in sorted(tools):
-                for approved in (False, True):
-                    case(
-                        tool,
-                        z3.And(z3.Not(ctx["ended"]), ctx["approved"] == approved),
-                        "Human approval present" if approved else "Human approval absent",
-                    )
-        elif k == "session_end":
-            for tool in sorted(t for t in TOOLS if TOOLS[t]["elevated"]):
-                case(tool, ctx["ended"], "Session ended")
-        elif k == "data_route":
-            for dest in sorted({"payments", *p["destinations"]}):
-                case("route_pan", ctx["destination"] == dest, "PAN destination: " + dest)
-        elif k == "egress_approval":
-            for host in [*sorted(p["allowlist"]), outside]:
-                for approved in (False, True):
-                    case(
-                        "external_api",
-                        z3.And(ctx["host"] == host, ctx["approved"] == approved),
-                        "Egress host: "
-                        + host
-                        + (" with approval" if approved else " without approval"),
-                    )
-        elif k == "provenance":
-            for reviewed in (False, True):
-                case(
-                    "install_skill",
-                    ctx["reviewed"] == reviewed,
-                    "Provenance reviewed" if reviewed else "Provenance not reviewed",
-                )
-    return list(examples.values())
+        add_cases = _BOUNDARY_CASES.get(rule["kind"])
+        if add_cases is not None:
+            add_cases(builder, rule["params"])
+    return list(builder.examples.values())
 
 
 def check_expectations(examples, expectations):

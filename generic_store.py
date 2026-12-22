@@ -175,33 +175,38 @@ def previous_rules(path, registry, expected_version, verifier=None):
             for _, r in rules:
                 validate_rule(r, registry)
             return rules
-        # The catalog changed. Reuse only rules whose action change is
-        # compatible; everything else is dropped so it cannot execute against
-        # a widened schema.
-        deployment = payload.get("deployment")
-        if not isinstance(deployment, dict) or not isinstance(deployment.get("registry"), dict):
-            return None
-        from generic_policy import load_registry
-        from policy_evolution import diff_registries, reuse_decision
+        return _rules_surviving_catalog_change(payload, rules, registry)
 
+
+def _rules_surviving_catalog_change(payload, rules, registry):
+    """Reuse only rules whose action change is compatible, else None.
+
+    Everything else is dropped so it cannot execute against a widened schema.
+    """
+    deployment = payload.get("deployment")
+    if not isinstance(deployment, dict) or not isinstance(deployment.get("registry"), dict):
+        return None
+    from generic_policy import load_registry
+    from policy_evolution import diff_registries, reuse_decision
+
+    try:
+        old_registry = load_registry(deployment["registry"])
+    except (ValueError, KeyError, TypeError):
+        return None
+    if sha(old_registry) != payload["registry_sha256"]:
+        return None
+    decisions = reuse_decision(diff_registries(old_registry, registry), rules)["actions"]
+    reusable = []
+    for rid, rule in rules:
+        decision = decisions.get(rule["action"])
+        if decision is None or decision["decision"] != "reusable":
+            continue
         try:
-            old_registry = load_registry(deployment["registry"])
-        except (ValueError, KeyError, TypeError):
-            return None
-        if sha(old_registry) != payload["registry_sha256"]:
-            return None
-        decisions = reuse_decision(diff_registries(old_registry, registry), rules)["actions"]
-        reusable = []
-        for rid, rule in rules:
-            decision = decisions.get(rule["action"])
-            if decision is None or decision["decision"] != "reusable":
-                continue
-            try:
-                validate_rule(rule, registry)
-            except ValueError:
-                continue
-            reusable.append([rid, rule])
-        return reusable or None
+            validate_rule(rule, registry)
+        except ValueError:
+            continue
+        reusable.append([rid, rule])
+    return reusable or None
 
 
 class GenericLive:

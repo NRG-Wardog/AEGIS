@@ -9,6 +9,8 @@ from pathlib import Path
 from action_registry import sha
 from generic_policy import need, strict_json, validate_values, read_registry
 
+MAX_APPROVAL_TTL_SECONDS = 300
+
 
 def fingerprint(subject, version, action, args):
     return sha({"subject": subject, "policy_version": version, "action": action, "args": args})
@@ -30,7 +32,10 @@ class Authority:
     def issue(self, subject, version, action, args, ttl):
         need(isinstance(subject, str) and 0 < len(subject) <= 128, "invalid subject")
         need(
-            type(version) is int and version > 0 and type(ttl) is int and 1 <= ttl <= 300,
+            type(version) is int
+            and version > 0
+            and type(ttl) is int
+            and 1 <= ttl <= MAX_APPROVAL_TTL_SECONDS,
             "invalid approval lifetime/version",
         )
         key = fingerprint(subject, version, action, args)

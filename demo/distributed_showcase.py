@@ -37,6 +37,14 @@ from generic_policy import validate_rule  # noqa: E402
 from generic_smt import scenarios, verify  # noqa: E402
 from pg_state import PGState  # noqa: E402
 from policy_custody import create_signature_table, generate, private_key, sign_revision  # noqa: E402
+from demo.showcase_harness import (  # noqa: E402
+    bearer,
+    error_text,
+    fresh_workspace,
+    inherited_env,
+    record,
+    unused_port,
+)
 
 CONTEXT = {
     "type": "object",
@@ -44,6 +52,9 @@ CONTEXT = {
     "required": ["subject", "request_approved"],
     "additionalProperties": False,
 }
+READINESS_TIMEOUT_SECONDS = 30
+# Narrower than the single-host showcases: the gateways need no locale settings.
+GATEWAY_ENV_KEYS = ("PATH", "SYSTEMROOT", "WINDIR", "HOME", "USERPROFILE", "TMP", "TEMP")
 
 
 def port():
@@ -120,17 +131,12 @@ class Origin(BaseHTTPRequestHandler):
 
 class Fixture:
     def __init__(self, workspace, dsn):
-        self.base = Path(workspace).resolve()
-        if self.base.exists():
-            raise ValueError("choose a new demo workspace")
-        self.base.mkdir(mode=0o700, parents=True)
+        self.base = fresh_workspace(Path(workspace), "choose a new demo workspace")
         self.dsn = dsn
         self.events = []
 
     def emit(self, name, detail):
-        row = {"step": name, "detail": detail}
-        self.events.append(row)
-        print(json.dumps(row, ensure_ascii=False, default=str), flush=True)
+        record(self.events, {"step": name, "detail": detail}, ensure_ascii=False, default=str)
 
     def build_policy_db(self, version, document):
         rules = []
@@ -199,7 +205,7 @@ class Fixture:
         return process
 
     async def wait(self, url, headers):
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + READINESS_TIMEOUT_SECONDS
         async with httpx.AsyncClient(timeout=1, trust_env=False) as client:
             while time.monotonic() < deadline:
                 try:
@@ -210,6 +216,164 @@ class Fixture:
                 await asyncio.sleep(0.1)
         raise RuntimeError("gateway readiness timeout")
 
+    def write_adapter_config(self, origin_url, origin_token):
+        """Write the OpenAPI spec, adapter descriptor and signing keys for both gateways."""
+        spec = self.base / "openapi.json"
+        spec.write_text(json.dumps(origin_spec()), encoding="utf-8")
+        upstream = self.base / "origin.token"
+        upstream.write_text(origin_token, encoding="utf-8")
+        descriptor = self.base / "adapters.json"
+        descriptor.write_text(
+            json.dumps(
+                {
+                    "format": "aegis-adapters-v1",
+                    "targets": {
+                        "assets": {
+                            "kind": "rest",
+                            "origin": origin_url,
+                            "spec": str(spec),
+                            "token_file": str(upstream),
+                            "ingress_prefix": "/",
+                        }
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        generate(self.base / "private.pem", self.base / "public.pem")
+        create_key(self.base / "audit.key")
+        self.signer = private_key(self.base / "private.pem")
+        return descriptor
+
+    def provision_authority(self, dsn):
+        # Fresh disposable schema only.
+        import psycopg
+
+        with psycopg.connect(dsn, autocommit=True) as db:
+            if db.execute(
+                "SELECT 1 FROM information_schema.schemata WHERE schema_name='aegis'"
+            ).fetchone():
+                raise ValueError("disposable database must not contain an aegis schema")
+        audit_key = read_key(self.base / "audit.key")
+        authority = PGState(dsn, self.signer.public_key(), audit_key)
+        authority.provision()
+        return authority
+
+    async def start_gateways(self, dsn, agent_token, descriptor):
+        """Start two independent gateway processes and return their base URLs."""
+        from policy_custody import HighWater
+
+        env = inherited_env(GATEWAY_ENV_KEYS)
+        env.update({"AEGIS_STATE_DSN": dsn, "AEGIS_AGENT_TOKEN": agent_token})
+        first_port = port()
+        ports = [first_port, unused_port((first_port,), port)]
+        for index, port_value in enumerate(ports):
+            watermark = self.base / ("watermark-" + str(index) + ".sqlite")
+            HighWater(watermark)  # provisioned per host, never shared
+            self.spawn(
+                "gateway-" + str(index),
+                [
+                    sys.executable,
+                    str(ROOT / "dynamic_gateway.py"),
+                    "--pg-state",
+                    "--targets",
+                    str(descriptor),
+                    "--verify-key",
+                    str(self.base / "public.pem"),
+                    "--audit-key",
+                    str(self.base / "audit.key"),
+                    "--watermark",
+                    str(watermark),
+                    "--subject",
+                    "demo-agent",
+                    "--http-port",
+                    str(port_value),
+                ],
+                env,
+            )
+        urls = ["http://127.0.0.1:" + str(p) for p in ports]
+        for url in urls:
+            await self.wait(url + "/readyz", bearer(agent_token))
+        return urls
+
+    async def expect_reads(self, client, urls, *expectations):
+        """Each instance must answer every (amount, status) pair identically."""
+        for url in urls:
+            for amount, status in expectations:
+                response = await client.request("GET", url + "/api/assets/read?amount=" + amount)
+                self.assertEqual(response.status_code, status)
+
+    async def exercise_shared_approval(self, client, urls, authority):
+        async def write(url):
+            return await client.request(
+                "POST", url + "/api/assets/write", json={"note": "transfer"}
+            )
+
+        pending_write = await write(urls[0])
+        self.assertEqual(pending_write.status_code, 403, pending_write.text)
+        request_id = pending_write.json()["request_id"]
+        self.emit("APPROVAL_PENDING", {"instance": urls[0], "request_id": request_id})
+        pending = authority.pending()
+        assert [p["id"] for p in pending] == [request_id], pending
+        authority.review(request_id, authority.status()["version"], "operator", True, ttl=60)
+        self.emit("APPROVED", {"instance": "operator CLI", "request_id": request_id})
+        # Consumed by the OTHER gateway instance.
+        allowed = await write(urls[1])
+        self.assertEqual(allowed.status_code, 200, allowed.text)
+        replay = await write(urls[0])
+        self.assertEqual(replay.status_code, 403, replay.text)
+        self.emit(
+            "SHARED_APPROVAL",
+            {"approved_on": urls[1], "replay_on": urls[0], "one_use": True},
+        )
+
+    async def exercise_gateways(self, client, urls, authority, next_policy):
+        await self.expect_reads(client, urls, ("5", 200), ("50", 403))
+        self.emit("SHARED_POLICY", {"both_instances": "5 ALLOW, 50 DENY"})
+        await self.exercise_shared_approval(client, urls, authority)
+        state = authority.set_pause(
+            True, authority.status()["revision"], "operator", "distributed drill"
+        )
+        await self.expect_reads(client, urls, ("5", 403))
+        authority.set_pause(False, state["revision"], "operator", "resumed")
+        self.emit("SHARED_PAUSE", {"both_instances": "paused DENY -> resumed"})
+        authority.install(self.build_policy_db(2, next_policy))
+        await self.expect_reads(client, urls, ("5", 403), ("2", 200))
+        self.emit(
+            "LIVE_SHARED_REVISION",
+            {"version": 2, "both_instances": "5 DENY, 2 ALLOW", "gateway_restarted": False},
+        )
+
+    def write_evidence(self, authority):
+        receipts = list(Origin.calls)
+        # Exactly the allowed calls: read5 x2, one approved write, read2 x2.
+        assert len(receipts) == 5, receipts
+        chain = authority.verify_audit()
+        self.emit(
+            "EVIDENCE",
+            {
+                "origin_receipts": len(receipts),
+                "audit": chain,
+                "decisions": len(authority.recent_decisions(100)),
+            },
+        )
+        (self.base / "distributed-result.json").write_text(
+            json.dumps({"status": "PASS", "steps": self.events}, indent=2, default=str) + "\n",
+            encoding="utf-8",
+        )
+
+    def stop_processes(self):
+        for process in reversed(self.processes):
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+        for log in self.logs:
+            log.close()
+
     async def run(self, dsn, agent_token):
         self.logs, self.processes = [], []
         origin = ThreadingHTTPServer(("127.0.0.1", 0), Origin)
@@ -219,175 +383,29 @@ class Fixture:
         thread = threading.Thread(target=origin.serve_forever, daemon=True)
         thread.start()
         try:
-            spec = self.base / "openapi.json"
-            spec.write_text(json.dumps(origin_spec()), encoding="utf-8")
-            upstream = self.base / "origin.token"
-            upstream.write_text(origin_token, encoding="utf-8")
-            descriptor = self.base / "adapters.json"
-            descriptor.write_text(
-                json.dumps(
-                    {
-                        "format": "aegis-adapters-v1",
-                        "targets": {
-                            "assets": {
-                                "kind": "rest",
-                                "origin": "http://127.0.0.1:" + str(origin.server_address[1]),
-                                "spec": str(spec),
-                                "token_file": str(upstream),
-                                "ingress_prefix": "/",
-                            }
-                        },
-                    }
-                ),
-                encoding="utf-8",
-            )
-            generate(self.base / "private.pem", self.base / "public.pem")
-            create_key(self.base / "audit.key")
-            self.signer = private_key(self.base / "private.pem")
+            origin_url = "http://127.0.0.1:" + str(origin.server_address[1])
+            descriptor = self.write_adapter_config(origin_url, origin_token)
             from dynamic_connectors import discover_manifest
 
             self.manifest = await discover_manifest(descriptor, "demo-agent", CONTEXT)
             self.registry = validate_manifest(self.manifest)
-            # Fresh disposable schema only.
-            import psycopg
-
-            with psycopg.connect(dsn, autocommit=True) as db:
-                if db.execute(
-                    "SELECT 1 FROM information_schema.schemata WHERE schema_name='aegis'"
-                ).fetchone():
-                    raise ValueError("disposable database must not contain an aegis schema")
-            audit_key = read_key(self.base / "audit.key")
-            authority = PGState(dsn, self.signer.public_key(), audit_key)
-            authority.provision()
+            authority = self.provision_authority(dsn)
             first = "ALLOW assets__read only if amount < 10\nALLOW assets__write only if ctx.request_approved == true"
             second = "ALLOW assets__read only if amount < 3\nALLOW assets__write only if ctx.request_approved == true"
-            self.emit("ORIGIN", {"url": "http://127.0.0.1:" + str(origin.server_address[1])})
+            self.emit("ORIGIN", {"url": origin_url})
             authority.install(self.build_policy_db(1, first))
             self.emit("PUBLISHED", {"version": 1, "authority": "postgresql"})
-            env = {
-                k: os.environ[k]
-                for k in ("PATH", "SYSTEMROOT", "WINDIR", "HOME", "USERPROFILE", "TMP", "TEMP")
-                if k in os.environ
-            }
-            env.update({"AEGIS_STATE_DSN": dsn, "AEGIS_AGENT_TOKEN": agent_token})
-            ports = [port(), port()]
-            while ports[1] == ports[0]:
-                ports[1] = port()
-            from policy_custody import HighWater
-
-            for index, port_value in enumerate(ports):
-                watermark = self.base / ("watermark-" + str(index) + ".sqlite")
-                HighWater(watermark)  # provisioned per host, never shared
-                self.spawn(
-                    "gateway-" + str(index),
-                    [
-                        sys.executable,
-                        str(ROOT / "dynamic_gateway.py"),
-                        "--pg-state",
-                        "--targets",
-                        str(descriptor),
-                        "--verify-key",
-                        str(self.base / "public.pem"),
-                        "--audit-key",
-                        str(self.base / "audit.key"),
-                        "--watermark",
-                        str(watermark),
-                        "--subject",
-                        "demo-agent",
-                        "--http-port",
-                        str(port_value),
-                    ],
-                    env,
-                )
-            headers = {"Authorization": "Bearer " + agent_token}
-            urls = ["http://127.0.0.1:" + str(p) for p in ports]
-            for url in urls:
-                await self.wait(url + "/readyz", headers)
+            urls = await self.start_gateways(dsn, agent_token, descriptor)
             self.emit(
                 "GATEWAYS", {"instances": urls, "shared_revision": authority.status()["version"]}
             )
-            async with httpx.AsyncClient(headers=headers, timeout=30, trust_env=False) as client:
-
-                async def call(url, method, path, **kw):
-                    return await client.request(method, url + path, **kw)
-
-                for url in urls:
-                    self.assertEqual(
-                        (await call(url, "GET", "/api/assets/read?amount=5")).status_code, 200
-                    )
-                    self.assertEqual(
-                        (await call(url, "GET", "/api/assets/read?amount=50")).status_code, 403
-                    )
-                self.emit("SHARED_POLICY", {"both_instances": "5 ALLOW, 50 DENY"})
-                write = await call(urls[0], "POST", "/api/assets/write", json={"note": "transfer"})
-                self.assertEqual(write.status_code, 403, write.text)
-                request_id = write.json()["request_id"]
-                self.emit("APPROVAL_PENDING", {"instance": urls[0], "request_id": request_id})
-                pending = authority.pending()
-                assert [p["id"] for p in pending] == [request_id], pending
-                authority.review(
-                    request_id, authority.status()["version"], "operator", True, ttl=60
-                )
-                self.emit("APPROVED", {"instance": "operator CLI", "request_id": request_id})
-                # Consumed by the OTHER gateway instance.
-                allowed = await call(
-                    urls[1], "POST", "/api/assets/write", json={"note": "transfer"}
-                )
-                self.assertEqual(allowed.status_code, 200, allowed.text)
-                replay = await call(urls[0], "POST", "/api/assets/write", json={"note": "transfer"})
-                self.assertEqual(replay.status_code, 403, replay.text)
-                self.emit(
-                    "SHARED_APPROVAL",
-                    {"approved_on": urls[1], "replay_on": urls[0], "one_use": True},
-                )
-                state = authority.set_pause(
-                    True, authority.status()["revision"], "operator", "distributed drill"
-                )
-                for url in urls:
-                    self.assertEqual(
-                        (await call(url, "GET", "/api/assets/read?amount=5")).status_code, 403
-                    )
-                authority.set_pause(False, state["revision"], "operator", "resumed")
-                self.emit("SHARED_PAUSE", {"both_instances": "paused DENY -> resumed"})
-                authority.install(self.build_policy_db(2, second))
-                for url in urls:
-                    self.assertEqual(
-                        (await call(url, "GET", "/api/assets/read?amount=5")).status_code, 403
-                    )
-                    self.assertEqual(
-                        (await call(url, "GET", "/api/assets/read?amount=2")).status_code, 200
-                    )
-                self.emit(
-                    "LIVE_SHARED_REVISION",
-                    {"version": 2, "both_instances": "5 DENY, 2 ALLOW", "gateway_restarted": False},
-                )
-            receipts = list(Origin.calls)
-            # Exactly the allowed calls: read5 x2, one approved write, read2 x2.
-            assert len(receipts) == 5, receipts
-            chain = authority.verify_audit()
-            self.emit(
-                "EVIDENCE",
-                {
-                    "origin_receipts": len(receipts),
-                    "audit": chain,
-                    "decisions": len(authority.recent_decisions(100)),
-                },
-            )
-            (self.base / "distributed-result.json").write_text(
-                json.dumps({"status": "PASS", "steps": self.events}, indent=2, default=str) + "\n",
-                encoding="utf-8",
-            )
+            async with httpx.AsyncClient(
+                headers=bearer(agent_token), timeout=30, trust_env=False
+            ) as client:
+                await self.exercise_gateways(client, urls, authority, second)
+            self.write_evidence(authority)
         finally:
-            for process in reversed(self.processes):
-                if process.poll() is None:
-                    process.terminate()
-                    try:
-                        process.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait(timeout=5)
-            for log in self.logs:
-                log.close()
+            self.stop_processes()
             origin.shutdown()
             origin.server_close()
             thread.join(timeout=5)
@@ -409,7 +427,7 @@ def main():
     try:
         asyncio.run(Fixture(args.workspace, dsn).run(dsn, agent_token))
     except Exception as exc:
-        print("DISTRIBUTED DEMO FAILED: " + type(exc).__name__ + ": " + str(exc), file=sys.stderr)
+        print("DISTRIBUTED DEMO FAILED: " + error_text(exc), file=sys.stderr)
         return 1
     print("DISTRIBUTED DEMO PASS")
     return 0

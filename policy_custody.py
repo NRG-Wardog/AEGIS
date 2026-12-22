@@ -17,6 +17,27 @@ def active_revision(db):
     return row[0] if row else 0
 
 
+def create_policy_tables(db):
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS policy_versions (
+          id INTEGER PRIMARY KEY, payload TEXT NOT NULL, digest TEXT NOT NULL,
+          confirmed_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS active_policy (
+          slot INTEGER PRIMARY KEY CHECK(slot=1),
+          version_id INTEGER NOT NULL REFERENCES policy_versions(id)
+        );
+        """)
+
+
+def set_active_revision(db, version):
+    db.execute(
+        "INSERT INTO active_policy VALUES(1,?) "
+        "ON CONFLICT(slot) DO UPDATE SET version_id=excluded.version_id",
+        (version,),
+    )
+
+
 def read_revision(path):
     p = Path(path).resolve()
     if not p.exists():

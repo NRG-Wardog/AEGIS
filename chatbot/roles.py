@@ -10,6 +10,7 @@ import base64
 import hmac
 import json
 import os
+import re
 from pathlib import Path
 
 FORMAT = "aegis-studio-users-v1"
@@ -21,7 +22,12 @@ PERMISSIONS = {
     "approve": {"admin", "approver"},
     "admin": {"admin"},
 }
-SECRET_ENV = __import__("re").compile(r"[A-Z_][A-Z0-9_]{0,127}")
+SECRET_ENV = re.compile(r"[A-Z_][A-Z0-9_]{0,127}")
+MAX_SECRET_CHARS = 4096
+MAX_DIRECTORY_CHARS = 1024 * 1024
+MAX_USERS = 64
+MAX_NAME_CHARS = 128
+MAX_TENANT_CHARS = 64
 
 
 def _need(ok, message):
@@ -52,18 +58,28 @@ def read_secret(reference):
         value = os.environ.get(reference["token_env"], "")
     else:
         with Path(reference["token_file"]).open(encoding="utf-8") as stream:
-            value = stream.read(4097).strip()
+            value = stream.read(MAX_SECRET_CHARS + 1).strip()
     _need(
-        0 < len(value) <= 4096 and value.isascii() and all(32 < ord(c) < 127 for c in value),
+        0 < len(value) <= MAX_SECRET_CHARS
+        and value.isascii()
+        and all(32 < ord(c) < 127 for c in value),
         "studio secret missing or invalid",
     )
     return value
 
 
+def _valid_tenant(tenant) -> bool:
+    return tenant is None or isinstance(tenant, str) and 0 < len(tenant) <= MAX_TENANT_CHARS
+
+
+def _principal(name, role, tenant):
+    return {"name": name, "role": role, "tenant": tenant}
+
+
 def load_users(path):
     """Parse and validate the operator-owned user directory."""
     raw = Path(path).read_text(encoding="utf-8")
-    _need(len(raw) <= 1024 * 1024, "studio user directory too large")
+    _need(len(raw) <= MAX_DIRECTORY_CHARS, "studio user directory too large")
     document = json.loads(raw)
     _need(
         isinstance(document, dict)
@@ -72,7 +88,7 @@ def load_users(path):
         "invalid studio user directory",
     )
     users = document.get("users")
-    _need(isinstance(users, list) and 0 < len(users) <= 64, "invalid studio users")
+    _need(isinstance(users, list) and 0 < len(users) <= MAX_USERS, "invalid studio users")
     seen = set()
     normalized = []
     for item in users:
@@ -83,27 +99,49 @@ def load_users(path):
         )
         name, role = item["name"], item["role"]
         _need(
-            isinstance(name, str) and 0 < len(name) <= 128 and ":" not in name and name not in seen,
+            isinstance(name, str)
+            and 0 < len(name) <= MAX_NAME_CHARS
+            and ":" not in name
+            and name not in seen,
             "invalid or duplicate studio user name",
         )
         _need(role in ROLES, "invalid studio role")
         _secret_ref(item["secret"])
         tenant = item.get("tenant")
-        _need(tenant is None or isinstance(tenant, str) and 0 < len(tenant) <= 64, "invalid tenant")
+        _need(_valid_tenant(tenant), "invalid tenant")
         seen.add(name)
         normalized.append({"name": name, "role": role, "secret": item["secret"], "tenant": tenant})
     independent = document.get("require_independent_approval", False)
     _need(type(independent) is bool, "invalid independent approval setting")
     tenant = document.get("tenant")
-    _need(
-        tenant is None or isinstance(tenant, str) and 0 < len(tenant) <= 64,
-        "invalid directory tenant",
-    )
+    _need(_valid_tenant(tenant), "invalid directory tenant")
     return {"users": normalized, "require_independent_approval": independent, "tenant": tenant}
 
 
 def legacy_identity(name):
-    return {"name": name, "role": "admin", "tenant": None}
+    """The single operator of a server without a users file."""
+    return _principal(name, "admin", None)
+
+
+def authenticate_request(authorization, directory, operator_name, operator_token):
+    """The principal behind a request's Authorization headers, or None when rejected.
+
+    A users directory takes precedence. Without one the single operator token is
+    checked, and with no token configured every local request is the operator.
+    """
+    if directory is not None:
+        try:
+            return authenticate(authorization, directory)
+        except ValueError:
+            return None
+    if not operator_token:
+        return legacy_identity(operator_name)
+    expected = "Basic " + base64.b64encode((operator_name + ":" + operator_token).encode()).decode()
+    if len(authorization) == 1 and hmac.compare_digest(
+        authorization[0].encode(), expected.encode()
+    ):
+        return legacy_identity(operator_name)
+    return None
 
 
 def authenticate(authorization, directory):
@@ -121,7 +159,7 @@ def authenticate(authorization, directory):
     for user in directory["users"]:
         expected = read_secret(user["secret"])
         if hmac.compare_digest(password.encode(), expected.encode()) and user["name"] == name:
-            principal = {"name": user["name"], "role": user["role"], "tenant": user["tenant"]}
+            principal = _principal(user["name"], user["role"], user["tenant"])
     _need(principal is not None, "unauthorized")
     if directory["tenant"] is not None:
         _need(principal["tenant"] == directory["tenant"], "principal is outside this tenant")

@@ -2,18 +2,37 @@
 
 import json
 import math
+import operator
 import re
 from decimal import Decimal
 from action_registry import sha
+from aegis_limits import MAX_ACTIONS, MAX_REGISTRY_BYTES
 
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,127}")
 FIELD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 KINDS = {"boolean", "integer", "number", "string"}
-COMPARE = {"eq", "ne", "lt", "le", "gt", "ge"}
-from aegis_limits import MAX_ACTIONS, MAX_REGISTRY_BYTES, MAX_RULES  # noqa: F401
-
+COMPARISONS = {
+    "eq": operator.eq,
+    "ne": operator.ne,
+    "lt": operator.lt,
+    "le": operator.le,
+    "gt": operator.gt,
+    "ge": operator.ge,
+}
+COMPARE = set(COMPARISONS)
+# (schema keyword, comparison a value must satisfy against the declared limit)
+NUMERIC_BOUNDS = (
+    ("minimum", operator.ge),
+    ("maximum", operator.le),
+    ("exclusiveMinimum", operator.gt),
+    ("exclusiveMaximum", operator.lt),
+)
 MAX_DEPTH = 16
 MAX_NODES = 256
+MAX_NUMBER = 10**18
+MAX_STRING_LENGTH = 4096
+MAX_ENUM_VALUES = 128
+MAX_DESCRIPTION_CHARS = 4000
 
 
 def need(test, message):
@@ -39,20 +58,21 @@ def numeric(value):
     return (
         type(value) in (int, float)
         and (type(value) is int or math.isfinite(value))
-        and abs(value) <= 10**18
+        and abs(value) <= MAX_NUMBER
     )
 
 
 def primitive(value, kind):
+    if kind == "boolean":
+        return type(value) is bool
+    if kind == "integer":
+        return type(value) is int and numeric(value)
+    if kind == "number":
+        return numeric(value)
+    # Lone surrogates cannot be encoded, so they are never a valid string.
     return (
-        type(value) is bool
-        if kind == "boolean"
-        else type(value) is int and numeric(value)
-        if kind == "integer"
-        else numeric(value)
-        if kind == "number"
-        else isinstance(value, str)
-        and len(value) <= 4096
+        isinstance(value, str)
+        and len(value) <= MAX_STRING_LENGTH
         and all(not 0xD800 <= ord(c) <= 0xDFFF for c in value)
     )
 
@@ -80,14 +100,14 @@ def scalar_schema(raw):
     need(set(raw) <= allowed and raw.get("type") in KINDS, "unsupported field schema")
     kind = raw["type"]
     out = {"type": kind}
-    for key in ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"):
+    for key, _ in NUMERIC_BOUNDS:
         if key in raw:
             need(kind in ("integer", "number") and numeric(raw[key]), "invalid numeric constraint")
             out[key] = raw[key]
     for key in ("minLength", "maxLength"):
         if key in raw:
             need(
-                kind == "string" and type(raw[key]) is int and 0 <= raw[key] <= 4096,
+                kind == "string" and type(raw[key]) is int and 0 <= raw[key] <= MAX_STRING_LENGTH,
                 "invalid length constraint",
             )
             out[key] = raw[key]
@@ -95,7 +115,7 @@ def scalar_schema(raw):
         values = raw["enum"]
         need(
             isinstance(values, list)
-            and 0 < len(values) <= 128
+            and 0 < len(values) <= MAX_ENUM_VALUES
             and all(primitive(v, kind) for v in values),
             "invalid enum",
         )
@@ -132,7 +152,10 @@ def load_registry(raw):
             "invalid tool specification",
         )
         description = spec.get("description", "")
-        need(isinstance(description, str) and len(description) <= 4000, "invalid tool description")
+        need(
+            isinstance(description, str) and len(description) <= MAX_DESCRIPTION_CHARS,
+            "invalid tool description",
+        )
         result[name] = {
             "description": description,
             "args": object_schema(spec["inputSchema"]),
@@ -160,17 +183,13 @@ def validate_scalar(field, value):
         need(value in field["enum"], "enum mismatch")
     if kind in ("integer", "number"):
         n = number(value)
-        for key, pred in (
-            ("minimum", lambda a, b: a >= b),
-            ("maximum", lambda a, b: a <= b),
-            ("exclusiveMinimum", lambda a, b: a > b),
-            ("exclusiveMaximum", lambda a, b: a < b),
-        ):
+        for key, within in NUMERIC_BOUNDS:
             if key in field:
-                need(pred(n, number(field[key])), "numeric bound")
+                need(within(n, number(field[key])), "numeric bound")
     elif kind == "string":
         need(
-            field.get("minLength", 0) <= len(value) <= field.get("maxLength", 4096), "string bound"
+            field.get("minLength", 0) <= len(value) <= field.get("maxLength", MAX_STRING_LENGTH),
+            "string bound",
         )
         if "pattern" in field:
             # Only propertyNames/key schemas carry a pattern; JSON Schema
@@ -245,14 +264,7 @@ def evaluate(expr, values):
     if op == "in":
         return any(a == term({"value": v}) for v in expr["values"])
     b = term(expr["right"])
-    return {
-        "eq": lambda: a == b,
-        "ne": lambda: a != b,
-        "lt": lambda: a < b,
-        "le": lambda: a <= b,
-        "gt": lambda: a > b,
-        "ge": lambda: a >= b,
-    }[op]()
+    return COMPARISONS[op](a, b)
 
 
 def decide(registry, rules, action, args, context):

@@ -14,9 +14,65 @@ VIEW = "x-aegis-view"
 TAIL = "@tail"
 RESERVED = {"__present", "__null", "__count", "__variant"}
 SCALARS = {"boolean", "integer", "number", "string"}
+# Same names as SCALARS, for tests where "type" may be a union's list: a tuple
+# answers False there, a set raises TypeError.
+SCALAR_TYPES = ("integer", "number", "boolean", "string")
 DEPENDENT = ("dependentRequired", "dependentSchemas")
 CONDITIONAL = ("if", "then", "else")
 COMPOSITION = ("allOf", "anyOf", "oneOf")
+# Marks the array layout of a dictionary whose keys carry SMT-only constraints.
+MAP_MARKER = "x-aegis-map"
+
+_FIELDS_KEYWORDS = {
+    "type",
+    "properties",
+    "required",
+    "additionalProperties",
+    "description",
+    "title",
+    "$schema",
+}
+_MAP_KEYWORDS = {
+    "type",
+    "properties",
+    "required",
+    "additionalProperties",
+    "patternProperties",
+    "propertyNames",
+    "minProperties",
+    "maxProperties",
+    "description",
+    "title",
+}
+_OBJECT_KEYWORDS = _MAP_KEYWORDS | {"unevaluatedProperties", "$schema"}
+_ARRAY_KEYWORDS = {
+    "type",
+    "items",
+    "prefixItems",
+    "additionalItems",
+    "minItems",
+    "maxItems",
+    "uniqueItems",
+    "contains",
+    "minContains",
+    "maxContains",
+    "description",
+    "title",
+}
+# Constraints the plain slot layout cannot express on its own (see symbolic_view).
+_ADVANCED_KEYWORDS = (
+    "prefixItems",
+    "uniqueItems",
+    "contains",
+    "if",
+    "dependentRequired",
+    "dependentSchemas",
+    "patternProperties",
+    "unevaluatedProperties",
+    "minProperties",
+    "maxProperties",
+    MAP_MARKER,
+)
 
 
 def is_map(s):
@@ -122,19 +178,7 @@ def normalize_properties(props, required, depth):
 def fields(raw, depth=0):
     """Legacy closed-object helper used by the registry root and XML mapping."""
     require(isinstance(raw, dict) and raw.get("type") == "object", "expected object schema")
-    require(
-        set(raw)
-        <= {
-            "type",
-            "properties",
-            "required",
-            "additionalProperties",
-            "description",
-            "title",
-            "$schema",
-        },
-        "unsupported object schema",
-    )
+    require(set(raw) <= _FIELDS_KEYWORDS, "unsupported object schema")
     require(
         raw.get("additionalProperties", False) is False,
         "top-level or mixed open object requires an explicit bounded dictionary field",
@@ -185,12 +229,17 @@ def pattern_anchors(pattern):
 def regex_matches(value, pattern):
     """JSON Schema `pattern` semantics: unanchored search in the fragment."""
     import regex
-    from formal_regex import parsed
+    from formal_regex import parsed, REGEX_TIMEOUT_SECONDS
 
     parsed(pattern)
     try:
         return (
-            regex.search(pattern, value, flags=regex.ASCII | regex.VERSION0, timeout=0.05)
+            regex.search(
+                pattern,
+                value,
+                flags=regex.ASCII | regex.VERSION0,
+                timeout=REGEX_TIMEOUT_SECONDS,
+            )
             is not None
         )
     except TimeoutError as exc:
@@ -225,39 +274,32 @@ def key_schema(raw):
     return out
 
 
-def pattern_names(s):
-    """Every patternProperties pattern reachable through composition/conditionals."""
-    out = []
-    for pat in s.get("patternProperties", {}):
-        out.append(pat)
+def _in_place_scopes(s):
+    """s, then every subschema applying to the same instance, in declaration order."""
+    yield s
     for key in COMPOSITION:
         for child in s.get(key, []):
-            out.extend(pattern_names(child))
-    if "if" in s:
-        out.extend(pattern_names(s["if"]))
-    for key in ("then", "else"):
+            yield from _in_place_scopes(child)
+    for key in CONDITIONAL:
         if key in s:
-            out.extend(pattern_names(s[key]))
+            yield from _in_place_scopes(s[key])
     for child in s.get("dependentSchemas", {}).values():
-        out.extend(pattern_names(child))
-    return out
+        yield from _in_place_scopes(child)
+
+
+def pattern_names(s):
+    """Every patternProperties pattern reachable through composition/conditionals."""
+    return [
+        pattern for scope in _in_place_scopes(s) for pattern in scope.get("patternProperties", {})
+    ]
 
 
 def pattern_schemas(s):
-    out = []
-    for child in s.get("patternProperties", {}).values():
-        out.append(child)
-    for key in COMPOSITION:
-        for child in s.get(key, []):
-            out.extend(pattern_schemas(child))
-    if "if" in s:
-        out.extend(pattern_schemas(s["if"]))
-    for key in ("then", "else"):
-        if key in s:
-            out.extend(pattern_schemas(s[key]))
-    for child in s.get("dependentSchemas", {}).values():
-        out.extend(pattern_schemas(child))
-    return out
+    return [
+        schema
+        for scope in _in_place_scopes(s)
+        for schema in scope.get("patternProperties", {}).values()
+    ]
 
 
 def family(s):
@@ -277,31 +319,26 @@ def tail_carrier(s):
     schema with no pattern refinement.
     """
     schemas = []
-    ap = s.get("additionalProperties", True)
-    if isinstance(ap, dict):
-        schemas.append(ap)
+    additional = s.get("additionalProperties", True)
+    if isinstance(additional, dict):
+        schemas.append(additional)
     schemas.extend(pattern_schemas(s))
     require(schemas, "untyped dynamic tail")
     families = {family(x) for x in schemas}
     require(len(families) == 1, "heterogeneous dynamic tail value schemas")
     fam = families.pop()
-    patterns = bool(pattern_schemas(s))
-    if patterns:
-        require(
-            fam in ("string", "boolean", "number", "null"),
-            "pattern-refined tail requires scalar values",
-        )
-        kinds = {x["type"] for x in schemas if x.get("type") in ("integer", "number")}
-        require(len(kinds) <= 1 or fam != "number", "inconsistent numeric tail schemas")
-        kind = (
-            "number"
-            if fam == "number" and any(x.get("type") == "number" for x in schemas)
-            else "integer"
-            if fam == "number"
-            else fam
-        )
-        return {"type": kind}
-    return schemas[0]
+    if not pattern_schemas(s):
+        return schemas[0]
+    require(
+        fam in ("string", "boolean", "number", "null"),
+        "pattern-refined tail requires scalar values",
+    )
+    kinds = {x["type"] for x in schemas if x.get("type") in ("integer", "number")}
+    require(len(kinds) <= 1 or fam != "number", "inconsistent numeric tail schemas")
+    if fam != "number":
+        return {"type": fam}
+    # `family` folds integer into number; stay integer only if every schema is.
+    return {"type": "number" if any(x.get("type") == "number" for x in schemas) else "integer"}
 
 
 def effective_max(s):
@@ -322,7 +359,6 @@ def tail_spec(s):
         isinstance(s, dict) and s.get("type") == "object" and not is_map(s),
         "expected general object",
     )
-    props = s.get("properties", {})
     required = s.get("required", [])
     hi = effective_max(s)
     require(
@@ -335,7 +371,6 @@ def tail_spec(s):
     ap_present = "additionalProperties" in s
     ap = s.get("additionalProperties", True)
     ev = s.get("unevaluatedProperties", None)
-    patterns = s.get("patternProperties", {})
     all_patterns = pattern_schemas(s)
     if ap is True or not ap_present:
         if ap_present:
@@ -423,65 +458,51 @@ def intersect_schema(a, b, depth):
     return branch_schema(a, b, depth)
 
 
-def object_schema(raw, depth=0):
-    """Normalize a general object: fixed fields, patterns and a bounded tail."""
-    require(
-        isinstance(raw, dict) and raw.get("type", "object") == "object", "expected object schema"
-    )
-    require(
-        set(raw)
-        <= {
-            "type",
-            "properties",
-            "required",
-            "additionalProperties",
-            "patternProperties",
-            "propertyNames",
-            "minProperties",
-            "maxProperties",
-            "unevaluatedProperties",
-            "description",
-            "title",
-            "$schema",
-        },
-        "unsupported object schema",
-    )
-    props = normalize_properties(raw.get("properties", {}), raw.get("required", []), depth)
-    required = set(raw.get("required", []))
-    patterns = {}
-    if "patternProperties" in raw:
-        spec = raw["patternProperties"]
-        require(isinstance(spec, dict) and spec, "empty patternProperties is meaningless")
-        from formal_regex import parsed
+def _normalize_patterns(spec, depth):
+    require(isinstance(spec, dict) and spec, "empty patternProperties is meaningless")
+    from formal_regex import parsed
 
-        for pat, child in sorted(spec.items()):
-            require(isinstance(pat, str) and isinstance(child, dict), "invalid patternProperties")
-            parsed(pat)
-            require(
-                OPTIONAL not in child and ABSENT not in child, "internal marker in pattern schema"
-            )
-            patterns[pat] = normalize(child, depth + 1)
-    key = None
-    if "propertyNames" in raw:
-        key = key_schema(raw["propertyNames"])
-    ap_present = "additionalProperties" in raw
-    ap = raw.get("additionalProperties", True)
-    if ap == {}:
-        ap = True
-    if ap is True or ap is False:
-        pass
-    elif isinstance(ap, dict):
-        ap = normalize(ap, depth + 1)
-        require(not ap.get(OPTIONAL) and not ap.get(ABSENT), "invalid additionalProperties")
-    else:
-        raise ValueError("invalid additionalProperties")
+    patterns = {}
+    for pattern, child in sorted(spec.items()):
+        require(isinstance(pattern, str) and isinstance(child, dict), "invalid patternProperties")
+        parsed(pattern)
+        require(OPTIONAL not in child and ABSENT not in child, "internal marker in pattern schema")
+        patterns[pattern] = normalize(child, depth + 1)
+    return patterns
+
+
+def _additional_properties(raw, depth):
+    """additionalProperties as True, False or a normalized schema."""
+    additional = raw.get("additionalProperties", True)
+    if additional == {}:
+        additional = True
+    if additional is True or additional is False:
+        return additional
+    require(isinstance(additional, dict), "invalid additionalProperties")
+    additional = normalize(additional, depth + 1)
+    require(
+        not additional.get(OPTIONAL) and not additional.get(ABSENT), "invalid additionalProperties"
+    )
+    return additional
+
+
+def _property_bounds(raw):
     lo = raw.get("minProperties", 0)
     require(type(lo) is int and 0 <= lo <= MAX_SYMBOLS, "invalid minProperties")
     hi = raw.get("maxProperties")
     require(hi is None or (type(hi) is int and lo <= hi <= MAX_SYMBOLS), "invalid maxProperties")
-    # propertyNames applies to fixed names too.
+    return lo, hi
+
+
+def _constrain_fixed_properties(props, required, key, patterns, depth):
+    """Apply propertyNames and patternProperties to the declared fields, in place.
+
+    A field whose name or schema can never satisfy them is marked absent; that
+    is only legal when it was optional.
+    """
     for name in list(props):
         child = props[name]
+        # propertyNames applies to fixed names too.
         if key is not None and not matches(key, name):
             require(
                 child.get(OPTIONAL) and name not in required,
@@ -489,35 +510,56 @@ def object_schema(raw, depth=0):
             )
             props[name] = {**child, ABSENT: True, OPTIONAL: True}
             continue
-        for pat, ps in patterns.items():
-            if regex_matches(name, pat):
-                optional = bool(child.get(OPTIONAL))
-                plain = {k: v for k, v in child.items() if k != OPTIONAL}
-                try:
-                    merged = intersect_schema(plain, ps, depth)
-                except ValueError:
-                    require(
-                        optional and name not in required,
-                        "required property violates patternProperties",
-                    )
-                    props[name] = {**plain, ABSENT: True, OPTIONAL: True}
-                    break
-                if optional:
-                    merged[OPTIONAL] = True
-                props[name] = merged
-    canonical = {}
-    final_required = set()
-    for name, child in props.items():
-        if not child.get(OPTIONAL):
-            final_required.add(name)
-        canonical[name] = strip_optional(child)
-    result = {"type": "object", "properties": canonical, "required": sorted(final_required)}
+        _intersect_patterns(props, name, child, required, patterns, depth)
+
+
+def _intersect_patterns(props, name, child, required, patterns, depth):
+    for pattern, schema in patterns.items():
+        if not regex_matches(name, pattern):
+            continue
+        optional = bool(child.get(OPTIONAL))
+        plain = strip_optional(child)
+        try:
+            merged = intersect_schema(plain, schema, depth)
+        except ValueError:
+            require(
+                optional and name not in required,
+                "required property violates patternProperties",
+            )
+            props[name] = {**plain, ABSENT: True, OPTIONAL: True}
+            return
+        if optional:
+            merged[OPTIONAL] = True
+        # Each match intersects with the declared field, not with the previous match.
+        props[name] = merged
+
+
+def object_schema(raw, depth=0):
+    """Normalize a general object: fixed fields, patterns and a bounded tail."""
+    require(
+        isinstance(raw, dict) and raw.get("type", "object") == "object", "expected object schema"
+    )
+    require(set(raw) <= _OBJECT_KEYWORDS, "unsupported object schema")
+    props = normalize_properties(raw.get("properties", {}), raw.get("required", []), depth)
+    required = set(raw.get("required", []))
+    patterns = {}
+    if "patternProperties" in raw:
+        patterns = _normalize_patterns(raw["patternProperties"], depth)
+    key = key_schema(raw["propertyNames"]) if "propertyNames" in raw else None
+    additional = _additional_properties(raw, depth)
+    lo, hi = _property_bounds(raw)
+    _constrain_fixed_properties(props, required, key, patterns, depth)
+    result = {
+        "type": "object",
+        "properties": {name: strip_optional(child) for name, child in props.items()},
+        "required": sorted(name for name, child in props.items() if not child.get(OPTIONAL)),
+    }
     if patterns:
         result["patternProperties"] = patterns
     if key is not None:
         result["propertyNames"] = key
-    if ap_present:
-        result["additionalProperties"] = ap
+    if "additionalProperties" in raw:
+        result["additionalProperties"] = additional
     if "minProperties" in raw:
         result["minProperties"] = lo
     if hi is not None:
@@ -572,26 +614,47 @@ def dependents(raw, result, depth):
     return out
 
 
+def _pop_flag(data, key, message):
+    flag = data.pop(key, False)
+    require(type(flag) is bool, message)
+    return flag
+
+
+def _is_union_form(kind, data):
+    """Whether the schema needs the heterogeneous (discriminated) union model."""
+    if kind is None:
+        return any(k in data for k in ("oneOf", "anyOf"))
+    # A plain [T, "null"] list is just a nullable T.
+    return isinstance(kind, list) and (
+        len(kind) != 2 or "null" not in kind or "oneOf" in data or "anyOf" in data
+    )
+
+
+def _collapse_null_union(data):
+    """Rewrite type [T, "null"] to T in data and return T."""
+    kind = data["type"]
+    require(
+        len(kind) == 2 and kind.count("null") == 1 and all(isinstance(x, str) for x in kind),
+        "unsupported type union",
+    )
+    data["type"] = next(x for x in kind if x != "null")
+    return data["type"]
+
+
 def normalize(raw, depth=0, allow_unevaluated=False):
     require(depth <= MAX_SCHEMA_DEPTH and isinstance(raw, dict), "schema depth/type limit")
     data = dict(raw)
     if isinstance(data.get("additionalProperties"), dict) and not data["additionalProperties"]:
         # The empty schema is the open tail, exactly like true.
         data["additionalProperties"] = True
-    optional = data.pop(OPTIONAL, False)
-    require(type(optional) is bool, "invalid optional marker")
-    absent = data.pop(ABSENT, False)
-    require(type(absent) is bool, "invalid absence marker")
+    optional = _pop_flag(data, OPTIONAL, "invalid optional marker")
+    absent = _pop_flag(data, ABSENT, "invalid absence marker")
     # OpenAPI 3.0 nullable and JSON Schema null unions.
-    nullable = data.pop("nullable", False)
-    require(type(nullable) is bool, "invalid nullable marker")
+    nullable = _pop_flag(data, "nullable", "invalid nullable marker")
     has_const = "const" in data
     const = data.pop("const", None)
     kind = data.get("type")
-    if (kind is None and any(k in data for k in ("oneOf", "anyOf"))) or (
-        isinstance(kind, list)
-        and (len(kind) != 2 or "null" not in kind or "oneOf" in data or "anyOf" in data)
-    ):
+    if _is_union_form(kind, data):
         from schema_union import normalize as normalize_union
 
         require(not has_const, "const on heterogeneous union unsupported")
@@ -601,191 +664,9 @@ def normalize(raw, depth=0, allow_unevaluated=False):
             result[OPTIONAL] = True
         return result
     if isinstance(kind, list):
-        require(
-            len(kind) == 2 and kind.count("null") == 1 and all(isinstance(x, str) for x in kind),
-            "unsupported type union",
-        )
-        kind = next(x for x in kind if x != "null")
+        kind = _collapse_null_union(data)
         nullable = True
-        data["type"] = kind
-    if kind in ("object", "array") and any(k in data for k in COMPOSITION + CONDITIONAL):
-        from structured_composition import normalize as structured_normalize
-
-        require(not nullable, "nullable structured composition unsupported")
-        result = structured_normalize(data, depth)
-    elif kind in SCALARS:
-        from schema_composition import normalize as scalar_composition
-
-        result = scalar_composition(data, depth)
-    elif map_like(data):
-        require(
-            set(data)
-            <= {
-                "type",
-                "properties",
-                "required",
-                "additionalProperties",
-                "patternProperties",
-                "propertyNames",
-                "minProperties",
-                "maxProperties",
-                "description",
-                "title",
-            },
-            "unsupported map schema",
-        )
-        require(
-            not data.get("properties") and not data.get("required"),
-            "mixed fixed/open properties unsupported",
-        )
-        lo, hi = data.get("minProperties", 0), data.get("maxProperties", DEFAULT_ARRAY_ITEMS)
-        require(type(lo) is int and type(hi) is int and 0 <= lo <= hi <= MAX_SYMBOLS, "map bound")
-        key = key_schema(data.get("propertyNames", {"type": "string"}))
-        result = {
-            "type": "object",
-            "additionalProperties": normalize(data["additionalProperties"], depth + 1),
-            "propertyNames": key,
-            "minProperties": lo,
-            "maxProperties": hi,
-        }
-        if "patternProperties" in data:
-            spec = data["patternProperties"]
-            require(isinstance(spec, dict) and spec, "empty patternProperties is meaningless")
-            from formal_regex import parsed
-
-            patterns = {}
-            for pat, child in sorted(spec.items()):
-                require(
-                    isinstance(pat, str) and isinstance(child, dict), "invalid patternProperties"
-                )
-                parsed(pat)
-                require(
-                    OPTIONAL not in child and ABSENT not in child,
-                    "internal marker in pattern schema",
-                )
-                patterns[pat] = normalize(child, depth + 1)
-            result["patternProperties"] = patterns
-        require(not result["additionalProperties"].get(OPTIONAL), "map values cannot be absent")
-        tail_carrier(result)
-    elif kind == "object":
-        deps = {k: data.pop(k) for k in DEPENDENT if k in data}
-        require(
-            allow_unevaluated or "unevaluatedProperties" not in data,
-            "unevaluatedProperties requires composition or conditional",
-        )
-        result = object_schema(data, depth)
-        result.update(dependents(deps, result, depth))
-    elif kind == "array":
-        require(
-            set(data)
-            <= {
-                "type",
-                "items",
-                "prefixItems",
-                "additionalItems",
-                "minItems",
-                "maxItems",
-                "uniqueItems",
-                "contains",
-                "minContains",
-                "maxContains",
-                "description",
-                "title",
-            },
-            "unsupported array schema",
-        )
-        lo, hi = data.get("minItems", 0), data.get("maxItems", DEFAULT_ARRAY_ITEMS)
-        require(
-            type(lo) is int and type(hi) is int and 0 <= lo <= hi <= MAX_SYMBOLS,
-            "invalid array bound",
-        )
-        marker = object()
-        items = data.get("items", marker)
-        prefix_raw = data.get("prefixItems")
-        if isinstance(items, list):
-            require(prefix_raw is None, "conflicting tuple array forms")
-            prefix_raw = items
-            items = data.get("additionalItems", marker)
-        else:
-            require("additionalItems" not in data, "additionalItems requires array-form items")
-        if prefix_raw is not None:
-            require(
-                isinstance(prefix_raw, list)
-                and len(prefix_raw) <= hi
-                and all(
-                    isinstance(x, dict) and OPTIONAL not in x and ABSENT not in x
-                    for x in prefix_raw
-                ),
-                "invalid prefixItems",
-            )
-            prefix = [normalize(x, depth + 1) for x in prefix_raw]
-            if items is marker:
-                require(hi <= len(prefix), "tuple tail requires an items schema")
-                tail = {"type": "null"}
-            else:
-                require(
-                    isinstance(items, dict) and OPTIONAL not in items and ABSENT not in items,
-                    "invalid array item",
-                )
-                tail = normalize(items, depth + 1)
-            result = {"type": "array", "items": tail, "minItems": lo, "maxItems": hi}
-            if prefix:
-                result["prefixItems"] = prefix
-        else:
-            require(
-                isinstance(items, dict) and OPTIONAL not in items and ABSENT not in items,
-                "invalid array item",
-            )
-            result = {
-                "type": "array",
-                "items": normalize(items, depth + 1),
-                "minItems": lo,
-                "maxItems": hi,
-            }
-        unique = data.get("uniqueItems", False)
-        require(type(unique) is bool, "invalid uniqueItems")
-        if unique:
-            for i in range(hi):
-                x = item_at(result, i)
-                require(
-                    x["type"] in SCALARS and not x.get("nullable"),
-                    "uniqueItems requires nonnullable scalar items",
-                )
-            result["uniqueItems"] = True
-        if any(k in data for k in ("contains", "minContains", "maxContains")):
-            require(isinstance(data.get("contains"), dict), "contains requires a schema")
-            mn, mx = data.get("minContains", 1), data.get("maxContains", hi)
-            require(type(mn) is int and type(mx) is int and 0 <= mn <= mx, "invalid contains bound")
-            require(mn <= hi, "contains minimum exceeds array bound")
-            if hi:
-                first = item_at(result, 0)
-                require(
-                    not first.get("nullable")
-                    and not isinstance(first.get("type"), list)
-                    and not is_map(first),
-                    "contains requires a plain homogeneous item schema",
-                )
-                require(
-                    all(item_at(result, i) == first for i in range(1, hi)),
-                    "contains requires homogeneous tuple items",
-                )
-                from structured_composition import branch_schema
-
-                contains = branch_schema(first, data["contains"], depth)
-                require(
-                    not isinstance(contains.get("type"), list) and not is_map(contains),
-                    "contains over union or dictionary unsupported",
-                )
-                result.update({"contains": contains, "minContains": mn, "maxContains": min(mx, hi)})
-        elif "minContains" in data or "maxContains" in data:
-            raise ValueError("minContains/maxContains require contains")
-    elif kind == "null":
-        require(
-            set(data) <= {"type", "description", "title"} and not nullable, "invalid null schema"
-        )
-        result = {"type": "null"}
-    else:
-        raise ValueError("unsupported schema type")
+    result = _normalize_typed(kind, data, depth, nullable, allow_unevaluated)
     if nullable:
         # The canonical marker is understood by the same normalize routine.
         result["nullable"] = True
@@ -796,6 +677,162 @@ def normalize(raw, depth=0, allow_unevaluated=False):
     if optional:
         result[OPTIONAL] = True
     return result
+
+
+def _normalize_typed(kind, data, depth, nullable, allow_unevaluated):
+    """Dispatch on the (single) declared type; markers are already stripped."""
+    if kind in ("object", "array") and any(k in data for k in COMPOSITION + CONDITIONAL):
+        from structured_composition import normalize as structured_normalize
+
+        require(not nullable, "nullable structured composition unsupported")
+        return structured_normalize(data, depth)
+    if kind in SCALARS:
+        from schema_composition import normalize as scalar_composition
+
+        return scalar_composition(data, depth)
+    if map_like(data):
+        return _normalize_map(data, depth)
+    if kind == "object":
+        return _normalize_general_object(data, depth, allow_unevaluated)
+    if kind == "array":
+        return _normalize_array(data, depth)
+    if kind == "null":
+        require(
+            set(data) <= {"type", "description", "title"} and not nullable, "invalid null schema"
+        )
+        return {"type": "null"}
+    raise ValueError("unsupported schema type")
+
+
+def _size_bounds(data, lo_key, hi_key, message):
+    lo, hi = data.get(lo_key, 0), data.get(hi_key, DEFAULT_ARRAY_ITEMS)
+    require(type(lo) is int and type(hi) is int and 0 <= lo <= hi <= MAX_SYMBOLS, message)
+    return lo, hi
+
+
+def _normalize_map(data, depth):
+    require(set(data) <= _MAP_KEYWORDS, "unsupported map schema")
+    require(
+        not data.get("properties") and not data.get("required"),
+        "mixed fixed/open properties unsupported",
+    )
+    lo, hi = _size_bounds(data, "minProperties", "maxProperties", "map bound")
+    key = key_schema(data.get("propertyNames", {"type": "string"}))
+    result = {
+        "type": "object",
+        "additionalProperties": normalize(data["additionalProperties"], depth + 1),
+        "propertyNames": key,
+        "minProperties": lo,
+        "maxProperties": hi,
+    }
+    if "patternProperties" in data:
+        result["patternProperties"] = _normalize_patterns(data["patternProperties"], depth)
+    require(not result["additionalProperties"].get(OPTIONAL), "map values cannot be absent")
+    tail_carrier(result)
+    return result
+
+
+def _normalize_general_object(data, depth, allow_unevaluated):
+    deps = {k: data.pop(k) for k in DEPENDENT if k in data}
+    require(
+        allow_unevaluated or "unevaluatedProperties" not in data,
+        "unevaluatedProperties requires composition or conditional",
+    )
+    result = object_schema(data, depth)
+    result.update(dependents(deps, result, depth))
+    return result
+
+
+def _normalize_array(data, depth):
+    require(set(data) <= _ARRAY_KEYWORDS, "unsupported array schema")
+    lo, hi = _size_bounds(data, "minItems", "maxItems", "invalid array bound")
+    result = _normalize_items(data, depth, lo, hi)
+    _apply_unique_items(result, data, hi)
+    _apply_contains(result, data, depth, hi)
+    return result
+
+
+def _is_public_schema(s):
+    """A schema object that does not smuggle in the internal presence markers."""
+    return isinstance(s, dict) and OPTIONAL not in s and ABSENT not in s
+
+
+def _array_item(items, depth):
+    require(_is_public_schema(items), "invalid array item")
+    return normalize(items, depth + 1)
+
+
+def _normalize_items(data, depth, lo, hi):
+    """Array layout from either a homogeneous item schema or a tuple prefix."""
+    missing = object()
+    items = data.get("items", missing)
+    prefix_raw = data.get("prefixItems")
+    if isinstance(items, list):
+        require(prefix_raw is None, "conflicting tuple array forms")
+        prefix_raw = items
+        items = data.get("additionalItems", missing)
+    else:
+        require("additionalItems" not in data, "additionalItems requires array-form items")
+    if prefix_raw is None:
+        return {"type": "array", "items": _array_item(items, depth), "minItems": lo, "maxItems": hi}
+    require(
+        isinstance(prefix_raw, list)
+        and len(prefix_raw) <= hi
+        and all(_is_public_schema(x) for x in prefix_raw),
+        "invalid prefixItems",
+    )
+    prefix = [normalize(x, depth + 1) for x in prefix_raw]
+    if items is missing:
+        require(hi <= len(prefix), "tuple tail requires an items schema")
+        tail = {"type": "null"}
+    else:
+        tail = _array_item(items, depth)
+    result = {"type": "array", "items": tail, "minItems": lo, "maxItems": hi}
+    if prefix:
+        result["prefixItems"] = prefix
+    return result
+
+
+def _apply_unique_items(result, data, hi):
+    unique = data.get("uniqueItems", False)
+    require(type(unique) is bool, "invalid uniqueItems")
+    if not unique:
+        return
+    for i in range(hi):
+        item = item_at(result, i)
+        require(
+            item["type"] in SCALARS and not item.get("nullable"),
+            "uniqueItems requires nonnullable scalar items",
+        )
+    result["uniqueItems"] = True
+
+
+def _apply_contains(result, data, depth, hi):
+    if not any(k in data for k in ("contains", "minContains", "maxContains")):
+        return
+    require(isinstance(data.get("contains"), dict), "contains requires a schema")
+    mn, mx = data.get("minContains", 1), data.get("maxContains", hi)
+    require(type(mn) is int and type(mx) is int and 0 <= mn <= mx, "invalid contains bound")
+    require(mn <= hi, "contains minimum exceeds array bound")
+    if not hi:
+        return
+    first = item_at(result, 0)
+    require(
+        not first.get("nullable") and not isinstance(first.get("type"), list) and not is_map(first),
+        "contains requires a plain homogeneous item schema",
+    )
+    require(
+        all(item_at(result, i) == first for i in range(1, hi)),
+        "contains requires homogeneous tuple items",
+    )
+    from structured_composition import branch_schema
+
+    contains = branch_schema(first, data["contains"], depth)
+    require(
+        not isinstance(contains.get("type"), list) and not is_map(contains),
+        "contains over union or dictionary unsupported",
+    )
+    result.update({"contains": contains, "minContains": mn, "maxContains": min(mx, hi)})
 
 
 def apply_const(s, value):
@@ -882,9 +919,8 @@ def matches(s, v):
         return False
 
 
-def evaluated_keys(s, v, root=True):
-    """Property names evaluated by s and by successful in-place subschemas."""
-    require(s.get("type") == "object" and not is_map(s), "expected general object")
+def _declared_keys(s, v):
+    """Instance keys evaluated by s's own object keywords."""
     props = s.get("properties", {})
     patterns = s.get("patternProperties", {})
     out = set()
@@ -897,23 +933,41 @@ def evaluated_keys(s, v, root=True):
         for k in v:
             if k not in props and not any(regex_matches(k, p) for p in patterns):
                 out.add(k)
+    return out
+
+
+def _successful_subschemas(s, v):
+    """In-place subschemas of s whose annotations count for this instance."""
     for key in COMPOSITION:
         for x in s.get(key, []):
             if matches(x, v):
-                out |= evaluated_keys(x, v, root=False)
+                yield x
     if "if" in s:
         cond = matches(s["if"], v)
         if cond:
-            out |= evaluated_keys(s["if"], v, root=False)
+            yield s["if"]
         chosen = s.get("then") if cond else s.get("else")
         if chosen is not None and matches(chosen, v):
-            out |= evaluated_keys(chosen, v, root=False)
+            yield chosen
     for trigger, dep in s.get("dependentSchemas", {}).items():
         if trigger in v and matches(dep, v):
-            out |= evaluated_keys(dep, v, root=False)
+            yield dep
+
+
+def evaluated_keys(s, v, root=True):
+    """Property names evaluated by s and by successful in-place subschemas."""
+    require(s.get("type") == "object" and not is_map(s), "expected general object")
+    out = _declared_keys(s, v)
+    for subschema in _successful_subschemas(s, v):
+        out |= evaluated_keys(subschema, v, root=False)
     if "unevaluatedProperties" in s and not root:
         out |= set(v)
     return out
+
+
+def _require_const(s, v):
+    if "const" in s:
+        require(json_equal(v, s["const"]), "const mismatch")
 
 
 def validate_object(s, v):
@@ -924,25 +978,82 @@ def validate_object(s, v):
         for k in v:
             validate_node(s["propertyNames"], k)
     patterns = s.get("patternProperties", {})
-    ap = s.get("additionalProperties", True)
+    additional = s.get("additionalProperties", True)
     for k, x in v.items():
-        if k in props:
-            validate_node(props[k], x)
-        matched = [ps for pat, ps in patterns.items() if regex_matches(k, pat)]
-        for ps in matched:
-            validate_node(ps, x)
-        if k not in props and not matched:
-            if ap is False:
-                raise ValueError("unexpected object property")
-            if isinstance(ap, dict):
-                validate_node(ap, x)
+        _validate_property(k, x, props, patterns, additional)
     lo = s.get("minProperties", 0)
     hi = s.get("maxProperties")
     require(lo <= len(v) and (hi is None or len(v) <= hi), "object property bound")
     if s.get("unevaluatedProperties") is False:
         require(set(v) <= evaluated_keys(s, v), "unevaluated object property")
-    if "const" in s:
-        require(json_equal(v, s["const"]), "const mismatch")
+    _require_const(s, v)
+
+
+def _validate_property(name, value, props, patterns, additional):
+    if name in props:
+        validate_node(props[name], value)
+    matched = [ps for pat, ps in patterns.items() if regex_matches(name, pat)]
+    for ps in matched:
+        validate_node(ps, value)
+    if name in props or matched:
+        return
+    require(additional is not False, "unexpected object property")
+    if isinstance(additional, dict):
+        validate_node(additional, value)
+
+
+def _validate_map(s, v):
+    require(
+        isinstance(v, dict) and s["minProperties"] <= len(v) <= s["maxProperties"],
+        "dictionary bound/type mismatch",
+    )
+    patterns = s.get("patternProperties", {})
+    for k, x in v.items():
+        validate_node(s["propertyNames"], k)
+        matched = [ps for pat, ps in patterns.items() if regex_matches(k, pat)]
+        # additionalProperties types only the keys no pattern claims.
+        for ps in matched or [s["additionalProperties"]]:
+            validate_node(ps, x)
+    _require_const(s, v)
+
+
+def _validate_dependencies(s, v):
+    for trigger, deps in s.get("dependentRequired", {}).items():
+        if trigger in v:
+            require(all(x in v for x in deps), "dependentRequired mismatch")
+    for trigger, dep in s.get("dependentSchemas", {}).items():
+        if trigger in v:
+            require(matches(dep, v), "dependent schema mismatch")
+
+
+def _validate_array(s, v):
+    require(
+        isinstance(v, list) and s["minItems"] <= len(v) <= s["maxItems"],
+        "array bound/type mismatch",
+    )
+    for i, x in enumerate(v):
+        validate_node(item_at(s, i), x)
+    if s.get("uniqueItems"):
+        seen = set()
+        for x in v:
+            key = scalar_key(x)
+            require(key not in seen, "duplicate array item")
+            seen.add(key)
+    if "contains" in s:
+        n = sum(1 for x in v if matches(s["contains"], x))
+        require(s["minContains"] <= n <= s["maxContains"], "contains count mismatch")
+
+
+def _validate_applicators(s, v):
+    from structured_composition import concrete
+
+    if any(k in s for k in COMPOSITION):
+        require(concrete(s, v), "structured composition mismatch")
+    if "if" in s:
+        ok = matches(s["if"], v)
+        chosen = s.get("then") if ok else s.get("else")
+        if chosen is not None:
+            require(matches(chosen, v), "conditional mismatch")
 
 
 def validate_node(s, v):
@@ -960,57 +1071,16 @@ def validate_node(s, v):
     if kind in SCALARS:
         validate_scalar(s, v)
     elif is_map(s):
-        require(
-            isinstance(v, dict) and s["minProperties"] <= len(v) <= s["maxProperties"],
-            "dictionary bound/type mismatch",
-        )
-        patterns = s.get("patternProperties", {})
-        for k, x in v.items():
-            validate_node(s["propertyNames"], k)
-            matched = [ps for pat, ps in patterns.items() if regex_matches(k, pat)]
-            if matched:
-                for ps in matched:
-                    validate_node(ps, x)
-            else:
-                validate_node(s["additionalProperties"], x)
-        if "const" in s:
-            require(json_equal(v, s["const"]), "const mismatch")
+        _validate_map(s, v)
     elif kind == "object":
         validate_object(s, v)
-        for trigger, deps in s.get("dependentRequired", {}).items():
-            if trigger in v:
-                require(all(x in v for x in deps), "dependentRequired mismatch")
-        for trigger, dep in s.get("dependentSchemas", {}).items():
-            if trigger in v:
-                require(matches(dep, v), "dependent schema mismatch")
+        _validate_dependencies(s, v)
     elif kind == "array":
-        require(
-            isinstance(v, list) and s["minItems"] <= len(v) <= s["maxItems"],
-            "array bound/type mismatch",
-        )
-        for i, x in enumerate(v):
-            validate_node(item_at(s, i), x)
-        if s.get("uniqueItems"):
-            seen = set()
-            for x in v:
-                key = scalar_key(x)
-                require(key not in seen, "duplicate array item")
-                seen.add(key)
-        if "contains" in s:
-            n = sum(1 for x in v if matches(s["contains"], x))
-            require(s["minContains"] <= n <= s["maxContains"], "contains count mismatch")
+        _validate_array(s, v)
     else:
         raise ValueError("expected null")
     if kind in ("object", "array"):
-        from structured_composition import concrete
-
-        if any(k in s for k in COMPOSITION):
-            require(concrete(s, v), "structured composition mismatch")
-        if "if" in s:
-            ok = matches(s["if"], v)
-            chosen = s.get("then") if ok else s.get("else")
-            if chosen is not None:
-                require(matches(chosen, v), "conditional mismatch")
+        _validate_applicators(s, v)
 
 
 def strip_nullable(s):
@@ -1024,20 +1094,7 @@ def symbolic_view(s):
     declare allOf/anyOf/oneOf. Advanced constraints are conjoined as an
     additional allOf branch without changing the runtime schema.
     """
-    advanced = (
-        "prefixItems",
-        "uniqueItems",
-        "contains",
-        "if",
-        "dependentRequired",
-        "dependentSchemas",
-        "patternProperties",
-        "unevaluatedProperties",
-        "minProperties",
-        "maxProperties",
-        "x-aegis-map",
-    )
-    needs = any(k in s for k in advanced)
+    needs = any(k in s for k in _ADVANCED_KEYWORDS)
     if s.get("type") == "object":
         needs = needs or ("additionalProperties" in s and s["additionalProperties"] is not False)
         needs = needs or ("propertyNames" in s and "pattern" in s["propertyNames"])
@@ -1050,6 +1107,28 @@ def symbolic_view(s):
 
 def dummy(s):
     return {"boolean": False, "integer": 0, "number": 0, "string": ""}[s["type"]]
+
+
+def is_scalar_or_scalar_array(s):
+    """A non-nullable scalar, or a non-nullable array of non-nullable scalars."""
+    return not s.get("nullable") and (
+        s["type"] in SCALAR_TYPES
+        or s["type"] == "array"
+        and s["items"]["type"] in SCALAR_TYPES
+        and not s["items"].get("nullable")
+    )
+
+
+def guard_formula(guards, symbols, literal):
+    """SMT form of a Layout activation guard chain (Layout.known is the concrete one)."""
+    import z3
+
+    return z3.And(
+        *[
+            symbols[k] == literal(v) if op == "eq" else symbols[k] > literal(v)
+            for k, op, v in guards
+        ]
+    )
 
 
 class Layout:
@@ -1073,55 +1152,22 @@ class Layout:
         self.slots[path] = (s, guards)
 
     def walk(self, path, s, guards, depth):
+        """Allocate the slots and nodes under path; guards say when path is active."""
+        # Maps and unions add layout levels beyond the schema depth, hence the factor.
         require(depth <= MAX_SCHEMA_DEPTH * 2, "symbolic nesting limit")
         require(len(self.nodes) < MAX_SYMBOLS, "symbolic node budget exceeded")
         if s.get(ABSENT):
-            require(s.get(OPTIONAL), "absent field must be optional")
-            self.slot(path + ".__present", {"type": "boolean", "enum": [False]}, guards)
-            exists = guards + ((path + ".__present", "eq", True),)
-            self.nodes[path] = (s, exists, exists)
+            self._walk_absent(path, s, guards)
             return
-        if s.get(OPTIONAL):
-            self.slot(path + ".__present", {"type": "boolean"}, guards)
-            guards = guards + ((path + ".__present", "eq", True),)
-        exists = guards
-        if s.get("nullable"):
-            self.slot(path + ".__null", {"type": "boolean"}, guards)
-            guards = guards + ((path + ".__null", "eq", False),)
+        exists, guards = self._presence_guards(path, s, guards)
         from schema_union import is_union
 
         if is_union(s):
-            self.nodes[path] = (s, exists, guards)
-            self.unions[path] = s
-            self.slot(
-                path + ".__variant",
-                {"type": "integer", "minimum": 0, "maximum": len(s["oneOf"]) - 1},
-                guards,
-            )
-            for i, b in enumerate(s["oneOf"]):
-                self.walk(
-                    path + ".as_" + b["type"],
-                    b,
-                    guards + ((path + ".__variant", "eq", i),),
-                    depth + 1,
-                )
+            self._walk_union(path, s, exists, guards, depth)
             return
         original = s
         if is_map(s):
-            self.maps[path] = s
-            advanced = bool(s.get("patternProperties")) or "pattern" in s.get("propertyNames", {})
-            s = {
-                "type": "array",
-                "items": map_items(s),
-                "minItems": s["minProperties"],
-                "maxItems": s["maxProperties"],
-            }
-            if advanced:
-                s["x-aegis-map"] = True
-            if "const" in original:
-                s = apply_const(
-                    s, [{"key": k, "value": v} for k, v in sorted(original["const"].items())]
-                )
+            s = self._map_as_array(path, s)
         self.nodes[path] = (symbolic_view(s), exists, guards)
         if original.get("nullable") and is_map(original) and "const" not in original:
             s["nullable"] = True
@@ -1129,28 +1175,85 @@ class Layout:
         if kind in SCALARS:
             self.slot(path, strip_nullable(s), guards)
         elif kind == "object":
-            for k, child in object_fields(s).items():
-                self.walk(path + "." + k, child, guards, depth + 1)
-            tail = tail_spec(s)
-            if tail:
-                count = path + TAIL + ".__count"
-                self.slot(count, {"type": "integer", "minimum": 0, "maximum": tail["max"]}, guards)
-                item = tail_item(tail)
-                for i in range(tail["max"]):
-                    self.walk(tail_path(path, i), item, guards + ((count, "gt", i),), depth + 1)
+            self._walk_object(path, s, guards, depth)
         elif kind == "array":
-            self.slot(
-                path + ".__count",
-                {"type": "integer", "minimum": s["minItems"], "maximum": s["maxItems"]},
-                guards,
+            self._walk_array(path, s, guards, depth)
+
+    def _walk_absent(self, path, s, guards):
+        require(s.get(OPTIONAL), "absent field must be optional")
+        self.slot(path + ".__present", {"type": "boolean", "enum": [False]}, guards)
+        exists = guards + ((path + ".__present", "eq", True),)
+        self.nodes[path] = (s, exists, exists)
+
+    def _presence_guards(self, path, s, guards):
+        """Guards for "path exists" and for "path holds a non-null value"."""
+        if s.get(OPTIONAL):
+            self.slot(path + ".__present", {"type": "boolean"}, guards)
+            guards = guards + ((path + ".__present", "eq", True),)
+        exists = guards
+        if s.get("nullable"):
+            self.slot(path + ".__null", {"type": "boolean"}, guards)
+            guards = guards + ((path + ".__null", "eq", False),)
+        return exists, guards
+
+    def _walk_union(self, path, s, exists, guards, depth):
+        self.nodes[path] = (s, exists, guards)
+        self.unions[path] = s
+        self.slot(
+            path + ".__variant",
+            {"type": "integer", "minimum": 0, "maximum": len(s["oneOf"]) - 1},
+            guards,
+        )
+        for i, branch in enumerate(s["oneOf"]):
+            self.walk(
+                path + ".as_" + branch["type"],
+                branch,
+                guards + ((path + ".__variant", "eq", i),),
+                depth + 1,
             )
-            for i in range(s["maxItems"]):
-                self.walk(
-                    path + "." + str(i),
-                    item_at(s, i),
-                    guards + ((path + ".__count", "gt", i),),
-                    depth + 1,
-                )
+
+    def _map_as_array(self, path, s):
+        """Lay a bounded dictionary out as an array of {key, value} entries."""
+        self.maps[path] = s
+        advanced = bool(s.get("patternProperties")) or "pattern" in s.get("propertyNames", {})
+        array = {
+            "type": "array",
+            "items": map_items(s),
+            "minItems": s["minProperties"],
+            "maxItems": s["maxProperties"],
+        }
+        if advanced:
+            array[MAP_MARKER] = True
+        if "const" in s:
+            entries = [{"key": k, "value": v} for k, v in sorted(s["const"].items())]
+            array = apply_const(array, entries)
+        return array
+
+    def _walk_object(self, path, s, guards, depth):
+        for k, child in object_fields(s).items():
+            self.walk(path + "." + k, child, guards, depth + 1)
+        tail = tail_spec(s)
+        if not tail:
+            return
+        count = path + TAIL + ".__count"
+        self.slot(count, {"type": "integer", "minimum": 0, "maximum": tail["max"]}, guards)
+        item = tail_item(tail)
+        for i in range(tail["max"]):
+            self.walk(tail_path(path, i), item, guards + ((count, "gt", i),), depth + 1)
+
+    def _walk_array(self, path, s, guards, depth):
+        self.slot(
+            path + ".__count",
+            {"type": "integer", "minimum": s["minItems"], "maximum": s["maxItems"]},
+            guards,
+        )
+        for i in range(s["maxItems"]):
+            self.walk(
+                path + "." + str(i),
+                item_at(s, i),
+                guards + ((path + ".__count", "gt", i),),
+                depth + 1,
+            )
 
     def types(self):
         return {k: s["type"] for k, (s, _) in self.slots.items()}
@@ -1162,105 +1265,133 @@ class Layout:
         )
 
     def project(self, args, context):
+        """Flatten a valid request into slot values; inactive slots hold dummies."""
         validate(self.roots["arg"], args)
         validate(self.roots["ctx"], context)
         out = {k: dummy(s) for k, (s, _) in self.slots.items()}
-
-        def walk(p, s, value, present):
-            if s.get(ABSENT):
-                out[p + ".__present"] = False
-                return
-            if s.get(OPTIONAL):
-                out[p + ".__present"] = present
-                if not present:
-                    return
-            if s.get("nullable"):
-                out[p + ".__null"] = value is None
-                if value is None:
-                    return
-            from schema_union import is_union, selected
-
-            if is_union(s):
-                i = selected(s, value)
-                out[p + ".__variant"] = i
-                b = s["oneOf"][i]
-                walk(p + ".as_" + b["type"], b, value, True)
-                return
-            kind = s["type"]
-            if kind in SCALARS:
-                out[p] = value
-            elif is_map(s):
-                out[p + ".__count"] = len(value)
-                item = map_items(s)
-                for i, (k, v) in enumerate(sorted(value.items())):
-                    walk(p + "." + str(i), item, {"key": k, "value": v}, True)
-            elif kind == "object":
-                for k, child in object_fields(s).items():
-                    walk(p + "." + k, child, value.get(k), k in value)
-                tail = tail_spec(s)
-                if tail:
-                    declared = object_fields(s)
-                    rest = sorted(k for k in value if k not in declared)
-                    out[p + TAIL + ".__count"] = len(rest)
-                    item = tail_item(tail)
-                    for i, k in enumerate(rest):
-                        walk(tail_path(p, i), item, {"key": k, "value": value[k]}, True)
-            elif kind == "array":
-                out[p + ".__count"] = len(value)
-                for i, v in enumerate(value):
-                    walk(p + "." + str(i), item_at(s, i), v, True)
-
         for prefix, data in (("arg", args), ("ctx", context)):
             for k, s in self.roots[prefix].items():
-                walk(prefix + "." + k, s, data.get(k), k in data)
+                self._project_node(out, prefix + "." + k, s, data.get(k), k in data)
         return out
 
+    def _project_node(self, out, p, s, value, present):
+        if not self._project_markers(out, p, s, value, present):
+            return
+        from schema_union import is_union, selected
+
+        if is_union(s):
+            i = selected(s, value)
+            out[p + ".__variant"] = i
+            branch = s["oneOf"][i]
+            self._project_node(out, p + ".as_" + branch["type"], branch, value, True)
+            return
+        kind = s["type"]
+        if kind in SCALARS:
+            out[p] = value
+        elif is_map(s):
+            self._project_map(out, p, s, value)
+        elif kind == "object":
+            self._project_object(out, p, s, value)
+        elif kind == "array":
+            self._project_array(out, p, s, value)
+
+    def _project_markers(self, out, p, s, value, present):
+        """Set the presence/null slots; return whether there is a value to flatten."""
+        if s.get(ABSENT):
+            out[p + ".__present"] = False
+            return False
+        if s.get(OPTIONAL):
+            out[p + ".__present"] = present
+            if not present:
+                return False
+        if s.get("nullable"):
+            out[p + ".__null"] = value is None
+            if value is None:
+                return False
+        return True
+
+    def _project_array(self, out, p, s, value):
+        out[p + ".__count"] = len(value)
+        for i, v in enumerate(value):
+            self._project_node(out, p + "." + str(i), item_at(s, i), v, True)
+
+    def _project_map(self, out, p, s, value):
+        out[p + ".__count"] = len(value)
+        item = map_items(s)
+        for i, (k, v) in enumerate(sorted(value.items())):
+            self._project_node(out, p + "." + str(i), item, {"key": k, "value": v}, True)
+
+    def _project_object(self, out, p, s, value):
+        declared = object_fields(s)
+        for k, child in declared.items():
+            self._project_node(out, p + "." + k, child, value.get(k), k in value)
+        tail = tail_spec(s)
+        if not tail:
+            return
+        rest = sorted(k for k in value if k not in declared)
+        out[p + TAIL + ".__count"] = len(rest)
+        item = tail_item(tail)
+        for i, k in enumerate(rest):
+            self._project_node(out, tail_path(p, i), item, {"key": k, "value": value[k]}, True)
+
     def rebuild(self, vals):
-        def node(p, s):
-            if s.get(ABSENT):
-                return None
-            if s.get("nullable") and vals[p + ".__null"]:
-                return None
-            from schema_union import is_union
-
-            if is_union(s):
-                b = s["oneOf"][vals[p + ".__variant"]]
-                return node(p + ".as_" + b["type"], b)
-            if s["type"] in SCALARS:
-                return vals[p]
-            if s["type"] == "null":
-                return None
-            if is_map(s):
-                items = [node(p + "." + str(i), map_items(s)) for i in range(vals[p + ".__count"])]
-                require(
-                    len({x["key"] for x in items}) == len(items),
-                    "duplicate symbolic dictionary key",
-                )
-                return {x["key"]: x["value"] for x in items}
-            if s["type"] == "array":
-                return [node(p + "." + str(i), item_at(s, i)) for i in range(vals[p + ".__count"])]
-            result = obj(p, object_fields(s))
-            tail = tail_spec(s)
-            if tail:
-                item = tail_item(tail)
-                for i in range(vals[p + TAIL + ".__count"]):
-                    k = node(tail_path(p, i) + ".key", item["properties"]["key"])
-                    v = node(tail_path(p, i) + ".value", item["properties"]["value"])
-                    require(k not in result, "duplicate symbolic object key")
-                    result[k] = v
-            return result
-
-        def obj(prefix, specs):
-            return {
-                k: node(prefix + "." + k, s)
-                for k, s in specs.items()
-                if not s.get(OPTIONAL) or vals[prefix + "." + k + ".__present"]
-            }
-
-        args, ctx = obj("arg", self.roots["arg"]), obj("ctx", self.roots["ctx"])
+        """Inverse of project: slot values (e.g. a solver model) back to a request."""
+        args = self._rebuild_fields(vals, "arg", self.roots["arg"])
+        ctx = self._rebuild_fields(vals, "ctx", self.roots["ctx"])
         validate(self.roots["arg"], args)
         validate(self.roots["ctx"], ctx)
         return args, ctx
+
+    def _rebuild_fields(self, vals, prefix, specs):
+        return {
+            k: self._rebuild_node(vals, prefix + "." + k, s)
+            for k, s in specs.items()
+            if not s.get(OPTIONAL) or vals[prefix + "." + k + ".__present"]
+        }
+
+    def _rebuild_node(self, vals, p, s):
+        if s.get(ABSENT):
+            return None
+        if s.get("nullable") and vals[p + ".__null"]:
+            return None
+        from schema_union import is_union
+
+        if is_union(s):
+            branch = s["oneOf"][vals[p + ".__variant"]]
+            return self._rebuild_node(vals, p + ".as_" + branch["type"], branch)
+        if s["type"] in SCALARS:
+            return vals[p]
+        if s["type"] == "null":
+            return None
+        if is_map(s):
+            return self._rebuild_map(vals, p, s)
+        if s["type"] == "array":
+            return [
+                self._rebuild_node(vals, p + "." + str(i), item_at(s, i))
+                for i in range(vals[p + ".__count"])
+            ]
+        return self._rebuild_object(vals, p, s)
+
+    def _rebuild_map(self, vals, p, s):
+        items = [
+            self._rebuild_node(vals, p + "." + str(i), map_items(s))
+            for i in range(vals[p + ".__count"])
+        ]
+        require(len({x["key"] for x in items}) == len(items), "duplicate symbolic dictionary key")
+        return {x["key"]: x["value"] for x in items}
+
+    def _rebuild_object(self, vals, p, s):
+        result = self._rebuild_fields(vals, p, object_fields(s))
+        tail = tail_spec(s)
+        if not tail:
+            return result
+        item = tail_item(tail)
+        for i in range(vals[p + TAIL + ".__count"]):
+            k = self._rebuild_node(vals, tail_path(p, i) + ".key", item["properties"]["key"])
+            v = self._rebuild_node(vals, tail_path(p, i) + ".value", item["properties"]["value"])
+            require(k not in result, "duplicate symbolic object key")
+            result[k] = v
+        return result
 
 
 def layout(registry, action):

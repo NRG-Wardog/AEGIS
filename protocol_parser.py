@@ -29,6 +29,24 @@ class NormalizedRequest:
     payload: Any = None
 
 
+def header_map(scope):
+    """ASGI headers grouped by name, keeping repeats visible to framing checks."""
+    headers = {}
+    for name, value in scope.get("headers", []):
+        headers.setdefault(name, []).append(value)
+    return headers
+
+
+def host_matches(value, hosts):
+    """Exact allow-list match; a trailing ":*" admits any port."""
+    return any(value == h or (h.endswith(":*") and value.startswith(h[:-1])) for h in hosts)
+
+
+def host_allowed(headers, hosts):
+    host = headers.get(b"host", [])
+    return len(host) == 1 and host_matches(host[0].decode("ascii", errors="replace"), hosts)
+
+
 def classify(scope, *, rest=False, all_paths=False):
     path = scope.get("path", "")
     need(
@@ -74,56 +92,76 @@ def normalized(request, registry, manifest):
         raise ClientError(str(exc)) from exc
 
 
+def _match_mcp(request, registry, manifest):
+    action = request.action
+    need(action in registry["tools"], "unknown action")
+    binding = manifest["bindings"][action]
+    contract = binding.get("http_contract", {})
+    need(
+        not contract.get("files") and "xml_mapping" not in contract,
+        "HTTP action requires actual staged payload",
+    )
+    return action, request.arguments, binding
+
+
+def _match_route(request, manifest):
+    """The single binding whose method and ingress template match this request."""
+    need(
+        isinstance(request, HTTPRequest) and request.method in METHODS,
+        "unsupported HTTP method",
+    )
+    segments(request.path)
+    candidates = []
+    for action, binding in manifest["bindings"].items():
+        contract = binding.get("http_contract")
+        if request.method != (contract["method"] if contract else "POST"):
+            continue
+        values = match(binding["ingress"], request.path)
+        if values is not None:
+            candidates.append((action, binding, contract, values))
+    need(len(candidates) == 1, "unknown or ambiguous route")
+    return candidates[0]
+
+
+def _contract_arguments(request, contract, path_values):
+    """Decode a contracted request into (arguments, staged payload parts)."""
+    from payload_codecs import decode, body_size
+
+    parts = None
+    if not contract["body"]:
+        need(body_size(request.body) == 0, "unexpected body")
+        body = {}
+    # Existing direct unit fixtures use bytes and omit Content-Type.
+    # Actual network ingress always supplies a staged payload.
+    elif (
+        isinstance(request.body, bytes)
+        and not request.headers.get(b"content-type")
+        and not contract.get("media")
+        and not contract.get("root")
+    ):
+        body = legacy_body(request.body)
+    else:
+        body, parts = decode(contract, request)
+    args = decode_arguments(contract, path_values, request.query, request.headers, body)
+    return args, parts
+
+
+def _legacy_arguments(request):
+    need(not request.query, "unexpected query")
+    from payload_codecs import body_bytes
+
+    return legacy_body(body_bytes(request.body))
+
+
 def _normalized(request, registry, manifest):
     parts = None
     if isinstance(request, MCPRequest):
-        action, args = request.action, request.arguments
-        need(action in registry["tools"], "unknown action")
-        binding = manifest["bindings"][action]
-        contract = binding.get("http_contract", {})
-        need(
-            not contract.get("files") and "xml_mapping" not in contract,
-            "HTTP action requires actual staged payload",
-        )
+        action, args, binding = _match_mcp(request, registry, manifest)
     else:
-        need(
-            isinstance(request, HTTPRequest) and request.method in METHODS,
-            "unsupported HTTP method",
-        )
-        segments(request.path)
-        candidates = []
-        for action, b in manifest["bindings"].items():
-            c = b.get("http_contract")
-            if request.method != (c["method"] if c else "POST"):
-                continue
-            values = match(b["ingress"], request.path)
-            if values is not None:
-                candidates.append((action, b, c, values))
-        need(len(candidates) == 1, "unknown or ambiguous route")
-        action, binding, c, values = candidates[0]
-        if c:
-            from payload_codecs import decode, body_size, body_bytes
-
-            if c["body"]:
-                # Existing direct unit fixtures use bytes and omit Content-Type.
-                # Actual network ingress always supplies a staged payload.
-                if (
-                    isinstance(request.body, bytes)
-                    and not request.headers.get(b"content-type")
-                    and not c.get("media")
-                    and not c.get("root")
-                ):
-                    body = legacy_body(request.body)
-                else:
-                    body, parts = decode(c, request)
-            else:
-                need(body_size(request.body) == 0, "unexpected body")
-                body = {}
-            args = decode_arguments(c, values, request.query, request.headers, body)
+        action, binding, contract, path_values = _match_route(request, manifest)
+        if contract:
+            args, parts = _contract_arguments(request, contract, path_values)
         else:
-            need(not request.query, "unexpected query")
-            from payload_codecs import body_bytes
-
-            args = legacy_body(body_bytes(request.body))
+            args = _legacy_arguments(request)
     validate_values(registry["tools"][action]["args"], args)
     return NormalizedRequest(action, args, binding, parts or None)

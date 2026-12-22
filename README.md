@@ -14,7 +14,7 @@ runtime.
 |---|---|
 | **Challenge** | #4, Policy Compiler ([GUIDE.md](GUIDE.md)) |
 | **Team** | Data Angels: [@NRG-Wardog](https://github.com/NRG-Wardog), [@bar19072003](https://github.com/bar19072003), [@YahavEfrati](https://github.com/YahavEfrati), [@binyami8](https://github.com/binyami8), [@misskiki29](https://github.com/misskiki29) |
-| **Demo** | [Slides (PDF)](demo.pdf) and the [5-minute script](DEMO_SCRIPT.md) |
+| **Demo** | [Video](https://drive.google.com/drive/folders/1n6KYxwsj9OSVAaYLlrA6d6oOiSqKKuhc?usp=drive_link), [Slides (PDF)](demo.pdf) and the [5-minute script](DEMO_SCRIPT.md) |
 | **Scenario** | [SCENARIO.md](SCENARIO.md): a fictional bank and three policies |
 | **Evidence** | [TRACE.md](TRACE.md): recorded allow and deny decisions |
 

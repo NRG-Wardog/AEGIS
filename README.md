@@ -74,7 +74,7 @@ before it can be published.
 
 | Check | Result | Measured on |
 |---|---|---|
-| Acceptance suite | 383 tests in 19 lanes, 0 failed. 14 skipped: they need PostgreSQL and Redis servers. | 22 Dec 2026 |
+| Acceptance suite | 383 tests in 19 lanes, 0 failed. 14 skipped: they need PostgreSQL and Redis servers. | revision `bcee052` |
 | Policy benchmark, 300 generated documents | 207 compiled, all with correct decisions. 93 not compiled: 73 were meant to be refused, 20 are Hebrew. | 22 Dec 2026 |
 | Browser checks | Demo 15/15. Lab 68 passed, 4 marked unsupported. Studio 16/16 templates. | 22 Dec 2026 |
 | Generated case campaign | 15,000 of 15,000 passed | revision `98b003f` |

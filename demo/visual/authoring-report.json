@@ -1,11 +1,11 @@
 {
-  "base": "http://127.0.0.1:8901",
+  "base": "http://127.0.0.1:8899",
   "templates": [
     {
       "id": "t-clean",
       "title": "Clean policy",
       "status": "PASS",
-      "evidence": "compile \u2192 ready \u00b7 r1:ok \u00b7 expectation matched \u00b7 published revision 31 \u00b7 internal ALLOW \u00b7 external DENY"
+      "evidence": "compile \u2192 ready \u00b7 r1:ok \u00b7 expectation matched \u00b7 published revision 12 \u00b7 internal ALLOW \u00b7 external DENY"
     },
     {
       "id": "t-e2e",
@@ -144,7 +144,7 @@
   "human_flow": {
     "scenarios": 4,
     "publish_enabled": true,
-    "publication": "Signed revision 34 is active. Each button sends a real MCP request; outcomes and receipt deltas are recorded below.",
+    "publication": "Signed revision 15 is active. Each button sends a real MCP request; outcomes and receipt deltas are recorded below.",
     "requests": [
       [
         "request",
@@ -171,7 +171,7 @@
         "Human scenario review",
         "authoring conversation",
         "author confirms each scenario",
-        "author confirmed 4 scenario(s) \u00b7 revision 34",
+        "author confirmed 4 scenario(s) \u00b7 revision 15",
         "PASS"
       ]
     ]
@@ -190,7 +190,7 @@
     ],
     "chosen": "V2"
   },
-  "duration_s": 13.3,
+  "duration_s": 6.8,
   "summary": {
     "templates_passed": 16,
     "templates_total": 16,

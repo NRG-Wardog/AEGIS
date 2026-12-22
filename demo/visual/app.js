@@ -598,7 +598,7 @@ async function verifyAudit() {
     state.audit = "intact"; state.auditEvents = Number(audit.events) || 0;
     renderChain(false);
     box.replaceChildren(resultBlock("ok", "Audit chain verified.",
-      audit.events + " decisions recorded. No entry was changed or removed."),
+      audit.events + " recorded decisions checked. No recorded entry was edited or reordered."),
       raw("Technical details (chain head)", audit));
     $("c-audit").textContent = "intact";
     $("c-audit-box").className = "score good";

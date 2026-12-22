@@ -764,3 +764,23 @@ body[data-area="studio"] main, body[data-area="lab"] main { max-width: 1720px; }
 .au-three .au-summary { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .au-three .au-review-grid, .au-three .au-scenarios, .au-three .au-variant-grid { grid-template-columns: 1fr; }
 .au-three .au-summary > *, .au-three .au-review-grid > * { overflow-wrap: anywhere; }
+
+/* Low-resolution projectors and short laptop windows: keep the fixed header to
+ * two single rows so the step content stays on screen. */
+@media (min-width: 1101px) and (max-width: 1500px), (min-width: 1101px) and (max-height: 820px) {
+  .appbar, body.presenting .appbar { padding: 7px 24px; gap: 18px; }
+  .appbar .brand span { display: none; }
+  .appbar .brand strong { font-size: 22px; }
+  .logo { width: 32px; height: 32px; margin-right: -8px; }
+  .area-btn { font-size: 16px; padding: 6px 20px; }
+  .appbar .btn { font-size: 16px; padding: 7px 14px; white-space: nowrap; }
+  .statusbar, body.presenting .statusbar { flex-wrap: nowrap; padding: 5px 24px; gap: 4px 18px; }
+  .stat-label { font-size: 14px; white-space: nowrap; }
+  .stat strong, body.presenting .stat strong { font-size: 16px; white-space: nowrap; }
+  main, body.presenting main { padding-top: 16px; }
+  .progress { margin-bottom: 16px; }
+  .step-head { margin-bottom: 14px; }
+  .step-head h2, body.presenting .step-head h2 { font-size: 28px; }
+  .step-head .lead, body.presenting .lead { font-size: 17px; margin-top: 2px; max-width: none; }
+  .icon.lg { width: 48px; height: 48px; padding: 11px; border-radius: 12px; }
+}

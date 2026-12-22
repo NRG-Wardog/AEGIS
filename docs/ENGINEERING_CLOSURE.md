@@ -97,7 +97,7 @@ token/latency numbers are in `SUBQ_INTEGRATION_REPORT.md`.
 - Distributed: real database failover, fencing and split-brain prevention
   (requires production replication plus an external fencing mechanism),
   transactional outbox reconciliation.
-- Studio: browser automation, multi-turn clarification, witness export.
+- Studio: browser automation of its own page (the demo console is covered), multi-turn clarification, witness export.
 - LLM: the 5,000-document benchmark and a blind SubQ holdout; no multi-turn
   clarification through the provider.
 - Campaign: 15,000 meaningful cases were executed, short of the requested
@@ -119,5 +119,5 @@ $env:AEGIS_TEST_DISPOSABLE_PG_DSN="..."; $env:AEGIS_TEST_REDIS_URL="rediss://...
 .venv\Scripts\python tests_sandbox/benchmark.py --live --pg --report ./policy-state/perf.json
 ```
 
-No result in this document is carried forward from an earlier revision: all
-qualification tables were produced on the candidate above.
+Results in this document come from more than one revision: the 15,000-case
+campaign ran on `98b003f` and the acceptance suite on `c673eed`.

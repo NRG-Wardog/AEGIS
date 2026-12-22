@@ -57,6 +57,16 @@ def main(argv=None):
         marked = page.locator("#policy-hl mark").inner_text().strip()
         check("step1-link", "hovering r2 highlights its sentence", marked[:60], marked.startswith("Wire transfers"))
 
+        # A sentence that is only partly understood is questioned, never published.
+        page.locator("#policy").fill("Wire transfers below 5,000 are permitted.")
+        page.locator("#compile").click()
+        page.wait_for_function("() => document.getElementById('ps-1').textContent.includes('unclear')", timeout=SLOW)
+        question = page.locator('.understood[data-rule="r1"]').inner_text().replace("\n", " ")
+        check("step1-unmapped", "partly understood sentence asks which words are unclear", question[:160],
+              "5,000" in question.split("Question:")[-1] and page.locator("#publish").is_disabled())
+        page.locator("#correct").click()
+        page.locator('.understood[data-rule="r2"]').wait_for(timeout=SLOW)
+
         # Step 2: a conflicting sentence is caught, pictured, then fixed.
         page.locator("#conflict").click()
         page.locator('.understood[data-rule="r3"]').wait_for(timeout=SLOW)
@@ -127,6 +137,12 @@ def main(argv=None):
               unauthorized == "0" and receipts >= 2)
         check("step5-rail", "every stage reports its state", " | ".join(status(i) for i in range(1, 6)),
               status(5) != "Not checked")
+        # Low-resolution projector: the fixed header must leave room for the step.
+        page.set_viewport_size({"width": 1280, "height": 720})
+        header = page.evaluate("() => document.querySelector('.chrome').getBoundingClientRect().height")
+        overflow = page.evaluate("() => document.documentElement.scrollWidth - innerWidth")
+        check("layout-1280x720", "header under 20% of the screen, no sideways scroll",
+              f"{header:.0f}px header · {overflow}px overflow", header < 144 and overflow <= 0)
         browser.close()
 
     real_errors = [e for e in errors if "400 (Bad Request)" not in e]

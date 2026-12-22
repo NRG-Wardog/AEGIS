@@ -5,7 +5,7 @@ Enumerated from the source and executed through the live dashboard
 browser-executed example in `demo/visual/playground.js`; unsupported ones are
 labelled with the exact limitation and never simulated.
 
-**Latest full browser run:** `68 PASS · 0 FAIL · 4 UNSUPPORTED`
+**Latest full browser run (22 December 2026):** `68 PASS · 0 FAIL · 4 UNSUPPORTED`
 (`demo/visual/COVERAGE.md`, raw evidence in `demo/visual/coverage-report.json`).
 The four UNSUPPORTED cards are the Hebrew clause, array operators, the
 unsupported "manager approval" paraphrase and deterministic Z3 UNKNOWN.
@@ -16,6 +16,15 @@ Reproduce:
 python demo/visual_demo.py --port 8899
 python demo/visual/validate_playground.py --base http://127.0.0.1:8899
 ```
+
+## Demo wizard
+
+The Demo area is a five-step story over the same backend. `validate_demo.py`
+drives it by hand in a real browser: **15 PASS, 0 FAIL**
+(`demo/visual/demo-report.json`). It covers a partly understood sentence that
+is questioned, a conflict and its fix, the review table, signed publication,
+the approval and its blocked reuse, and the audit tamper check. Its
+low-resolution layout check was not run.
 
 ## Authoring Studio
 
@@ -105,7 +114,7 @@ The pre-existing `python judge_demo.py` also passes on this revision
 | Audit | backend receipt reconciliation | receipts table | PASS |
 | Audit | unauthorized-effect detection | counters (0 observed; fault injection not supported) | PASS |
 | Audit | fail-closed behavior | invalid args/unknown op | PASS |
-| Presentation | Explore / Guided / Judge modes | 16-step tour, pause/next/previous/restart | PASS |
+| Presentation | Lab: Explore / Guided demo / Autoplay | 16-step tour, pause/next/previous/restart | PASS |
 | Presentation | UNSAT → SAT fix transition | Fix Conflict button re-runs Z3 | PASS |
 | Presentation | interactive number line | `/api/probe` against the typed IR evaluator | PASS |
 

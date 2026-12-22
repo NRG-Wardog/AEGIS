@@ -112,7 +112,7 @@ commits (this matrix is updated with the final session HEAD in
 | U2 | RBAC and tenant scoping | VERIFIED_COMPLETE | `test_roles` (7) |
 | U3 | separation of duties | IMPLEMENTED_NOT_QUALIFIED | enforced in confirm; no browser E2E |
 | U4 | draft/history/compare/rollback/simulation/explanation/witness export | PARTIALLY_IMPLEMENTED | history, load-as-draft, simulation; no diff view, structured explanation or witness export |
-| U5 | browser-based E2E qualification | EXTERNAL_BLOCKER | no browser automation in this environment |
+| U5 | browser-based E2E qualification | PARTIALLY_IMPLEMENTED | demo console tested in a real browser (`demo/visual/`); the Studio's own page at API level only |
 | N1 | paragraph-level prose with exceptions/nesting | VERIFIED_COMPLETE | `test_paragraph_authoring`; benchmark |
 | N2 | multi-turn clarification and conversation state | PARTIALLY_IMPLEMENTED | one-shot questions |
 | N3 | catalog-aware uncertainty reporting | VERIFIED_COMPLETE | focused questions name matched operation and fields |

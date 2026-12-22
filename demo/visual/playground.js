@@ -1590,7 +1590,7 @@ function renderCoverageTab(box) {
     "Policy H native sandbox: documented separately (sandbox_target.py); not part of this dashboard.",
     "PostgreSQL shared authority, distributed/HA deployment and dynamic MCP/HTTP connectors: separate deployment paths.",
     "Policy delta research comparison: a separate compiler/runtime path (policy_delta.py), not exposed by this console.",
-    "10,000-case acceptance matrix: a separate harness (DEMO_LIVE.md), not a single-browser capability.",
+    "10,000-case acceptance matrix: a separate harness (docs/DEMO_LIVE.md), not a single-browser capability.",
     "Real PAN handling, external egress to real hosts and a real OpenShell sandbox are not claimed."
   ]) list.appendChild(el("li", "", item));
   limitations.appendChild(list);

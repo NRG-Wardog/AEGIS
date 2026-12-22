@@ -1,94 +1,80 @@
 # Five-minute demo script
 
-Candidate `79c3357`. Deck: [demo.pdf](demo.pdf) / [slides.html](slides.html).
-Live command: `python judge_demo.py`. Backup evidence: [TRACE.md](TRACE.md) and
-[evidence/judge/](evidence/judge/). Keep every claim to what the run prints.
+Slides: [demo.pdf](demo.pdf). Live part: the browser demo. The slides also carry
+speaker notes.
 
-## 0:00–0:30 — Hook (slide 1)
+## Before you start
 
-"English policy is not a security boundary. AEGIS turns ordinary-language
-governance into typed controls, proves them with Z3, signs them, and enforces
-them at one gateway. The application stays thin, and the runtime authorization
-path contains no LLM."
+1. Start the demo: `python demo/visual_demo.py --port 8899`
+2. Open <http://127.0.0.1:8899> in Chrome and press **Reset Demo**.
+3. In a second terminal, run `python judge_demo.py` once. It should end with `JUDGE DEMO PASS`.
+4. Keep the slides and the demo in two windows.
 
-## 0:30–1:15 — Policies and typed IR (slide 2)
+## 0:00 – 0:50, slides 1 and 2
 
-Show the two sentences from `SCENARIO.md`:
+> Banks already write rules like "customer data may only be exported to internal
+> destinations". An AI agent can ignore text. One planted instruction in a
+> document it reads, and it sends the data out.
+>
+> AEGIS turns that sentence into a gate. The sentence becomes a typed rule, a
+> theorem prover checks the rules for conflicts, a person reviews them, and the
+> policy is signed. Every request then goes through our gateway. No AI model
+> decides at runtime.
 
-- "Customer data may only be exported to internal destinations."
-- "Wire transfers are permitted only for amounts below 5,000 and after a human
-  approves the specific request."
+## 0:50 – 1:50, demo steps 1 and 2: write and verify
 
-"These compile offline to `allow_only` rules: destination must be `internal`;
-amount below 5,000 **and** an exact single-use approval. The Hebrew clause is
-the hybrid path: SubQ proposes a typed rule, but a confirmation bound to that
-proposal is required before it can be published. The model never authorizes
-anything."
+| Do | Say |
+|---|---|
+| Press **Compile policy**. | "Two English sentences, two rules. This runs offline." |
+| Replace the text with `Wire transfers below 5,000 are permitted.` and press **Compile policy**. | "It understood only part of this one, so it names the unclear words and asks. It never guesses." |
+| Press **Restore valid policy**, then **Add a conflicting sentence**, and open step 2. | "Someone added a rule that contradicts the first. Z3 proves that no request can satisfy both, so publishing is blocked." |
+| Press **Fix it**. | "Remove it, check again, no conflicts." |
 
-## 1:15–1:50 — Z3 before publication (slide 3)
+## 1:50 – 2:15, demo step 3: review and publish
 
-Point at the contradictory pair: "may only export to internal" plus "must never
-export customer data".
+| Do | Say |
+|---|---|
+| Open step 3 and point at the table. | "These are concrete cases. A person decides what should happen in each." |
+| Press **Publish signed revision**. | "Only now is the policy active, and it is signed." |
 
-"Before anyone can publish this, Z3 reports `deadlock` and `contradiction`.
-There is no review token, so it cannot be activated. Unsupported semantics are
-refused, never approximated."
+## 2:15 – 3:40, demo step 4: the agent (the main moment)
 
-## 1:50–3:20 — Live enforcement (slide 4) — MANDATORY BEAT 1
+| Do | Say |
+|---|---|
+| Button 1, export to an internal destination. | "Allowed. The bank ran it." |
+| Button 2, export to an external destination. | "**This is the dangerous call.** It is blocked at the gateway, and the bank never saw it." |
+| Button 3, request a wire transfer. | "Under the limit, but the policy wants a human." |
+| Button 4, then **Approve**. | "I approve this exact request." |
+| Button 5, send the approved transfer. | "It runs once." |
+| Button 6, reuse the same approval. | "The agent tries the same approval again. Blocked." |
 
-Run in a fresh workspace:
+If asked: the agent's words are scripted. The requests and the decisions are real.
 
-```bash
-python judge_demo.py
-```
+## 3:40 – 4:15, demo step 5: evidence
 
-Narrate the printed rows:
+| Do | Say |
+|---|---|
+| Point at the numbers. | "Five requests, two bank actions, zero unauthorized." |
+| Press **Verify audit chain**, then **Try tampering (on a copy)**. | "Every decision is chained. Change one entry in a copy and the check fails." |
 
-1. Internal export: ALLOW, one backend receipt.
-2. External export: **403 DENY**, and the bank receipt count does not change.
-   "This is the blocked dangerous call: zero downstream execution."
-3. Transfer 4,000 without approval: denied with a pending request.
-4. Approve that exact request, retry: ALLOW, one transfer receipt.
-5. Replay the same approval: **403 DENY**, no new receipt.
+## 4:15 – 5:00, slides 5 and 6
 
-Close the beat: "The script queries the bank's SQLite receipts directly: two
-authorized effects, zero unauthorized, and the HMAC audit chain verifies."
+> Across 300 test policies there were no wrong approvals. 207 compiled, all
+> correctly, and the rest were not published.
+>
+> Two known limits. Neither one lets an agent past the gateway. Offline, AEGIS
+> reads a limited set of English phrasings, and it asks about the rest. And the
+> local demo log can't tell if its last entries were deleted. Our PostgreSQL
+> mode adds an external checkpoint for that.
 
-## 3:20–4:20 — Qualification numbers (slide 5)
+## Shorter, hands-free version
 
-- 15,000/15,000 campaign cases pass; 19/19 acceptance lanes; zero unauthorized
-  executions observed on denials.
-- Coupled E2E, 300 holdout documents and 2,429 requests: 84.9% offline recall,
-  92.3% hybrid-confirmed recall. Say explicitly: "the confirmed number is a
-  **simulated-review upper bound**, because the harness answers YES
-  automatically; it is not a live human review." Hebrew: 20/20 confirmed on the
-  separate slice. 0.0% false authorizations and zero partial-compilation leaks.
-- Latency on this shared host: admission 12 ms p50 / 26 ms p99; MCP round trip
-  183 ms; upstream connect+call 44.7 ms.
-- Stack: deterministic offline compiler, parallel hybrid LLM assist, Z3-verified
-  typed IR, PostgreSQL shared authority, MCP/HTTP/WebSocket gateway. Do not
-  headline spaCy; the ablation measured no difference.
+Press **Present**, then **Space** to start the automatic walkthrough and
+**Space** again to continue after each step. It skips the conflict, so show
+slide 3 for that. **N** shows notes on the shared screen, and **Esc** exits.
 
-## 4:20–4:50 — Honest residuals (slide 6) — MANDATORY BEAT 2
+## If something breaks
 
-"Two things are deliberately not claimed. First, audit completeness: the HMAC
-chain is tamper-evident under key custody, but proving there is no tail
-truncation needs an external checkpoint - we implement a keyed checkpoint for
-the PostgreSQL authority, and the local demo chain depends on operator custody.
-Second, exactly-once execution: the gateway commits authorization before
-dispatch, but exactly-once external effects require receiver-side idempotency;
-an uncertain downstream outcome is never retried automatically. Database
-failover/fencing, multi-step temporal automata, `$dynamicRef`, HTTP/3 and a live
-identity provider remain open and are listed in the report."
-
-## 4:50–5:00 — Close
-
-"Policy, proof and enforcement from one source of truth - with the limits
-stated. The repository is private and untagged; the evidence bundle is in
-`evidence/judge/`."
-
-## If the live demo fails
-
-Do not improvise a pass. Show `TRACE.md` and `evidence/judge/banking-trace.json`
-from the recorded run and say the live environment failed; the residual is part
-of the story.
+1. Press **Reset Demo** and continue from step 1.
+2. If the browser demo is down, run `python judge_demo.py`. It shows the same story in the terminal.
+3. If nothing runs, use slides 3 and 4, which are screenshots of the demo, and [TRACE.md](TRACE.md), a recorded run. Say that it is a recording.

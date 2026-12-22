@@ -176,6 +176,41 @@ def matching_actions(text,tools):
     words={stem(x) for x in re.findall(r"[A-Za-z0-9]+",text.lower())}
     return sorted(name for name in tools if all(stem(t) in words for t in operation_tokens(name)))
 
+# Words that carry no restriction. Anything else that is not consumed by the
+# operation name, a typed condition or the effect must be clarified, never
+# dropped: "no", "not", "or", times, roles, units and numbers are deliberately
+# absent from this list.
+FILLER=frozenset("""a an the this that these those it its is are be to of for by and
+    agent agents ai call calls called calling use uses used using run runs running
+    invoke invokes invoked execute executes executed perform performs performed make makes made
+    operation operations action actions tool tools request requests specific exact
+    each every any all""".split())
+EFFECT_WORDS=re.compile(r"\b(?:under no circumstances|must not|must never|cannot|can not|may not|never|"
+    r"not permitted|not allowed|prohibited|forbidden|denied|must|required|requires|only|may|can|"
+    r"allowed|permitted)\b",re.I)
+REGARDLESS=re.compile(r"\bregardless of\s+(?:(?:the|its|their)\s+)?[A-Za-z_]+",re.I)
+RESIDUAL=re.compile(r"\d[\d,]*(?:\.\d+)?|[^\W_]+|[%$€£<>=]")
+
+def unmapped_words(text,action,spans=(),fields=(),prose=False):
+    """Words of a clause that no part of the typed rule accounts for.
+
+    ``spans`` are the character ranges already turned into conditions and
+    ``fields`` the registered fields those conditions use.
+    """
+    chars=list(text)
+    for start,end in spans: chars[start:end]=" "*(end-start)
+    rest="".join(chars)
+    for name in {action,action.replace("_"," ")}:
+        rest=re.sub(r"(?<!\w)"+re.escape(name)+r"(?!\w)"," ",rest,flags=re.I)
+    rest=re.sub(r"['’]s\b"," ",rest)
+    if prose: rest=EFFECT_WORDS.sub(" ",REGARDLESS.sub(" ",rest))
+    known={stem(t) for t in operation_tokens(action)}
+    for field in fields:
+        scope,_,path=field.partition(".")
+        if scope=="arg": known|={stem(p) for p in re.split(r"[_.]",path) if p}
+    return [w.rstrip(",") for w in RESIDUAL.findall(rest)
+            if w.lower() not in FILLER and stem(w) not in known]
+
 def hint(source,registry):
     """Focused, bounded question for a clause the offline grammar cannot map."""
     tools=registry["tools"];matches=matching_actions(source,tools)
@@ -185,6 +220,13 @@ def hint(source,registry):
     if len(matches)==1:
         action=matches[0]
         fields=", ".join(sorted(field_types(registry,action))[:8])
+        missed=[]
+        try: _parse(source,registry,missed)
+        except (ValueError,TypeError,KeyError): pass
+        if missed:
+            return ("Matched operation '"+action+"', but these words could not be mapped to a condition: "+
+                    ", ".join(list(dict.fromkeys(missed))[:8])+". Nothing was guessed. Registered fields: "+fields+
+                    ". Rewrite as, for example, ALLOW "+action+" only if arg.field >= 0.")
         return ("Matched operation '"+action+"' but could not map the whole clause to an explicit "
                 "condition. Registered fields: "+fields+". Rewrite as, for example, ALLOW "+action+
                 " only if arg.field >= 0, and split exceptions into their own clause.")
@@ -194,26 +236,29 @@ def hint(source,registry):
     return ("No registered operation was recognized. Available operations include: "+
             ", ".join(sorted(tools)[:8])+". Name one operation and an explicit condition over its fields.")
 
-def prose_condition(text,action,registry):
+def prose_condition(text,action,registry,spans=None):
     """Conservative controlled-prose extraction: only explicit, registered facts.
 
+    On success the character ranges that produced a condition are appended to
+    ``spans`` so that the caller can refuse a clause with unmapped remainder.
     Returns a typed predicate or None. Never guesses a field: an ambiguous
     noun or enum literal returns None and the clause asks for clarification.
     """
     from schema_tree import layout
     plan=layout(registry,action);types=field_types(registry,action)
-    parts=[]
+    parts=[];used=[]
     quantities={"one":1,"two":2,"three":3,"four":4,"five":5,"six":6,"seven":7,"eight":8,"nine":9,"ten":10}
     def quantity(raw):
         return int(raw) if raw.isdigit() else quantities[raw.lower()]
-    temporal=re.search(r"\bno more than\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+"
-        r"[A-Za-z_][A-Za-z0-9_]*\s+calls?\b[^.]*?\b(?:in|within)\s+the\s+last\s+(\d+)\s+"
-        r"(second|minute|hour)s?",text,re.I)
+    temporal=re.search(r"\b(?P<limit>no more than\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten))\s+"
+        r"[A-Za-z_][A-Za-z0-9_]*\s+calls?\b[^.]*?\b(?P<window>(?:in|within)\s+the\s+last\s+(\d+)\s+"
+        r"(second|minute|hour)s?)\b",text,re.I)
     if temporal:
-        seconds=int(temporal.group(2))*{"second":1,"minute":60,"hour":3600}[temporal.group(3).lower()]
+        seconds=int(temporal.group(4))*{"second":1,"minute":60,"hour":3600}[temporal.group(5).lower()]
         provider="calls_last_"+str(seconds)+"s"
         if "ctx."+provider not in types:return None
-        parts.append({"op":"le","left":{"field":"ctx."+provider},"right":{"value":quantity(temporal.group(1))}})
+        parts.append({"op":"le","left":{"field":"ctx."+provider},"right":{"value":quantity(temporal.group(2))}})
+        used+=[temporal.span("limit"),temporal.span("window")]
     for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)\s+is\s+one\s+of\s+([^.]*)",text,re.I):
         tokens=[x.strip().strip('"\'') for x in re.split(r",|\bor\b|\band\b",m.group(2)) if x.strip()]
         if not tokens:return None
@@ -222,6 +267,7 @@ def prose_condition(text,action,registry):
         if len(candidates)!=1:return None
         values=[next(v for v in plan.slots[candidates[0]][0]["enum"] if str(v).lower()==tok.lower()) for tok in tokens]
         parts.append({"op":"in","left":{"field":candidates[0]},"values":values})
+        used.append((m.end(1),m.end()))
     numeric=re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?(below|under|less than|at most|no more than|up to|above|over|greater than|more than|at least|no less than)\s+\$?([0-9][0-9,]*(?:\.[0-9]+)?|"+NUMBER_WORD+r"(?:\s+"+NUMBER_WORD+r"){0,4})",re.I)
     for m in numeric.finditer(text):
         noun,word,raw=m.group(1),m.group(2).lower(),m.group(3).replace(",","")
@@ -236,20 +282,41 @@ def prose_condition(text,action,registry):
         op=("lt" if word in ("below","under","less than") else "le" if word in ("at most","no more than","up to")
             else "gt" if word in ("above","over","greater than","more than") else "ge")
         parts.append({"op":op,"left":{"field":fields[0]},"right":{"value":value}})
-    if re.search(r"\b(?:after|once|when|if|provided)\b[^.]*\b(?:human|operator|manager|reviewer)\b[^.]*\b(?:approv|authoriz|review)",text,re.I) \
-            or re.search(r"\bhuman approval\b|\bapproved by a human\b",text,re.I):
+        used.append(m.span())
+    approval=re.search(r"\b(after|once|when|if|provided)\b[^.]*\b(human|operator|manager|reviewer)\b[^.]*\b((?:approv|authoriz|review)\w*)",text,re.I)
+    stated=list(re.finditer(r"\bhuman approval\b|\bapproved by a human\b",text,re.I))
+    if approval or stated:
         if "ctx.request_approved" not in types: return None
         parts.append({"op":"eq","left":{"field":"ctx.request_approved"},"right":{"value":True}})
-    for literal in {x.lower() for x in re.findall(r"[A-Za-z][A-Za-z0-9_-]{1,31}",text)}:
+        # Only the words that state the approval are accounted for; whatever
+        # stands between them ("not", "senior", "or") stays unmapped.
+        if approval: used+=[approval.span(1),approval.span(2),approval.span(3)]
+        used+=[m.span() for m in stated]
+        used+=[m.span() for m in re.finditer(r"\bbefore\s+execution\b",text,re.I)]
+    words=list(re.finditer(r"[A-Za-z][A-Za-z0-9_-]{1,31}",text))
+    for literal in dict.fromkeys(m.group().lower() for m in words):
         fields=[k for k,(spec,_) in plan.slots.items()
                 if isinstance(spec.get("enum"),list) and literal in [str(v).lower() for v in spec["enum"]]]
         if len(fields)==1 and not any(p.get("left",{}).get("field")==fields[0] for p in parts):
             parts.append({"op":"eq","left":{"field":fields[0]},"right":{"value":plan.slots[fields[0]][0]["enum"][[str(v).lower() for v in plan.slots[fields[0]][0]["enum"]].index(literal)]}})
+            used+=[m.span() for m in words if m.group().lower()==literal]
         elif len(fields)>1: return None
     if not parts: return None
+    if spans is not None: spans.extend(used)
     return parts[0] if len(parts)==1 else {"op":"and","args":parts}
 
 def local_parse(source,registry):
+    """Typed rule for a clause, or None unless every word is accounted for."""
+    return _parse(source,registry,[])
+
+def condition_fields(node):
+    if isinstance(node,list): return {f for x in node for f in condition_fields(x)}
+    if not isinstance(node,dict): return set()
+    own={node["field"]} if isinstance(node.get("field"),str) else set()
+    return own|{f for v in node.values() for f in condition_fields(v)}
+
+def _parse(source,registry,unmapped):
+    """Parse one clause; words that no typed part covers are added to ``unmapped``."""
     s=source.strip().removesuffix(".")
     m=re.fullmatch(r"(?:Agents? (?:may|can) (?:call|use)|ALLOW|DENY|REQUIRE|ALLOW_ONLY|Agents? (?:must not|must never|cannot) (?:call|use))\s+(.+?)(?:\s+(only if|only when|unless|provided that|as long as|so long as|if and only if|without|when|if)\s+(.+))?",s,re.I)
     prose=False
@@ -270,14 +337,21 @@ def local_parse(source,registry):
         matches=matching_actions(target,registry["tools"])
         if len(matches)!=1: return None
         action=matches[0]
+    spans=[]
+    # With a qualifier the condition text is parsed strictly on its own, so
+    # only the words before it can be left over.
+    text=s if prose and condition is None else target
     if prose and condition is None:
-        condition=prose_condition(s,action,registry)
+        condition=prose_condition(s,action,registry,spans)
+    unmapped.extend(unmapped_words(text,action,spans,
+        condition_fields(condition) if not isinstance(condition,str) else (),prose))
     # A restrictive modal without a mapped condition would silently become an
     # unconditional grant; exceptions cannot be represented in one rule.
     if (not condition and re.search(
             r"\b(?:only|except|without|no more than|at most|at least|in the last|within the last|"
             r"provided|as long as|so long as)\b",target,re.I)) or re.search(r"\bexcept\b",s,re.I):
         return None
+    if unmapped: return None  # never approximate a partly understood clause
     if prose:
         lower=s.lower()
         if re.search(r"\b(?:must not|must never|cannot|can not|may not|never|prohibited|forbidden|"
@@ -288,6 +362,10 @@ def local_parse(source,registry):
         else:
             # A vague directive ("should be limited appropriately") must never
             # become an unconditional grant.
+            return None
+        if q in ("unless","without") and effect!="deny":
+            # "allowed unless P" is not "allowed when P".
+            unmapped.append(q)
             return None
         if q=="unless" and effect=="deny": effect="allow_only"  # "prohibited unless P" == only P
         if q=="without" and effect=="deny": effect="allow_only"  # "not permitted without P" == only P
@@ -306,7 +384,9 @@ def local_parse(source,registry):
         if q in ("only if","only when"):
             if effect!="allow": return None
             effect="allow_only"
-        if q=="unless" and effect!="deny": return None
+        if q in ("unless","without") and effect!="deny":
+            unmapped.append(q)
+            return None
     if effect in ("require","allow_only") and not condition: return None
     if isinstance(condition,str):
         # "is one of a, b" is membership, not a comparison with a field a.

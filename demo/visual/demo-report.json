@@ -1,0 +1,100 @@
+{
+  "base": "http://127.0.0.1:8899",
+  "summary": {
+    "PASS": 15,
+    "FAIL": 0
+  },
+  "rows": [
+    {
+      "id": "step1-compile",
+      "expected": "2 rules understood",
+      "actual": "2 rules \u00b7 rail: 2 rules understood",
+      "status": "PASS"
+    },
+    {
+      "id": "step1-link",
+      "expected": "hovering r2 highlights its sentence",
+      "actual": "Wire transfers are permitted only for amounts below 5,000 an",
+      "status": "PASS"
+    },
+    {
+      "id": "step1-unmapped",
+      "expected": "partly understood sentence asks which words are unclear",
+      "actual": "r1\u201cWire transfers below 5,000 are permitted.\u201d  Not understood yet.  Question: Matched operation 'wire_transfer', but these words could not be mapped to a condit",
+      "status": "PASS"
+    },
+    {
+      "id": "step2-conflict",
+      "expected": "conflict found, publication blocked, picture shown",
+      "actual": "Conflict found",
+      "status": "PASS"
+    },
+    {
+      "id": "step2-fix",
+      "expected": "Conflict \u2192 No issues after the fix",
+      "actual": "Conflict found \u2192 No issues found after removing \u201cAgents must never export customer data.\u201d",
+      "status": "PASS"
+    },
+    {
+      "id": "step3-review",
+      "expected": "every case listed; a changed answer is flagged",
+      "actual": "4 cases \u00b7 1 flagged after one change",
+      "status": "PASS"
+    },
+    {
+      "id": "step3-publish",
+      "expected": "signed revision active",
+      "actual": "Revision 1 signed",
+      "status": "PASS"
+    },
+    {
+      "id": "step4-requests",
+      "expected": "Allowed / Blocked / Waiting for approval / Allowed / Blocked: this approval was already used",
+      "actual": "Allowed / Blocked / Waiting for approval / Allowed / Blocked: this approval was already used",
+      "status": "PASS"
+    },
+    {
+      "id": "step4-approver",
+      "expected": "approver card names the transfer",
+      "actual": "Wire transfer of 4,000 to recipient demo-recipient",
+      "status": "PASS"
+    },
+    {
+      "id": "step4-replay-locked",
+      "expected": "Approve stays off after a replay",
+      "actual": "True",
+      "status": "PASS"
+    },
+    {
+      "id": "step5-audit",
+      "expected": "audit chain intact",
+      "actual": "intact",
+      "status": "PASS"
+    },
+    {
+      "id": "step5-tamper",
+      "expected": "tampering detected, live log untouched",
+      "actual": "Tampering detected.  Entry #1 was edited in a copy of the log, and verification failed from that entry on. The live audi",
+      "status": "PASS"
+    },
+    {
+      "id": "step5-unauthorized",
+      "expected": "0 unauthorized bank actions",
+      "actual": "0 unauthorized \u00b7 2 receipts",
+      "status": "PASS"
+    },
+    {
+      "id": "step5-rail",
+      "expected": "every stage reports its state",
+      "actual": "2 rules understood | No conflicts | Revision 1 signed | 5 requests | Chain verified",
+      "status": "PASS"
+    },
+    {
+      "id": "console",
+      "expected": "no page errors",
+      "actual": "0 errors",
+      "status": "PASS"
+    }
+  ],
+  "console_errors": []
+}

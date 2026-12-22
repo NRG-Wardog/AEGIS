@@ -57,22 +57,28 @@ No whole-demo pass is claimed until a rehearsal actually runs.
 
     python demo/visual_demo.py --port 8899
 
-The dashboard runs the real Studio compiler, Z3 verifier, MCP gateway, approval
-authority, signed catalog and HMAC audit chain in a disposable workspace. The
-Interactive Scenario Playground covers the Policy Compiler, Z3 Verification,
-Enforcement, Human Approval, Security, Audit and Policy Lifecycle tabs with
-Explore, Guided Demo and Judge modes.
+The console runs the real Studio compiler, Z3 verifier, MCP gateway, approval
+authority, signed catalog and HMAC audit chain in a disposable workspace. It has
+three areas:
 
-Every example is executed in a real browser and recorded with:
+- **Demo**: the five-step story (write, verify, review and publish, agent
+  requests, evidence). "Run Judge Demo" plays it automatically. "Present" opens
+  presenter mode: Space continues, the arrow keys change steps, N shows notes.
+- **Lab**: one runnable example per capability, with Explore, Guided demo and
+  Autoplay modes.
+- **Studio**: the full authoring flow.
 
+The browser checks need Playwright (`python -m pip install playwright`) and an
+installed Google Chrome. Run each against a console that is already running:
+
+    python demo/visual/validate_demo.py --base http://127.0.0.1:8899
     python demo/visual/validate_playground.py --base http://127.0.0.1:8899
     python demo/visual/validate_authoring.py --base http://127.0.0.1:8899
 
-The results are written to `demo/visual/coverage-report.json`,
-`demo/visual/COVERAGE.md`, `demo/visual/authoring-report.json` and
-`demo/visual/AUTHORING_COVERAGE.md`.
+They write `demo-report.json`, `coverage-report.json` with `COVERAGE.md`, and
+`authoring-report.json` with `AUTHORING_COVERAGE.md`, all in `demo/visual/`.
 
-The Authoring Studio tab is the real multi-turn product flow: write a policy
+The Studio area is the real multi-turn product flow: write a policy
 or load a template, see each clause classified as understood, missing
 information, not mapped, ambiguous or conflicting, answer questions, compare
 author-supplied V1/V2 readings (both compiled for real), rewrite a clause,
@@ -97,4 +103,4 @@ refuses a database that already contains the `aegis` schema.
 
 ## Protocol-neutral extension
 
-Run `python demo/protocol_showcase.py --workspace ./policy-state/protocol-rehearsal` (or `--guided`) for the OpenAPI-backed HTTP bank, the signed portable control catalog and shared HTTP/MCP approval and enforcement. See ../REST_GUIDE.md. This extension is not a replacement for the prompt-driven demo.
+Run `python demo/protocol_showcase.py --workspace ./policy-state/protocol-rehearsal` (or `--guided`) for the OpenAPI-backed HTTP bank, the signed portable control catalog and shared HTTP/MCP approval and enforcement. See ../docs/REST_GUIDE.md. This extension is not a replacement for the prompt-driven demo.

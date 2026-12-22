@@ -58,3 +58,16 @@ The interactive authoring server converts these witnesses to synthetic cases,
 cross-checks them against predicate_ir.decision, and asks the author to
 classify their intended outcomes. This is a bounded review, not an exhaustive
 proof of free-text intent, dispatch behavior or arbitrary temporal properties.
+
+## Partly understood sentences
+
+The registry-driven compiler (`chatbot/adapter/generic.py`) turns a sentence into
+a rule only if every word is accounted for: by the operation name, a typed
+condition, the effect (allow, deny, require) or a short list of neutral words.
+Otherwise the sentence is not compiled and the question names the leftover words.
+
+| Sentence | Result |
+|---|---|
+| `Wire transfers are permitted only for amounts below 5,000.` | compiled |
+| `Wire transfers below 5,000 are permitted.` | question: `below`, `5,000` |
+| `Wire transfers are allowed unless amount > 5000.` | question: `unless` |

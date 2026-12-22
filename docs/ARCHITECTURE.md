@@ -57,7 +57,7 @@ The independent reference shares the defined tool registry and normalized contex
 Known tool metadata is trusted. Approval admission is linearized; previously admitted work may finish after session termination. A symbolic proof uses the normalized domain and immediate revocation model, not a temporal proof of all runtime traces. Policy H is not a kernel sandbox. Unsupported policy language fails closed.
 
 ## 6. Evidence and reproduction
-Historical A–G equivalence query UNSAT and seven deletion witnesses SAT. The earlier unregistered custom denial was vacuous; current custom policy targets a registered tool. Offline native Z3 checks include 29 reference/causal queries and 90 permission-delta queries. Current compiler tests compare 1,672 concrete decisions with independent expected bounds. Pinned Python Z3 and real current Compose receipts still need local acceptance. See [evidence](evidence/README.md).
+Historical A–G equivalence query UNSAT and seven deletion witnesses SAT. The earlier unregistered custom denial was vacuous; current custom policy targets a registered tool. Offline native Z3 checks include 29 reference/causal queries and 90 permission-delta queries. Current compiler tests compare 1,672 concrete decisions with independent expected bounds. Pinned Python Z3 and real current Compose receipts still need local acceptance. See [evidence](../evidence/README.md).
 Run: python compiler_semantics_test.py; python formal_verify.py; python formal_causality_test.py; python policy_delta_test.py; python authorization_lifecycle_test.py; python sandbox_target_test.py; python custom_policy_probe.py; python sample_probe.py.
 
 ## 7. Contribution

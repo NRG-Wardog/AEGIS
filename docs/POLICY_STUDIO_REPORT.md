@@ -19,7 +19,7 @@ The Studio is Ron's existing `chatbot/` application, extended in place.
 | Formal verification results and witnesses | PARTIALLY_IMPLEMENTED | findings and SMT scenarios shown; no counterexample export |
 | Paragraph-level authoring | VERIFIED_COMPLETE | sentence segmentation and controlled-prose extraction (`test_paragraph_authoring`) |
 | Multi-turn clarification | PARTIALLY_IMPLEMENTED | one-shot questions; no conversation state |
-| Browser-based E2E qualification | EXTERNAL_BLOCKER | no browser automation is available in this environment; API-level workflows are tested |
+| Browser-based E2E qualification | PARTIALLY_IMPLEMENTED | the demo console, which drives this Studio's API, is tested in a real browser (`demo/visual/AUTHORING_COVERAGE.md`); the Studio's own page (`chatbot/static`) is tested at API level only |
 
 Authoring protection: every route authenticates. With no user directory the
 historical single operator is an administrator; with `AEGIS_STUDIO_USERS` the

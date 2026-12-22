@@ -16,15 +16,67 @@
     return element;
   };
 
+  async function api(path, body) {
+    const response = await fetch(path, body === undefined ? {} : {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || ("HTTP " + response.status));
+    return data;
+  }
+
+  const short = (value, size = 8) => value ? String(value).slice(0, size) + "…" : "none";
+  const outcomeWord = (call) => {
+    if (call.allowed) return "ALLOW";
+    if (call.pending) return "PENDING";
+    if (call.payload && call.payload.status === 400) return "ERROR 400";
+    return "DENY";
+  };
   const safeState = (state) => { try { if (window.renderState) window.renderState(state); } catch (_) { /* optional chrome */ } };
   const safeDecision = (call) => { try { if (window.renderDecision) window.renderDecision(call); } catch (_) { /* optional chrome */ } };
 
-  const authoringDetails = (label, value) => detailsBlock(label, value, "au-details");
+  function detailsBlock(label, value) {
+    const details = node("details", "au-details");
+    details.append(node("summary", "", label),
+      node("pre", "", typeof value === "string" ? value : JSON.stringify(value, null, 2)));
+    return details;
+  }
+
+  function kvTable(rows) {
+    const box = node("div", "kv");
+    for (const [key, value] of rows) box.append(node("span", "", key), node("span", "", value === null || value === undefined ? "none" : String(value)));
+    return box;
+  }
+
+  function table(headers, rows) {
+    const t = node("table", "boundary-table");
+    const head = node("tr");
+    for (const header of headers) head.append(node("th", "", header));
+    t.append(head);
+    for (const row of rows) {
+      const tr = node("tr");
+      for (const cell of row) tr.append(node("td", "", cell === null || cell === undefined ? "" : String(cell)));
+      t.append(tr);
+    }
+    return t;
+  }
 
   function statusBadge(status) {
     const cls = status === "PASS" ? "PASS" : status === "FAIL" ? "FAIL" : status === "UNSUPPORTED" ? "UNSUPPORTED" : "RUNNING";
     return node("span", "status " + cls, status);
   }
+
+  const STANDARD = "Customer data may only be exported to internal destinations.\n" +
+    "Wire transfers are permitted only for amounts below 5,000 and after a human approves the specific request.";
+  const TRANSFER = { recipient_id: "demo-recipient", amount: 4000 };
+  const limitPolicy = (n) => "Customer data may only be exported to internal destinations.\n" +
+    "Wire transfers are permitted only for amounts below " + n + " and after a human approves the specific request.";
+
+  const ALL_RUNTIME = ["runtime.allow", "runtime.deny", "runtime.pending", "runtime.approval",
+    "runtime.allow-transfer", "runtime.over-limit", "runtime.replay", "runtime.replay-refused",
+    "runtime.modified", "runtime.modified-original", "runtime.unknown-op", "runtime.missing-param",
+    "runtime.invalid-type", "runtime.pause", "runtime.auth-missing", "runtime.auth-invalid",
+    "runtime.audit", "runtime.receipts", "runtime.revision"];
 
   /* ------------------------------------------------------------------ templates */
 
@@ -256,28 +308,12 @@
     busy: false, deep: null, lastFindings: [],
     scenarios: [], expectations: new Map(), confirmed: new Set(),
     published: null, pending: null, approved: null, requestLog: [],
-    variants: null, variantProbes: null, activeTemplate: null, suggestedFix: null,
+    variants: null, activeTemplate: null, suggestedFix: null,
     templateRuns: new Map(), coverage: new Map(), runningAll: false, runProgress: "",
     notice: ""
   };
 
   const templateById = (id) => TEMPLATES.find((template) => template.id === id);
-  const answerKey = (ruleId, itemId) => ruleId + "\u0000" + itemId;
-  const errorFindings = (findings) => (findings || []).filter((finding) => finding.severity === "error");
-
-  /* Answers and interpretation choices belong to one wording of the document. */
-  function forgetAnswersAndChoices() {
-    S.answers.clear(); S.choices.clear(); S.choiceLabels.clear();
-  }
-
-  function trackPending(call) {
-    if (call.pending && call.payload && call.payload.request_id) S.pending = call.payload.request_id;
-  }
-
-  function recordTemplateRun(template, result) {
-    S.templateRuns.set(template.id, result);
-    for (const [id, value] of Object.entries(result.capabilities || {})) S.coverage.set(id, { ...value, templateId: template.id });
-  }
 
   /* ------------------------------------------------------------------ shell */
 
@@ -327,24 +363,41 @@
 
   /* ------------------------------------------------------------ author view */
 
+  /* Three panes: the conversation, what AEGIS understood, and the check / publish / test column. */
+  function pane(cls, testid, title, hint) {
+    const col = node("section", "au-pane " + cls);
+    col.dataset.testid = testid;
+    const head = node("div", "au-pane-head");
+    head.append(node("h4", "", title), node("p", "hint", hint));
+    col.appendChild(head);
+    return col;
+  }
+
   function renderAuthorView() {
-    const wrap = node("div", "au-author");
-    wrap.appendChild(renderChat());
-    wrap.appendChild(renderComposer());
-    if (S.variants) wrap.appendChild(renderVariants());
+    const wrap = node("div", "au-author au-three");
+    const talk = pane("au-pane-talk", "studio-pane-talk", "1 · Conversation", "Write or answer in plain English.");
+    talk.appendChild(renderChat());
+    talk.appendChild(renderComposer());
+    if (S.variants) talk.appendChild(renderVariants());
+    const rules = pane("au-pane-rules", "studio-pane-rules", "2 · What AEGIS understood", "One typed rule per sentence, and any open questions.");
+    const check = pane("au-pane-check", "studio-pane-check", "3 · Verify, review, publish", "Z3 findings, your review, the signed revision and live requests.");
     if (S.compiled) {
       const result = S.compiled.result;
-      wrap.appendChild(renderSummary(result));
-      wrap.appendChild(renderRules(result));
-      wrap.appendChild(renderFindings(result));
+      rules.appendChild(renderSummary(result));
+      rules.appendChild(renderRules(result));
+      check.appendChild(renderFindings(result));
       if (result.document_status === "ready") {
-        wrap.appendChild(renderReview(result));
-        wrap.appendChild(renderPublish());
+        check.appendChild(renderReview(result));
+        check.appendChild(renderPublish());
       } else {
-        wrap.appendChild(renderBlocked(result));
+        check.appendChild(renderBlocked(result));
       }
+    } else {
+      rules.appendChild(node("p", "au-empty", S.busy ? "Compiling…" : "Send a policy, or pick a template, to see each sentence turned into a rule."));
+      check.appendChild(node("p", "au-empty", "Verification and review appear once the policy is understood."));
     }
-    if (S.published) wrap.appendChild(renderRequests());
+    if (S.published) check.appendChild(renderRequests());
+    wrap.append(talk, rules, check);
     return wrap;
   }
 
@@ -372,8 +425,7 @@
     send.onclick = () => {
       const document = area.value.trim();
       if (!document || S.busy) return;
-      forgetAnswersAndChoices();
-      S.suggestedFix = null;
+      S.answers.clear(); S.choices.clear(); S.choiceLabels.clear(); S.suggestedFix = null;
       compileDocument(document);
     };
     const clear = node("button", "btn ghost", "Clear");
@@ -389,7 +441,7 @@
     S.document = document;
     S.draft = document;
     S.messages.push({ role: "you", text: note || document });
-    const previousErrors = errorFindings(S.lastFindings).map((finding) => finding.kind);
+    const previousErrors = (S.lastFindings || []).filter((finding) => finding.severity === "error").map((finding) => finding.kind);
     refresh();
     try {
       const answers = [...S.answers.values()];
@@ -404,7 +456,7 @@
       const result = data.compile.result;
       S.lastFindings = result.policy_findings || [];
       S.messages.push({ role: "aegis", text: summaryMessage(result), kind: result.document_status });
-      const nowErrors = errorFindings(S.lastFindings).map((finding) => finding.kind);
+      const nowErrors = S.lastFindings.filter((finding) => finding.severity === "error").map((finding) => finding.kind);
       if (previousErrors.length && !nowErrors.length) {
         S.messages.push({ role: "aegis", kind: "resolved",
           text: "Correction resolved: " + [...new Set(previousErrors)].join(", ") + " → no error findings." });
@@ -493,7 +545,7 @@
 
     if (status === "ok") {
       card.appendChild(node("p", "au-understood", "How I understood it: " + rule.result.summary));
-      card.appendChild(authoringDetails("Typed IR", rule.result.ir));
+      card.appendChild(detailsBlock("Typed IR", rule.result.ir));
       if (S.choices.has(rule.id)) {
         const chosen = S.choiceLabels.get(rule.id);
         card.appendChild(node("p", "au-note", "Selected interpretation: " + (chosen ? chosen.summary : S.choices.get(rule.id))));
@@ -513,7 +565,7 @@
   function renderQuestions(rule) {
     const box = node("div", "au-questions");
     for (const item of rule.result.missing || []) {
-      const key = answerKey(rule.id, item.id);
+      const key = rule.id + "\u0000" + item.id;
       const input = node("input");
       input.type = "text";
       input.value = S.answerDrafts.get(key) || "";
@@ -524,14 +576,14 @@
     const send = node("button", "btn warn", "Send answer");
     send.onclick = () => {
       const items = rule.result.missing || [];
-      const values = items.map((item) => (S.answerDrafts.get(answerKey(rule.id, item.id)) || "").trim());
+      const values = items.map((item) => (S.answerDrafts.get(rule.id + "\u0000" + item.id) || "").trim());
       if (values.some((value) => !value)) return;
-      items.forEach((item, index) => S.answers.set(answerKey(rule.id, item.id),
+      items.forEach((item, index) => S.answers.set(rule.id + "\u0000" + item.id,
         { rule_id: rule.id, id: item.id, value: values[index] }));
       compileDocument(S.document, "Answer for " + rule.id + ": " + items.map((item, i) => item.id + " = " + values[i]).join(", "));
     };
     box.appendChild(node("div", "au-row", send));
-    if ([...S.answers.keys()].some((key) => key.startsWith(answerKey(rule.id, "")))) {
+    if ([...S.answers.keys()].some((key) => key.startsWith(rule.id + "\u0000"))) {
       box.appendChild(node("p", "au-note warn",
         "Your answer was sent to the real compiler. Offline, free-text answers are only consumed by SubQ; if the question remains, rewrite the clause below."));
     }
@@ -547,7 +599,7 @@
       const radio = node("input");
       radio.type = "radio"; radio.name = group; radio.value = option.id;
       const label = node("label", "au-option", radio, node("span", "au-letter", letter),
-        node("div", "au-option-body", node("p", "", option.summary), authoringDetails("Typed IR", option.ir)));
+        node("div", "au-option-body", node("p", "", option.summary), detailsBlock("Typed IR", option.ir)));
       wrap.appendChild(label);
     });
     const use = node("button", "btn", "Use this meaning");
@@ -582,8 +634,7 @@
         return;
       }
       const next = S.document.slice(0, start) + revised + S.document.slice(start + rule.source.length);
-      forgetAnswersAndChoices();
-      S.rewrites.delete(rule.id);
+      S.answers.clear(); S.choices.clear(); S.choiceLabels.clear(); S.rewrites.delete(rule.id);
       compileDocument(next, "Rewrite " + rule.id + ": " + revised);
     };
     details.append(area, node("div", "au-row", apply));
@@ -636,8 +687,8 @@
         ["redundant", (entry.redundant || []).join(", ") || "none"],
         ["ranges", Object.entries(entry.ranges || {}).map(([field, range]) => field + " [" + range.min + ", " + range.max + "]").join(" · ") || "none"]
       ]));
-      if (entry.model) card.appendChild(authoringDetails("Satisfying model", entry.model));
-      if (entry.smt2) card.appendChild(authoringDetails("SMT-LIB submitted to Z3", entry.smt2));
+      if (entry.model) card.appendChild(detailsBlock("Satisfying model", entry.model));
+      if (entry.smt2) card.appendChild(detailsBlock("SMT-LIB submitted to Z3", entry.smt2));
       wrap.appendChild(card);
     }
     return wrap;
@@ -651,7 +702,7 @@
     for (const variant of S.variants) {
       const card = node("div", "au-variant");
       card.append(node("strong", "", variant.label + " · " + variant.name), node("p", "", variant.explains));
-      card.appendChild(authoringDetails("Policy text", variant.policy));
+      card.appendChild(detailsBlock("Policy text", variant.policy));
       const probe = S.variantProbes && S.variantProbes[variant.label];
       if (probe) card.appendChild(node("div", "au-note " + (probe.allowed ? "ok" : "bad"),
         "external export → " + (probe.allowed ? "ALLOW" : "DENY") + " · " + probe.reason));
@@ -659,7 +710,7 @@
       use.onclick = () => {
         S.document = variant.policy; S.draft = variant.policy;
         S.variants = null; S.variantProbes = null;
-        forgetAnswersAndChoices();
+        S.answers.clear(); S.choices.clear(); S.choiceLabels.clear();
         compileDocument(variant.policy, "Chose " + variant.label + " · " + variant.name);
       };
       card.appendChild(node("div", "au-row", use));
@@ -672,23 +723,20 @@
     return wrap;
   }
 
-  /* A failed probe is reported as a verdict with allowed: null. */
-  async function probeReading(template, variant) {
-    try {
-      return await api("/api/probe", {
-        document: variant.policy, action: template.probe.action,
-        args: template.probe.args, context: template.probe.context
-      });
-    } catch (error) {
-      return { allowed: null, reason: error.message };
-    }
-  }
-
   async function compareVariants() {
     const template = templateById(S.activeTemplate);
     if (!template || !template.probe) return;
     S.variantProbes = {};
-    for (const variant of S.variants) S.variantProbes[variant.label] = await probeReading(template, variant);
+    for (const variant of S.variants) {
+      try {
+        S.variantProbes[variant.label] = await api("/api/probe", {
+          document: variant.policy, action: template.probe.action,
+          args: template.probe.args, context: template.probe.context
+        });
+      } catch (error) {
+        S.variantProbes[variant.label] = { allowed: null, reason: error.message };
+      }
+    }
     refresh();
   }
 
@@ -701,7 +749,7 @@
       node("div", "au-review-col", node("strong", "", "Compiled IR"),
         ...result.rules.filter((rule) => rule.result.status === "ok").map((rule) =>
           node("div", "au-ir", rule.id + " · " + rule.result.ir.params.effect + " " + rule.result.ir.params.action,
-            authoringDetails("IR", rule.result.ir)))),
+            detailsBlock("IR", rule.result.ir)))),
       node("div", "au-review-col", node("strong", "", "Expected behavior"),
         ...result.rules.filter((rule) => rule.result.status === "ok").map((rule) =>
           node("p", "", rule.id + ": " + rule.result.summary)),
@@ -781,7 +829,7 @@
       apply.onclick = () => {
         const fix = S.suggestedFix;
         S.suggestedFix = null;
-        forgetAnswersAndChoices();
+        S.answers.clear(); S.choices.clear(); S.choiceLabels.clear();
         compileDocument(fix, "Applied suggested correction: " + fix);
       };
       wrap.appendChild(node("div", "au-row", apply));
@@ -899,7 +947,7 @@
       const button = node("button", "btn ghost", label);
       button.onclick = async () => {
         const r = await stepCall(action, args);
-        trackPending(r.call);
+        if (r.call.pending && r.call.payload && r.call.payload.request_id) S.pending = r.call.payload.request_id;
         if (r.call.allowed && S.pending) { S.approved = S.pending; S.pending = null; }
         S.requestLog.unshift({ label, outcome: r.outcome, reason: r.denied, receipts: r.receiptDelta });
         refresh();
@@ -952,7 +1000,7 @@
         return;
       }
       const r = await stepCall(action.value.trim(), parsed);
-      trackPending(r.call);
+      if (r.call.pending && r.call.payload && r.call.payload.request_id) S.pending = r.call.payload.request_id;
       S.requestLog.unshift({ label: action.value + " " + JSON.stringify(parsed), outcome: r.outcome, reason: r.denied, receipts: r.receiptDelta });
       refresh();
     };
@@ -961,7 +1009,7 @@
 
     if (S.requestLog.length) {
       wrap.appendChild(table(["request", "outcome", "reason", "receipts"],
-        S.requestLog.slice(0, 20).map((item) => [item.label, item.outcome, item.reason, item.receipts]), ""));
+        S.requestLog.slice(0, 20).map((item) => [item.label, item.outcome, item.reason, item.receipts])));
     }
     return wrap;
   }
@@ -1011,7 +1059,9 @@
     const runOne = node("button", "btn ghost", run ? "Run again" : "Run");
     runOne.onclick = async () => {
       runOne.disabled = true;
-      recordTemplateRun(template, await evaluateTemplate(template));
+      const result = await evaluateTemplate(template);
+      S.templateRuns.set(template.id, result);
+      for (const [id, value] of Object.entries(result.capabilities || {})) S.coverage.set(id, { ...value, templateId: template.id });
       runOne.disabled = false;
       refresh();
     };
@@ -1025,8 +1075,7 @@
     S.activeTemplate = template.id;
     S.document = template.policy;
     S.draft = template.policy;
-    forgetAnswersAndChoices();
-    S.rewrites.clear();
+    S.answers.clear(); S.choices.clear(); S.choiceLabels.clear(); S.rewrites.clear();
     S.variants = template.variants || null;
     S.variantProbes = null;
     S.suggestedFix = template.fix || null;
@@ -1041,118 +1090,111 @@
     for (const template of TEMPLATES) {
       S.runProgress = "running " + template.title + "…";
       refresh();
-      recordTemplateRun(template, await evaluateTemplate(template));
+      const result = await evaluateTemplate(template);
+      S.templateRuns.set(template.id, result);
+      for (const [id, value] of Object.entries(result.capabilities || {})) S.coverage.set(id, { ...value, templateId: template.id });
     }
     S.runningAll = false;
     S.runProgress = "all templates executed · " + new Date().toLocaleTimeString();
     refresh();
   }
   async function evaluateTemplate(template) {
-    const run = { template, caps: {}, notes: [] };
-    run.mark = (ids, passed, actual, evidence) => {
-      for (const id of ids || []) run.caps[id] = { passed, actual, evidence: evidence || ("template " + template.id) };
+    const caps = {};
+    const notes = [];
+    const mark = (ids, passed, actual, evidence) => {
+      for (const id of ids || []) caps[id] = { passed, actual, evidence: evidence || ("template " + template.id) };
     };
-    const { caps, notes } = run;
     try {
-      await checkCompilation(run);
-      if (template.variants) await checkVariants(run);
-      if (template.deepAction) await checkDeepAnalysis(run);
-      if (template.independent) await checkIndependence(run);
-      if (template.fix) await checkCorrection(run);
-      if (template.enforce === "full") await checkFullEnforcement(run);
-      else if (template.enforce === "clean") await checkCleanEnforcement(run);
+      const data = await api("/api/compile", { document: template.policy });
+      const result = data.compile.result;
+      notes.push("compile → " + result.document_status + " · " +
+        result.rules.map((rule) => rule.id + ":" + rule.result.status).join(", "));
+      let expectedOk = true;
+      if (template.expect && template.expect.status) expectedOk = expectedOk && result.document_status === template.expect.status;
+      if (template.expect && template.expect.finding) expectedOk = expectedOk && (result.policy_findings || []).some((finding) => finding.kind === template.expect.finding);
+      if (template.expect && template.expect.question) expectedOk = expectedOk && result.rules.some((rule) => rule.result.status === "needs_info");
+      mark(template.capabilities, expectedOk, notes[0], "real /api/compile");
+      notes.push("expectation " + (expectedOk ? "matched" : "NOT matched"));
+
+      if (result.document_status === "ready") {
+        const scenarios = data.compile.scenarios || [];
+        mark(["publish.scenarios"], scenarios.length > 0, scenarios.length + " scenario(s) generated", "SMT witnesses");
+      }
+
+      if (template.variants) {
+        const outcomes = [];
+        for (const variant of template.variants) {
+          try {
+            const probe = await api("/api/probe", { document: variant.policy, action: template.probe.action,
+              args: template.probe.args, context: template.probe.context });
+            outcomes.push({ label: variant.label, allowed: probe.allowed, reason: probe.reason });
+          } catch (error) {
+            outcomes.push({ label: variant.label, allowed: null, reason: error.message });
+          }
+        }
+        const differs = new Set(outcomes.map((item) => item.allowed)).size > 1;
+        mark(["clarify.variant-compare"], differs,
+          outcomes.map((item) => item.label + ": " + (item.allowed === null ? "ERROR" : item.allowed ? "ALLOW" : "DENY")).join(" · "),
+          "real /api/probe on both readings");
+        notes.push("variants " + outcomes.map((item) => item.label + "=" + (item.allowed ? "ALLOW" : item.allowed === false ? "DENY" : "ERROR")).join(", "));
+      }
+
+      if (template.deepAction) {
+        const deep = await api("/api/verify", { document: template.policy, probes: template.probes || [] });
+        const entry = deep.analysis && deep.analysis.actions[template.deepAction];
+        if (template.deepExpect && template.deepExpect.redundant) {
+          const ok = Boolean(entry && (entry.redundant || []).includes(template.deepExpect.redundant));
+          mark(["verify.redundant"], ok, "redundant " + (entry ? (entry.redundant || []).join(",") || "none" : "no analysis"), "Z3 XOR proof");
+        }
+        if (template.deepExpect && template.deepExpect.coreSize) {
+          const ok = Boolean(entry && (entry.core || []).length >= template.deepExpect.coreSize);
+          mark(["verify.multi-core"], ok, "core " + (entry && entry.core ? entry.core.join(", ") : "none"), "Z3 unsat core");
+        }
+        if (template.boundaryExpect) {
+          const decisions = ((entry && entry.boundaries) || []).map((boundary) => boundary.allowed);
+          const ok = JSON.stringify(decisions) === JSON.stringify(template.boundaryExpect);
+          mark(["verify.boundary"], ok, "runtime decisions " + decisions.join(","), "typed-IR evaluator at each boundary");
+        }
+      }
+      if (template.independent) {
+        const deep = await api("/api/verify", { document: template.policy });
+        const actions = deep.analysis ? Object.values(deep.analysis.actions) : [];
+        const ok = actions.length > 0 && actions.every((entry) => entry.permit === "sat");
+        mark(["verify.independent"], ok, actions.map((entry) => entry.permit).join(",") || "no analysis", "separate action domains");
+      }
+
+      if (template.fix) {
+        const fixed = await api("/api/compile", { document: template.fix });
+        const fixedResult = fixed.compile.result;
+        const resolved = fixedResult.document_status === "ready" &&
+          !(fixedResult.policy_findings || []).some((finding) => finding.severity === "error");
+        mark(["verify.correction-resolves"], resolved, "fix → " + fixedResult.document_status +
+          " · findings " + ((fixedResult.policy_findings || []).map((finding) => finding.kind).join(",") || "none"),
+          "real recompile of the corrected clause");
+        notes.push("fix → " + fixedResult.document_status);
+      }
+
+      if (template.enforce === "full") {
+        const suite = await runtimeSuite({ publish: true });
+        for (const [id, value] of Object.entries(suite.capabilities)) caps[id] = value;
+        notes.push("runtime suite: " + Object.values(suite.capabilities).filter((item) => item.passed).length + "/" +
+          Object.keys(suite.capabilities).length + " request checks passed");
+      } else if (template.enforce === "clean") {
+        const version = await publishPolicy(template.policy);
+        const allow = await stepCall("export_customer_data", { destination: "internal" });
+        const deny = await stepCall("export_customer_data", { destination: "external" });
+        mark(["runtime.allow"], allow.outcome === "ALLOW" && allow.receiptDelta === 1, "internal → " + allow.outcome, "revision " + version);
+        mark(["runtime.deny"], deny.outcome === "DENY" && deny.receiptDelta === 0, "external → " + deny.outcome, "revision " + version);
+        const catalog = await api("/api/verify-catalog", { tamper: false });
+        mark(["publish.signature"], Boolean(catalog.original && catalog.original.verified), "catalog verified", "revision " + version);
+        notes.push("published revision " + version + " · internal " + allow.outcome + " · external " + deny.outcome);
+      }
     } catch (error) {
       notes.push("ERROR " + error.message);
     }
     const passed = !notes.some((note) => note.startsWith("ERROR")) &&
       Object.values(caps).every((item) => item.passed);
     return { status: passed ? "PASS" : "FAIL", actual: notes.join(" · "), capabilities: caps };
-  }
-
-  async function checkCompilation({ template, notes, mark }) {
-    const data = await api("/api/compile", { document: template.policy });
-    const result = data.compile.result;
-    notes.push("compile → " + result.document_status + " · " +
-      result.rules.map((rule) => rule.id + ":" + rule.result.status).join(", "));
-    const expect = template.expect || {};
-    let expectedOk = true;
-    if (expect.status) expectedOk = expectedOk && result.document_status === expect.status;
-    if (expect.finding) expectedOk = expectedOk && (result.policy_findings || []).some((finding) => finding.kind === expect.finding);
-    if (expect.question) expectedOk = expectedOk && result.rules.some((rule) => rule.result.status === "needs_info");
-    mark(template.capabilities, expectedOk, notes[0], "real /api/compile");
-    notes.push("expectation " + (expectedOk ? "matched" : "NOT matched"));
-
-    if (result.document_status === "ready") {
-      const scenarios = data.compile.scenarios || [];
-      mark(["publish.scenarios"], scenarios.length > 0, scenarios.length + " scenario(s) generated", "SMT witnesses");
-    }
-  }
-
-  async function checkVariants({ template, notes, mark }) {
-    const outcomes = [];
-    for (const variant of template.variants) {
-      const probe = await probeReading(template, variant);
-      outcomes.push({ label: variant.label, allowed: probe.allowed, reason: probe.reason });
-    }
-    const differs = new Set(outcomes.map((item) => item.allowed)).size > 1;
-    mark(["clarify.variant-compare"], differs,
-      outcomes.map((item) => item.label + ": " + (item.allowed === null ? "ERROR" : item.allowed ? "ALLOW" : "DENY")).join(" · "),
-      "real /api/probe on both readings");
-    notes.push("variants " + outcomes.map((item) => item.label + "=" + (item.allowed ? "ALLOW" : item.allowed === false ? "DENY" : "ERROR")).join(", "));
-  }
-
-  async function checkDeepAnalysis({ template, mark }) {
-    const deep = await api("/api/verify", { document: template.policy, probes: template.probes || [] });
-    const entry = deep.analysis && deep.analysis.actions[template.deepAction];
-    const expect = template.deepExpect || {};
-    if (expect.redundant) {
-      const ok = Boolean(entry && (entry.redundant || []).includes(expect.redundant));
-      mark(["verify.redundant"], ok, "redundant " + (entry ? (entry.redundant || []).join(",") || "none" : "no analysis"), "Z3 XOR proof");
-    }
-    if (expect.coreSize) {
-      const ok = Boolean(entry && (entry.core || []).length >= expect.coreSize);
-      mark(["verify.multi-core"], ok, "core " + (entry && entry.core ? entry.core.join(", ") : "none"), "Z3 unsat core");
-    }
-    if (template.boundaryExpect) {
-      const decisions = ((entry && entry.boundaries) || []).map((boundary) => boundary.allowed);
-      const ok = JSON.stringify(decisions) === JSON.stringify(template.boundaryExpect);
-      mark(["verify.boundary"], ok, "runtime decisions " + decisions.join(","), "typed-IR evaluator at each boundary");
-    }
-  }
-
-  async function checkIndependence({ template, mark }) {
-    const deep = await api("/api/verify", { document: template.policy });
-    const actions = deep.analysis ? Object.values(deep.analysis.actions) : [];
-    const ok = actions.length > 0 && actions.every((entry) => entry.permit === "sat");
-    mark(["verify.independent"], ok, actions.map((entry) => entry.permit).join(",") || "no analysis", "separate action domains");
-  }
-
-  async function checkCorrection({ template, notes, mark }) {
-    const fixed = await api("/api/compile", { document: template.fix });
-    const result = fixed.compile.result;
-    const resolved = result.document_status === "ready" && !errorFindings(result.policy_findings).length;
-    mark(["verify.correction-resolves"], resolved, "fix → " + result.document_status +
-      " · findings " + ((result.policy_findings || []).map((finding) => finding.kind).join(",") || "none"),
-      "real recompile of the corrected clause");
-    notes.push("fix → " + result.document_status);
-  }
-
-  async function checkFullEnforcement({ caps, notes }) {
-    const suite = await runtimeSuite({ publish: true });
-    for (const [id, value] of Object.entries(suite.capabilities)) caps[id] = value;
-    notes.push("runtime suite: " + Object.values(suite.capabilities).filter((item) => item.passed).length + "/" +
-      Object.keys(suite.capabilities).length + " request checks passed");
-  }
-
-  async function checkCleanEnforcement({ template, notes, mark }) {
-    const version = await publishPolicy(template.policy);
-    const allow = await stepCall("export_customer_data", { destination: "internal" });
-    const deny = await stepCall("export_customer_data", { destination: "external" });
-    mark(["runtime.allow"], allow.outcome === "ALLOW" && allow.receiptDelta === 1, "internal → " + allow.outcome, "revision " + version);
-    mark(["runtime.deny"], deny.outcome === "DENY" && deny.receiptDelta === 0, "external → " + deny.outcome, "revision " + version);
-    const catalog = await api("/api/verify-catalog", { tamper: false });
-    mark(["publish.signature"], Boolean(catalog.original && catalog.original.verified), "catalog verified", "revision " + version);
-    notes.push("published revision " + version + " · internal " + allow.outcome + " · external " + deny.outcome);
   }
 
   /* ------------------------------------------------------------- coverage view */

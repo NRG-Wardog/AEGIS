@@ -1,12 +1,12 @@
 # Authoring Studio browser report
 
-Executed against `http://127.0.0.1:8901` in 13.3 s.
+Executed against `http://127.0.0.1:8899` in 6.8 s.
 
 **16/16 templates PASS · coverage 98%**
 
 | Template | Status | Evidence |
 |---|---|---|
-| Clean policy | PASS | compile → ready · r1:ok · expectation matched · published revision 31 · internal ALLOW · external DENY |
+| Clean policy | PASS | compile → ready · r1:ok · expectation matched · published revision 12 · internal ALLOW · external DENY |
 | Comprehensive end-to-end | PASS | compile → ready · r1:ok, r2:ok · expectation matched · runtime suite: 21/21 request checks passed |
 | Permissive vs restrictive reading | PASS | compile → ready · r1:ok, r2:ok · expectation matched · variants V1=ALLOW, V2=DENY |
 | Incomplete clause | PASS | compile → incomplete · r1:needs_info · expectation matched · fix → ready |
@@ -40,9 +40,9 @@ Executed against `http://127.0.0.1:8901` in 13.3 s.
 ## Human review → publication → gateway
 
 - Scenarios reviewed: 4
-- Publication: Signed revision 34 is active. Each button sends a real MCP request; outcomes and receipt deltas are recorded below.
+- Publication: Signed revision 15 is active. Each button sends a real MCP request; outcomes and receipt deltas are recorded below.
 - Coverage after human review: 100% · 49 of 49 demonstrable capabilities
-- Human review row: [['Human scenario review', 'authoring conversation', 'author confirms each scenario', 'author confirmed 4 scenario(s) · revision 34', 'PASS']]
+- Human review row: [['Human scenario review', 'authoring conversation', 'author confirms each scenario', 'author confirmed 4 scenario(s) · revision 15', 'PASS']]
 
 - request | outcome | reason | receipts
 - External export | DENY | Required condition not met: r1 | 0
